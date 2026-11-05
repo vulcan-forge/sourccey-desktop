@@ -11,6 +11,15 @@ const { join } = require('path');
 const { spawn, spawnSync } = require('child_process');
 const { finalizeArtifactNames } = require('./artifact-names');
 const { shouldRunReleaseFlow } = require('./tauri-build-routing');
+const { nativeEnvironment } = require('./native-env');
+
+const nativeEnv = nativeEnvironment();
+for (const key of Object.keys(process.env)) {
+    if (nativeEnv[key] === process.env[key]) continue;
+    if (nativeEnv[key] === undefined) delete process.env[key];
+    else process.env[key] = nativeEnv[key];
+    console.log(`[tauri-env] Removed inherited Snap libraries from ${key}.`);
+}
 
 const REQUIRED_KEYS = ['TAURI_SIGNING_PUBLIC_KEY', 'TAURI_SIGNING_PRIVATE_KEY', 'TAURI_SIGNING_PRIVATE_KEY_PASSWORD'];
 const MACOS_RELEASE_KEYS = [

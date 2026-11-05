@@ -1,5 +1,22 @@
 use super::*;
 
+#[cfg(unix)]
+#[test]
+fn calibration_readiness_requires_a_runnable_command() {
+    use std::os::unix::fs::PermissionsExt;
+    let root = std::env::temp_dir().join(format!("vulcan-calibration-check-{}", std::process::id()));
+    fs::create_dir_all(&root).unwrap();
+    let python = root.join("python");
+    let command = root.join("sourccey-teleop-calibrate");
+    assert!(!LocalSetupService::teleop_calibration_is_usable(&python));
+    fs::write(&command, "#!/bin/sh\nexit 1\n").unwrap();
+    fs::set_permissions(&command, fs::Permissions::from_mode(0o755)).unwrap();
+    assert!(!LocalSetupService::teleop_calibration_is_usable(&python));
+    fs::write(&command, "#!/bin/sh\n[ \"$1\" = \"--help\" ]\n").unwrap();
+    assert!(LocalSetupService::teleop_calibration_is_usable(&python));
+    fs::remove_dir_all(root).unwrap();
+}
+
 #[test]
 fn persists_desktop_runtime_progress_and_rejects_concurrent_runs() {
     *DESKTOP_SETUP_PROGRESS.lock().expect("progress lock") = DesktopSetupProgress::default();

@@ -320,6 +320,9 @@ impl LocalSetupService {
         if !Self::python_path_is_usable(&python_path) {
             missing.push("lerobot-vulcan/.venv".to_string());
         }
+        if !Self::teleop_calibration_is_usable(&python_path) {
+            missing.push("sourccey-teleop-calibrate (repair or update the runtime)".to_string());
+        }
         if !marker_path.exists() {
             missing.push("setup marker".to_string());
         }
@@ -725,7 +728,10 @@ impl LocalSetupService {
         let lerobot_dir = install_root.join("lerobot-vulcan");
         let python_path = Self::python_path_for(&lerobot_dir);
 
-        if marker_path.exists() && Self::python_path_is_usable(&python_path) {
+        if marker_path.exists()
+            && Self::python_path_is_usable(&python_path)
+            && Self::teleop_calibration_is_usable(&python_path)
+        {
             DirectoryService::set_project_root_override(app_data_dir);
             return Ok(());
         }
@@ -1676,7 +1682,11 @@ impl LocalSetupService {
             &[profile],
             working_dir,
             &format!("sourccey-setup {}", profile),
-        )
+        )?;
+        if profile == "desktop" && !Self::teleop_calibration_is_usable(python_path) {
+            return Err("The installed runtime cannot launch sourccey-teleop-calibrate. Update the runtime to a release providing the desktop calibration command.".to_string());
+        }
+        Ok(())
     }
 
     fn git_head_contains_commit(repo_dir: &Path, commit: &str) -> bool {
@@ -1876,6 +1886,28 @@ impl LocalSetupService {
                 error
             )),
         }
+    }
+
+    fn teleop_calibration_is_usable(python_path: &Path) -> bool {
+        let Some(scripts_dir) = python_path.parent() else {
+            return false;
+        };
+        let executable = scripts_dir.join(if cfg!(windows) {
+            "sourccey-teleop-calibrate.exe"
+        } else {
+            "sourccey-teleop-calibrate"
+        });
+        let mut command = Command::new(executable);
+        command
+            .arg("--help")
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null());
+        Self::configure_setup_command_env(&mut command);
+        configure_std_command(&mut command);
+        command
+            .status()
+            .map(|status| status.success())
+            .unwrap_or(false)
     }
 
     fn python_path_is_usable(python_path: &Path) -> bool {
