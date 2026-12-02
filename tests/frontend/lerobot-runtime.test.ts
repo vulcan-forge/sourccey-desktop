@@ -3,10 +3,24 @@ import { describe, expect, it } from 'bun:test';
 import {
     formatLerobotRuntimeVersionLabel,
     getLerobotRuntimeStatusMessage,
+    getLerobotRuntimeSetupAction,
     isLerobotRuntimeUpdateAvailable,
 } from '../../src/utils/updater/lerobot-runtime';
 
 describe('lerobot runtime updater helpers', () => {
+    it('refreshes source for a runtime update even when setup is incomplete', () => {
+        const status = {
+            state: 'update_available',
+            upToDate: false,
+            currentTag: 'vulcan/0.1.20',
+            latestTag: 'vulcan/0.1.20',
+            message: 'The robot runtime is incomplete or cannot launch teleoperator calibration. Update the runtime to finish setup.',
+        };
+        expect(isLerobotRuntimeUpdateAvailable(status)).toBe(true);
+        expect(getLerobotRuntimeSetupAction(status)).toBe('update');
+        expect(getLerobotRuntimeStatusMessage(status)).toBe(status.message);
+        expect(getLerobotRuntimeSetupAction({ state: 'up_to_date', upToDate: true })).toBe('repair');
+    });
     it('shows the navbar update state only for tagged release updates', () => {
         expect(
             isLerobotRuntimeUpdateAvailable({

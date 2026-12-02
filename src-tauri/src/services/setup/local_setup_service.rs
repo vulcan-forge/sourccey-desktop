@@ -268,10 +268,6 @@ impl LocalSetupService {
         Self::ensure_uv_binary(app_handle, &app_data_dir)
     }
 
-    const DEFAULT_LEROBOT_ZIP_URL: &str =
-        "https://sourccey.nyc3.cdn.digitaloceanspaces.com/updater/lerobot-vulcan/lerobot-vulcan_vulcan-0.1.15.zip";
-    const DEFAULT_LEROBOT_ZIP_SHA256_URL: &str =
-        "https://sourccey.nyc3.cdn.digitaloceanspaces.com/updater/lerobot-vulcan/lerobot-vulcan_vulcan-0.1.15.zip.sha256";
     const DEFAULT_UPDATER_URL: &str =
         "https://sourccey.nyc3.cdn.digitaloceanspaces.com/updater/latest.json";
     const DEFAULT_LEROBOT_TAGS_URL: &str =
@@ -378,6 +374,11 @@ impl LocalSetupService {
             let _ = app_handle.emit("setup:progress", progress);
         };
         if let Ok(status) = Self::check_status(app_handle) {
+            // Reinstalling dependencies from stale source only reinstalls the old
+            // package pin. Refresh packaged source when required commands are missing.
+            if !status.installed && !BuildService::is_dev_mode() {
+                return Self::reset_modules(app_handle);
+            }
             if status.installed && !force {
                 Self::emit_step(
                     Some(&emit),
@@ -428,6 +429,7 @@ impl LocalSetupService {
             &current_release,
             latest_release.as_ref(),
             manifest_release.as_ref(),
+            Self::check_status(app_handle)?.installed,
         );
         let up_to_date = matches!(state, LerobotReleaseState::UpToDate);
 
@@ -533,10 +535,19 @@ impl LocalSetupService {
                     latest_release.name
                 )),
             );
+            // Download and validate source before replacing the installed runtime.
+            let staged_dir = Self::stage_lerobot_archive(
+                release_zip_url.as_deref().expect("packaged release URL"),
+                &setup_dir,
+                Some(&emit),
+            )?;
+            fs::create_dir_all(&install_root).map_err(|e| e.to_string())?;
             if lerobot_dir.exists() {
                 fs::remove_dir_all(&lerobot_dir)
                     .map_err(|e| format!("Failed to remove lerobot-vulcan: {}", e))?;
             }
+            fs::rename(staged_dir, &lerobot_dir)
+                .map_err(|e| format!("Failed to install runtime source: {}", e))?;
         }
 
         if marker_path.exists() {
@@ -748,111 +759,26 @@ impl LocalSetupService {
         fs::create_dir_all(&setup_dir)
             .map_err(|e| format!("Failed to create setup directory: {}", e))?;
 
-        let mut downloaded_zip_url: Option<String> = None;
+        // An override is supplied only after reset_modules staged that release.
+        let mut downloaded_zip_url = zip_url_override.map(ToOwned::to_owned);
         if !lerobot_dir.exists() {
-            Self::emit_step(
-                emit,
-                "download",
-                "started",
-                Some("Downloading lerobot-vulcan".to_string()),
-            );
-            let zip_url = zip_url_override.map(ToOwned::to_owned).unwrap_or_else(|| {
-                std::env::var("SOURCCEY_LEROBOT_ZIP_URL")
-                    .unwrap_or_else(|_| Self::DEFAULT_LEROBOT_ZIP_URL.to_string())
-            });
-            if zip_url.trim().is_empty() {
-                Self::emit_step(
-                    emit,
-                    "download",
-                    "error",
-                    Some("Missing lerobot-vulcan zip URL".to_string()),
-                );
-                return Err(
-                    "SOURCCEY_LEROBOT_ZIP_URL is not set. Provide a zip URL for lerobot-vulcan."
-                        .to_string(),
-                );
-            }
-
-            fs::create_dir_all(&install_root)
-                .map_err(|e| format!("Failed to create install root: {}", e))?;
-
-            let zip_path = setup_dir.join("lerobot-vulcan.zip");
-            Self::download_file(&zip_url, &zip_path).map_err(|e| {
-                Self::emit_step(emit, "download", "error", Some(e.clone()));
-                e
-            })?;
-            downloaded_zip_url = Some(zip_url.clone());
-            Self::emit_step(emit, "download", "success", None);
-
-            let enforce_checksum = std::env::var("SOURCCEY_ENFORCE_LEROBOT_CHECKSUM")
-                .ok()
-                .map(|v| {
-                    let normalized = v.trim().to_ascii_lowercase();
-                    normalized == "1" || normalized == "true" || normalized == "yes"
-                })
-                .unwrap_or(false);
-            if enforce_checksum {
-                Self::emit_step(
-                    emit,
-                    "verify",
-                    "started",
-                    Some("Verifying lerobot-vulcan archive integrity".to_string()),
-                );
-                let expected_sha256 = Self::resolve_lerobot_zip_sha256(&zip_url).map_err(|e| {
-                    Self::emit_step(emit, "verify", "error", Some(e.clone()));
-                    e
-                })?;
-                Self::verify_file_sha256(&zip_path, &expected_sha256).map_err(|e| {
-                    Self::emit_step(emit, "verify", "error", Some(e.clone()));
-                    e
-                })?;
-                Self::emit_step(emit, "verify", "success", None);
-            } else {
-                Self::emit_step(
-                    emit,
-                    "verify",
-                    "success",
-                    Some("Checksum verification skipped (SOURCCEY_ENFORCE_LEROBOT_CHECKSUM is disabled)".to_string()),
-                );
-            }
-
-            Self::emit_step(
-                emit,
-                "extract",
-                "started",
-                Some("Extracting lerobot-vulcan".to_string()),
-            );
-            Self::extract_zip(&zip_path, &install_root).map_err(|e| {
-                Self::emit_step(emit, "extract", "error", Some(e.clone()));
-                e
-            })?;
-            Self::emit_step(emit, "extract", "success", None);
-
-            if !lerobot_dir.exists() {
-                Self::emit_step(
-                    emit,
-                    "extract",
-                    "error",
-                    Some("lerobot-vulcan folder not found after extract".to_string()),
-                );
-                return Err(format!(
-                    "lerobot-vulcan not found after extracting zip into {:?}",
-                    install_root
-                ));
-            }
+            let zip_url = match zip_url_override {
+                Some(url) => url.to_string(),
+                None => Self::latest_published_lerobot_archive_url()?,
+            };
+            let staged_dir = Self::stage_lerobot_archive(&zip_url, &setup_dir, emit)?;
+            fs::create_dir_all(&install_root).map_err(|e| e.to_string())?;
+            fs::rename(staged_dir, &lerobot_dir)
+                .map_err(|e| format!("Failed to install runtime source: {}", e))?;
+            downloaded_zip_url = Some(zip_url);
         } else {
             Self::emit_step(
                 emit,
                 "download",
                 "success",
-                Some("lerobot-vulcan already present".to_string()),
+                Some("Runtime source is ready".to_string()),
             );
-            Self::emit_step(
-                emit,
-                "extract",
-                "success",
-                Some("lerobot-vulcan already extracted".to_string()),
-            );
+            Self::emit_step(emit, "extract", "success", None);
         }
 
         Self::emit_step(
@@ -947,6 +873,100 @@ impl LocalSetupService {
         );
 
         Ok(())
+    }
+
+    fn latest_published_lerobot_archive_url() -> Result<String, String> {
+        let latest = Self::fetch_latest_lerobot_tag_from_api()?
+            .ok_or_else(|| "No valid vulcan/* semantic-version tag was found".to_string())?;
+        let manifest = Self::read_manifest_lerobot_release_info()?
+            .ok_or_else(|| "latest.json is missing modules.lerobot-vulcan".to_string())?;
+        Self::select_latest_lerobot_archive_url(
+            &latest,
+            &manifest,
+            std::env::var("SOURCCEY_LEROBOT_ZIP_URL").ok().as_deref(),
+        )
+    }
+
+    fn stage_lerobot_archive(
+        zip_url: &str,
+        setup_dir: &Path,
+        emit: Option<&dyn Fn(SetupProgress)>,
+    ) -> Result<PathBuf, String> {
+        fs::create_dir_all(setup_dir).map_err(|e| e.to_string())?;
+        Self::emit_step(
+            emit,
+            "download",
+            "started",
+            Some("Downloading released robot runtime".to_string()),
+        );
+        let zip_path = setup_dir.join("lerobot-vulcan.zip");
+        Self::download_file(zip_url, &zip_path).map_err(|e| {
+            Self::emit_step(emit, "download", "error", Some(e.clone()));
+            e
+        })?;
+        Self::emit_step(emit, "download", "success", None);
+
+        let enforce_checksum = std::env::var("SOURCCEY_ENFORCE_LEROBOT_CHECKSUM")
+            .ok()
+            .map(|v| {
+                let normalized = v.trim().to_ascii_lowercase();
+                normalized == "1" || normalized == "true" || normalized == "yes"
+            })
+            .unwrap_or(false);
+        if enforce_checksum {
+            Self::emit_step(
+                emit,
+                "verify",
+                "started",
+                Some("Verifying lerobot-vulcan archive integrity".to_string()),
+            );
+            let expected_sha256 = Self::resolve_lerobot_zip_sha256(&zip_url).map_err(|e| {
+                Self::emit_step(emit, "verify", "error", Some(e.clone()));
+                e
+            })?;
+            Self::verify_file_sha256(&zip_path, &expected_sha256).map_err(|e| {
+                Self::emit_step(emit, "verify", "error", Some(e.clone()));
+                e
+            })?;
+            Self::emit_step(emit, "verify", "success", None);
+        } else {
+            Self::emit_step(
+                emit,
+                "verify",
+                "success",
+                Some(
+                    "Checksum verification skipped (SOURCCEY_ENFORCE_LEROBOT_CHECKSUM is disabled)"
+                        .to_string(),
+                ),
+            );
+        }
+
+        Self::emit_step(
+            emit,
+            "extract",
+            "started",
+            Some("Extracting robot runtime".to_string()),
+        );
+        let staged_dir = Self::stage_lerobot_source(&zip_path, &setup_dir.join("runtime-staging"))?;
+        Self::emit_step(emit, "extract", "success", None);
+        Ok(staged_dir)
+    }
+
+    fn stage_lerobot_source(zip_path: &Path, staging_root: &Path) -> Result<PathBuf, String> {
+        if staging_root.exists() {
+            fs::remove_dir_all(staging_root).map_err(|e| e.to_string())?;
+        }
+        Self::extract_zip(zip_path, staging_root)?;
+        let source = staging_root.join("lerobot-vulcan");
+        for required in ["pyproject.toml", "uv.lock", "src/lerobot/__init__.py"] {
+            if !source.join(required).is_file() {
+                return Err(format!(
+                    "Runtime archive is missing lerobot-vulcan/{}",
+                    required
+                ));
+            }
+        }
+        Ok(source)
     }
 
     fn read_updater_manifest() -> Result<UpdaterManifest, String> {
@@ -1215,7 +1235,16 @@ impl LocalSetupService {
         current_release: &CurrentLerobotReleaseInfo,
         latest_release: Option<&LatestLerobotTagInfo>,
         manifest_release: Option<&ManifestLerobotReleaseInfo>,
+        runtime_usable: bool,
     ) -> (LerobotReleaseState, Option<String>) {
+        // A release marker describes source provenance, not whether setup still
+        // works. Check capabilities even when the tag matches (or we're offline).
+        if !runtime_usable {
+            return (
+                LerobotReleaseState::UpdateAvailable,
+                Some("The robot runtime is incomplete or cannot launch teleoperator calibration. Update the runtime to finish setup.".to_string()),
+            );
+        }
         if current_release.source == CurrentLerobotReleaseSource::GitUntagged {
             return (
                 LerobotReleaseState::CustomBuild,
@@ -1262,6 +1291,12 @@ impl LocalSetupService {
                     latest_release.name
                 )),
             ),
+            Some(Ordering::Equal)
+                if current_release.commit.as_ref().zip(latest_release.commit_sha.as_ref())
+                    .is_some_and(|(current, latest)| current != latest) => (
+                LerobotReleaseState::UpdateAvailable,
+                Some("The installed runtime does not match the released source. Update the runtime to refresh it.".to_string()),
+            ),
             Some(Ordering::Equal | Ordering::Greater) => (
                 LerobotReleaseState::UpToDate,
                 Some("Your lerobot-vulcan runtime is on the latest released tag.".to_string()),
@@ -1288,34 +1323,40 @@ impl LocalSetupService {
         app_handle: &AppHandle,
         downloaded_zip_url: Option<&str>,
     ) {
-        let manifest_release = Self::read_manifest_lerobot_release_info().ok().flatten();
-        let existing_tag = Self::read_current_lerobot_tag_marker(app_handle);
-        let existing_commit = Self::read_current_lerobot_commit_marker(app_handle);
-        let marker_tag = Self::read_current_lerobot_git_tag(app_handle)
-            .or_else(|| downloaded_zip_url.and_then(Self::lerobot_tag_from_zip_url))
-            .or(existing_tag)
-            .or_else(|| {
-                manifest_release
-                    .as_ref()
-                    .and_then(|release| release.tag.clone())
-            });
-        let marker_commit = Self::read_current_lerobot_git_commit(app_handle).or_else(|| {
-            if downloaded_zip_url.is_some() {
-                None
-            } else {
-                existing_commit.or_else(|| {
-                    manifest_release
-                        .as_ref()
-                        .and_then(|release| release.commit.clone())
-                })
-            }
-        });
-
-        if let Some(commit) = marker_commit {
-            let _ = Self::write_current_lerobot_commit_with_tag(setup_dir, &commit, marker_tag);
-        } else if let Some(tag) = marker_tag {
-            let _ = Self::write_current_lerobot_commit_with_tag(setup_dir, &tag, Some(tag.clone()));
+        let marker = Self::marker_for_installed_source(
+            downloaded_zip_url,
+            Self::read_current_lerobot_git_tag(app_handle),
+            Self::read_current_lerobot_git_commit(app_handle),
+            Self::read_current_lerobot_marker(app_handle),
+        );
+        if let Some(marker) = marker {
+            let _ =
+                Self::write_current_lerobot_commit_with_tag(setup_dir, &marker.commit, marker.tag);
         }
+    }
+
+    fn marker_for_installed_source(
+        downloaded_zip_url: Option<&str>,
+        git_tag: Option<String>,
+        git_commit: Option<String>,
+        existing: Option<LerobotCommitMarker>,
+    ) -> Option<LerobotCommitMarker> {
+        // Remote release metadata is not evidence of what is installed. A fresh
+        // archive supersedes old markers; a dependency repair preserves provenance.
+        if let Some(url) = downloaded_zip_url {
+            let tag = Self::lerobot_tag_from_zip_url(url)?;
+            return Some(LerobotCommitMarker {
+                commit: tag.clone(),
+                tag: Some(tag),
+            });
+        }
+        if let Some(commit) = git_commit {
+            return Some(LerobotCommitMarker {
+                commit,
+                tag: git_tag,
+            });
+        }
+        existing
     }
 
     fn write_current_lerobot_commit_with_tag(
@@ -2001,13 +2042,8 @@ impl LocalSetupService {
             }
         }
 
-        let sha_url = std::env::var("SOURCCEY_LEROBOT_ZIP_SHA256_URL").unwrap_or_else(|_| {
-            if zip_url == Self::DEFAULT_LEROBOT_ZIP_URL {
-                Self::DEFAULT_LEROBOT_ZIP_SHA256_URL.to_string()
-            } else {
-                format!("{}.sha256", zip_url)
-            }
-        });
+        let sha_url = std::env::var("SOURCCEY_LEROBOT_ZIP_SHA256_URL")
+            .unwrap_or_else(|_| format!("{}.sha256", zip_url));
 
         let response = reqwest::blocking::get(&sha_url)
             .map_err(|e| format!("Failed to download zip checksum {}: {}", sha_url, e))?;

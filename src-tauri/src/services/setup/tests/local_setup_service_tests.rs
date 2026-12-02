@@ -244,6 +244,7 @@ fn resolves_up_to_date_when_current_tag_matches_latest_release() {
         &current_release,
         Some(&latest_release),
         Some(&manifest_release),
+        true,
     );
 
     assert_eq!(state, LerobotReleaseState::UpToDate);
@@ -251,6 +252,99 @@ fn resolves_up_to_date_when_current_tag_matches_latest_release() {
         message,
         Some("Your lerobot-vulcan runtime is on the latest released tag.".to_string())
     );
+}
+
+#[test]
+fn matching_release_marker_cannot_hide_a_broken_runtime() {
+    let current = CurrentLerobotReleaseInfo {
+        source: CurrentLerobotReleaseSource::Marker,
+        tag: Some("vulcan/0.1.20".to_string()),
+        commit: Some("abc1234".to_string()),
+    };
+    let latest = LatestLerobotTagInfo {
+        name: "vulcan/0.1.20".to_string(),
+        commit_sha: Some("abc1234".to_string()),
+    };
+    let manifest = ManifestLerobotReleaseInfo {
+        tag: Some(latest.name.clone()),
+        commit: latest.commit_sha.clone(),
+        zip_url: None,
+    };
+
+    for (latest, manifest) in [(Some(&latest), Some(&manifest)), (None, None)] {
+        let (state, message) =
+            LocalSetupService::resolve_lerobot_release_state(&current, latest, manifest, false);
+        assert_eq!(state, LerobotReleaseState::UpdateAvailable);
+        assert!(message
+            .unwrap()
+            .contains("cannot launch teleoperator calibration"));
+    }
+}
+
+#[test]
+fn same_tag_with_a_different_commit_requires_a_refresh() {
+    let current = CurrentLerobotReleaseInfo {
+        source: CurrentLerobotReleaseSource::Marker,
+        tag: Some("vulcan/0.1.20".to_string()),
+        commit: Some("abc1234".to_string()),
+    };
+    let latest = LatestLerobotTagInfo {
+        name: "vulcan/0.1.20".to_string(),
+        commit_sha: Some("def5678".to_string()),
+    };
+    let manifest = ManifestLerobotReleaseInfo {
+        tag: Some(latest.name.clone()),
+        commit: latest.commit_sha.clone(),
+        zip_url: None,
+    };
+    let (state, _) = LocalSetupService::resolve_lerobot_release_state(
+        &current,
+        Some(&latest),
+        Some(&manifest),
+        true,
+    );
+    assert_eq!(state, LerobotReleaseState::UpdateAvailable);
+}
+
+#[test]
+fn staging_released_source_replaces_old_dependency_pins_without_reusing_a_venv() {
+    use std::io::Write;
+    let root = std::env::temp_dir().join(format!("vulcan-runtime-stage-{}", uuid::Uuid::now_v7()));
+    fs::create_dir_all(&root).unwrap();
+    let archive_path = root.join("release.zip");
+    let mut archive = zip::ZipWriter::new(fs::File::create(&archive_path).unwrap());
+    for (path, content) in [
+        ("lerobot-vulcan/pyproject.toml", "tag = '0.2.4.dev12'"),
+        ("lerobot-vulcan/uv.lock", "version = '0.2.4.dev12'"),
+        ("lerobot-vulcan/src/lerobot/__init__.py", ""),
+    ] {
+        archive
+            .start_file(path, zip::write::FileOptions::default())
+            .unwrap();
+        archive.write_all(content.as_bytes()).unwrap();
+    }
+    archive.finish().unwrap();
+    let staging = root.join("staging");
+    let stale = staging.join("lerobot-vulcan");
+    fs::create_dir_all(stale.join(".venv")).unwrap();
+    fs::write(stale.join("pyproject.toml"), "tag = '0.2.4.dev9'").unwrap();
+
+    let source = LocalSetupService::stage_lerobot_source(&archive_path, &staging).unwrap();
+    assert!(fs::read_to_string(source.join("pyproject.toml"))
+        .unwrap()
+        .contains("dev12"));
+    assert!(!source.join(".venv").exists());
+
+    let invalid_zip = root.join("invalid.zip");
+    zip::ZipWriter::new(fs::File::create(&invalid_zip).unwrap())
+        .finish()
+        .unwrap();
+    assert!(
+        LocalSetupService::stage_lerobot_source(&invalid_zip, &staging)
+            .unwrap_err()
+            .contains("missing lerobot-vulcan/pyproject.toml")
+    );
+    fs::remove_dir_all(root).unwrap();
 }
 
 #[test]
@@ -274,6 +368,7 @@ fn resolves_update_available_when_current_tag_is_behind() {
         &current_release,
         Some(&latest_release),
         Some(&manifest_release),
+        true,
     );
 
     assert_eq!(state, LerobotReleaseState::UpdateAvailable);
@@ -304,6 +399,7 @@ fn resolves_custom_build_for_untagged_git_checkout() {
         &current_release,
         Some(&latest_release),
         Some(&manifest_release),
+        true,
     );
 
     assert_eq!(state, LerobotReleaseState::CustomBuild);
@@ -334,6 +430,7 @@ fn resolves_unknown_when_manifest_is_missing_release_tag() {
         &current_release,
         Some(&latest_release),
         Some(&manifest_release),
+        true,
     );
 
     assert_eq!(state, LerobotReleaseState::Unknown);
@@ -422,6 +519,40 @@ fn normalizes_real_git_commits_and_rejects_tags() {
         LocalSetupService::normalize_git_commit_sha("vulcan/0.3.0"),
         None
     );
+}
+
+#[test]
+fn downloaded_archive_supersedes_stale_release_metadata() {
+    let marker = LocalSetupService::marker_for_installed_source(
+        Some("https://cdn.example/lerobot-vulcan_vulcan-0.1.20.zip"),
+        Some("vulcan/0.1.15".to_string()),
+        Some("abc1234".to_string()),
+        Some(LerobotCommitMarker {
+            commit: "def5678".to_string(),
+            tag: Some("vulcan/0.1.15".to_string()),
+        }),
+    )
+    .unwrap();
+    assert_eq!(marker.tag.as_deref(), Some("vulcan/0.1.20"));
+    // The archive URL proves the tag, not a Git commit.
+    assert_eq!(marker.commit, "vulcan/0.1.20");
+}
+
+#[test]
+fn dependency_repair_does_not_label_old_source_as_the_latest_release() {
+    let marker = LocalSetupService::marker_for_installed_source(
+        None,
+        None,
+        None,
+        Some(LerobotCommitMarker {
+            commit: "abc1234".to_string(),
+            tag: Some("vulcan/0.1.15".to_string()),
+        }),
+    )
+    .unwrap();
+    assert_eq!(marker.tag.as_deref(), Some("vulcan/0.1.15"));
+    assert_eq!(marker.commit, "abc1234");
+    assert!(LocalSetupService::marker_for_installed_source(None, None, None, None).is_none());
 }
 
 #[test]

@@ -10,7 +10,7 @@ import { useLerobotUpdateStatus } from '@/hooks/System/lerobot-update.hook';
 import { useDesktopAppInstallProgress, useDesktopAppUpdateStatus } from '@/hooks/System/desktop-app-update.hook';
 import { useDesktopSetupProgress } from '@/hooks/System/desktop-setup-progress.hook';
 import { installAvailableDesktopUpdate } from '@/utils/updater/updater';
-import { formatLerobotRuntimeVersionLabel, getLerobotRuntimeStatusMessage } from '@/utils/updater/lerobot-runtime';
+import { formatLerobotRuntimeVersionLabel, getLerobotRuntimeSetupAction, getLerobotRuntimeStatusMessage } from '@/utils/updater/lerobot-runtime';
 import { FaArrowRight, FaCheckCircle, FaCloudDownloadAlt, FaExclamationTriangle, FaTools } from 'react-icons/fa';
 
 type SetupStatus = {
@@ -137,7 +137,7 @@ export default function SetupPage() {
           : appOutdated
             ? `Version ${appAvailable} is ready to install.`
             : 'Your desktop app is up to date.';
-    const runtimeAction = !isInstalled ? 'repair' : runtimeOutdated ? 'update' : 'repair';
+    const runtimeAction = getLerobotRuntimeSetupAction(lerobotStatus);
     const runtimeNeedsAction = !isInstalled || runtimeOutdated;
     const runtimePercent = (() => {
         if (!runtimeProgress?.running) return 0;
@@ -159,15 +159,15 @@ export default function SetupPage() {
         !runtimeOutdated;
     const isCheckingSetupStatus = isLoadingDesktopAppStatus || isLoadingLerobotStatus;
     const runtimeButtonLabel = isRunning
-        ? !isInstalled
-            ? `Installing runtime… ~${runtimePercent}%`
-            : runtimeOutdated
-              ? `Updating runtime… ~${runtimePercent}%`
+        ? runtimeOutdated
+            ? `Updating runtime… ~${runtimePercent}%`
+            : !isInstalled
+              ? `Installing runtime… ~${runtimePercent}%`
               : `Repairing runtime… ~${runtimePercent}%`
-        : !isInstalled
-          ? 'Install runtime'
-          : runtimeOutdated
-            ? `Update runtime${runtimeAvailable === 'unknown' ? '' : ` to ${runtimeAvailable}`}`
+        : runtimeOutdated
+          ? `Update runtime${runtimeAvailable === 'unknown' ? '' : ` to ${runtimeAvailable}`}`
+          : !isInstalled
+            ? 'Install runtime'
             : 'Repair runtime';
 
     if (!isReady) {
@@ -271,18 +271,20 @@ export default function SetupPage() {
                                     loading={isLoadingLerobotStatus}
                                     warning={runtimeError}
                                     updateAvailable={!isInstalled || runtimeOutdated}
-                                    installed={isInstalled}
+                                    installed={isInstalled || runtimeOutdated}
                                 />
                             </div>
 
                             <p
                                 className={`mt-4 text-sm ${runtimeError ? 'text-slate-300' : runtimeOutdated || !isInstalled ? 'text-amber-200' : 'text-emerald-200'}`}
                             >
-                                {!isInstalled
-                                    ? runtimeCurrent === 'unknown'
-                                        ? `No robot runtime is installed. Install${runtimeAvailable === 'unknown' ? ' the latest version' : ` version ${runtimeAvailable}`}.`
-                                        : `Runtime files for version ${runtimeCurrent} were downloaded, but setup is not complete. Finish setup to use them.`
-                                    : runtimeStatusMessage}
+                                {runtimeOutdated
+                                    ? runtimeStatusMessage
+                                    : !isInstalled
+                                      ? runtimeCurrent === 'unknown'
+                                          ? `No robot runtime is installed. Install${runtimeAvailable === 'unknown' ? ' the latest version' : ` version ${runtimeAvailable}`}.`
+                                          : `Runtime files for version ${runtimeCurrent} were downloaded, but setup is not complete. Finish setup to use them.`
+                                      : runtimeStatusMessage}
                             </p>
                             <div className="mt-3 flex flex-wrap gap-x-4 gap-y-1 text-xs text-slate-500">
                                 <span>{isInstalled ? 'Installed' : 'Downloaded'}: {runtimeCurrent}</span>

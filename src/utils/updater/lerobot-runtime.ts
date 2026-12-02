@@ -3,6 +3,9 @@ import type { LerobotUpdateStatus } from '@/hooks/System/lerobot-update.hook';
 export const isLerobotRuntimeUpdateAvailable = (status?: LerobotUpdateStatus | null) =>
     status?.state === 'update_available';
 
+export const getLerobotRuntimeSetupAction = (status?: LerobotUpdateStatus | null): 'update' | 'repair' =>
+    isLerobotRuntimeUpdateAvailable(status) ? 'update' : 'repair';
+
 export const getLerobotRuntimeStatusMessage = (
     status?: LerobotUpdateStatus | null,
     isLoading = false

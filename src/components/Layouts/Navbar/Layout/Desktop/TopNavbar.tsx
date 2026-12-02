@@ -250,7 +250,7 @@ export const DesktopTopNavbar = () => {
                         {showRuntimeUpdateButton && (
                             <LinkButton
                                 href="/desktop/setup"
-                                tooltip="A newer lerobot-vulcan runtime release tag is available. Open Desktop Updates to repair or refresh modules."
+                                tooltip={lerobotStatus?.message || 'Open Desktop Updates to update the robot runtime.'}
                                 className="inline-flex cursor-pointer items-center justify-center rounded-lg border border-amber-400/70 bg-amber-500/10 px-4 py-2 text-sm font-semibold text-amber-200 transition hover:border-amber-300 hover:text-amber-100"
                             >
                                 {runtimeProgress?.running ? `Runtime ~${runtimeProgress.percent}%` : 'Update Available'}
