@@ -33,6 +33,30 @@ never commit signing credentials or other secrets.
 For frontend-only development, use `bun run dev`. Native robot commands require
 the Tauri app.
 
+### Linux serial access
+
+Leader-arm discovery requires access to the USB serial devices. On distributions
+that assign them to `dialout`, add your account once:
+
+```sh
+sudo usermod -aG dialout "$USER"
+```
+
+Restart Linux before reopening the app. A desktop's background user service can
+survive logout and keep the old groups, so logging out and back in may leave
+serial access blocked even when the account is listed in `dialout`.
+
+An account already in `dialout` can also launch the app with the updated group:
+
+```sh
+sg dialout -c /usr/bin/VulcanStudio
+```
+
+For a desktop shortcut, the equivalent launcher entry is
+`Exec=/usr/bin/sg dialout -c /usr/bin/VulcanStudio`. Substitute the actual binary
+path for a user-local installation. This is the launcher workaround verified
+for sessions that retain the old groups; it does not add group membership.
+
 ## Checks
 
 ```sh

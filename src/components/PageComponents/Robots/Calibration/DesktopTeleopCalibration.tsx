@@ -58,10 +58,12 @@ export const DesktopTeleopCalibration = ({ ownedRobot, embedded = false }: { own
     const portsAreDistinct = leftArmPort !== rightArmPort;
     const leftPortDetection = availablePorts?.find((port) => port.port === leftArmPort);
     const rightPortDetection = availablePorts?.find((port) => port.port === rightArmPort);
-    const scanFoundBothCompleteArms = availablePorts !== null && ['left', 'right'].every((arm) => {
-        const matches = availablePorts.filter((port) => port.suggestedArm === arm);
-        return matches.length === 1 && matches[0]?.isComplete === true;
-    });
+    const scanFoundBothCompleteArms =
+        availablePorts !== null &&
+        ['left', 'right'].every((arm) => {
+            const matches = availablePorts.filter((port) => port.suggestedArm === arm);
+            return matches.length === 1 && matches[0]?.isComplete === true;
+        });
     const detectedPortsAreSwapped = leftPortDetection?.suggestedArm === 'right' || rightPortDetection?.suggestedArm === 'left';
     const canRunCalibration = normalizedNickname.length > 0 && hasBothArmPorts && portsAreDistinct && !detectedPortsAreSwapped;
 
@@ -132,7 +134,12 @@ export const DesktopTeleopCalibration = ({ ownedRobot, embedded = false }: { own
                     ...toastSuccessDefaults,
                 });
             } else {
-                toast.info('Port scan finished. Review the scan results below.');
+                const failedPorts = ports.filter((port) => port.probeError);
+                if (failedPorts.length === ports.length) {
+                    toast.error('Could not inspect any serial ports. See the scan results for details.', toastErrorDefaults);
+                } else {
+                    toast.info('Port scan finished. Review the serial port scan results below.');
+                }
             }
         } catch (error: unknown) {
             const message = error instanceof Error ? error.message : typeof error === 'string' ? error : 'Failed to find serial ports.';
@@ -265,13 +272,20 @@ export const DesktopTeleopCalibration = ({ ownedRobot, embedded = false }: { own
                 </button>
             </div>
 
+            <datalist id="desktop-leader-arm-ports">
+                {availablePorts?.map((port) => (
+                    <option key={port.port} value={port.port} />
+                ))}
+            </datalist>
+
             {availablePorts !== null && availablePorts.length > 0 && !scanFoundBothCompleteArms && (
                 <div className="rounded-xl border border-slate-700 bg-slate-900/60 p-4 text-xs text-slate-300">
                     <p className="mb-2 font-semibold text-white">Scan results</p>
-                    <ul className="max-h-40 space-y-1 overflow-y-auto break-words pr-2">
+                    <ul className="max-h-40 space-y-1 overflow-y-auto pr-2 break-words">
                         {availablePorts.map((port) => (
                             <li key={port.port}>
-                                <span className="font-mono">{port.port}</span>: {port.probeError
+                                <span className="font-mono">{port.port}</span>:{' '}
+                                {port.probeError
                                     ? `Could not inspect motors: ${port.probeError}`
                                     : port.motorIds.length === 0
                                       ? 'No motors detected'
@@ -287,6 +301,7 @@ export const DesktopTeleopCalibration = ({ ownedRobot, embedded = false }: { own
                     Left Leader Arm Port
                     <input
                         value={leftArmPortDraft}
+                        list="desktop-leader-arm-ports"
                         onChange={(event) => setLeftArmPortDraft(event.target.value)}
                         disabled={isPending || isSavingPorts}
                         placeholder="COM5 or /dev/robotLeftArm"
@@ -302,7 +317,9 @@ export const DesktopTeleopCalibration = ({ ownedRobot, embedded = false }: { own
                                       : `Detected ${leftPortDetection.suggestedArm === 'left' ? 'Left arm' : 'unexpected arm'} · Motor IDs: ${leftPortDetection.motorIds.join(', ')}${leftPortDetection.isComplete ? '' : ' (incomplete)'}`}
                             </span>
                         ) : (
-                            <span className="mt-2 text-slate-400">This port was not found in the latest scan.</span>
+                            <span className="mt-2 text-slate-400">
+                                {leftArmPort ? 'This port was not found in the latest scan.' : 'Select a port from the scan results.'}
+                            </span>
                         )
                     ) : null}
                 </label>
@@ -310,6 +327,7 @@ export const DesktopTeleopCalibration = ({ ownedRobot, embedded = false }: { own
                     Right Leader Arm Port
                     <input
                         value={rightArmPortDraft}
+                        list="desktop-leader-arm-ports"
                         onChange={(event) => setRightArmPortDraft(event.target.value)}
                         disabled={isPending || isSavingPorts}
                         placeholder="COM6 or /dev/robotRightArm"
@@ -325,7 +343,9 @@ export const DesktopTeleopCalibration = ({ ownedRobot, embedded = false }: { own
                                       : `Detected ${rightPortDetection.suggestedArm === 'right' ? 'Right arm' : 'unexpected arm'} · Motor IDs: ${rightPortDetection.motorIds.join(', ')}${rightPortDetection.isComplete ? '' : ' (incomplete)'}`}
                             </span>
                         ) : (
-                            <span className="mt-2 text-slate-400">This port was not found in the latest scan.</span>
+                            <span className="mt-2 text-slate-400">
+                                {rightArmPort ? 'This port was not found in the latest scan.' : 'Select a port from the scan results.'}
+                            </span>
                         )
                     ) : null}
                 </label>

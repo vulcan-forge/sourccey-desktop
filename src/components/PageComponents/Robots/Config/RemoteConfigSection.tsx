@@ -390,16 +390,24 @@ export const RemoteConfigSection = ({ ownedRobot, embedded = false, showHeader =
                 >
                     <label className="flex max-w-xs flex-col gap-1 text-xs text-slate-300">
                         Log Level
-                        <select
-                            value={desktopEnvironmentSettings?.teleopLogLevel ?? 'warning'}
-                            onChange={(event) => void saveLogLevel(event.target.value as DesktopEnvironmentSettings['teleopLogLevel'])}
-                            disabled={!desktopEnvironmentSettings || isSavingLogLevel}
-                            className="rounded-lg border border-slate-600/80 bg-slate-900 px-3 py-2 text-sm text-slate-100 shadow-[inset_0_0_0_1px_rgba(148,163,184,0.06)] focus:border-slate-500 focus:ring-2 focus:ring-slate-500/30 focus:outline-none disabled:cursor-not-allowed disabled:opacity-60"
-                        >
-                            <option value="info">Info</option>
-                            <option value="warning">Warning</option>
-                            <option value="error">Error</option>
-                        </select>
+                        <span className="relative">
+                            <select
+                                value={desktopEnvironmentSettings?.teleopLogLevel ?? 'warning'}
+                                onChange={(event) => void saveLogLevel(event.target.value as DesktopEnvironmentSettings['teleopLogLevel'])}
+                                disabled={!desktopEnvironmentSettings || isSavingLogLevel}
+                                style={{ colorScheme: 'dark' }}
+                                className="w-full appearance-none rounded-lg border border-slate-600/80 bg-slate-900 py-2 pr-9 pl-3 text-sm text-slate-100 shadow-[inset_0_0_0_1px_rgba(148,163,184,0.06)] focus:border-slate-500 focus:ring-2 focus:ring-slate-500/30 focus:outline-none disabled:cursor-not-allowed disabled:opacity-60"
+                            >
+                                <option value="debug">Debug</option>
+                                <option value="info">Info</option>
+                                <option value="warning">Warning</option>
+                                <option value="error">Error</option>
+                            </select>
+                            <FaChevronDown
+                                aria-hidden="true"
+                                className="pointer-events-none absolute top-1/2 right-3 h-3 w-3 -translate-y-1/2 text-slate-400"
+                            />
+                        </span>
                     </label>
                 </ConfigSection>
             )}

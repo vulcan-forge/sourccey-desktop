@@ -35,7 +35,12 @@ import sys
 from serial.tools import list_ports
 
 PROBE_SCRIPT = """
+import errno
+import getpass
 import json
+import os
+from pathlib import Path
+import shlex
 import sys
 from lerobot.motors.feetech import FeetechMotorsBus
 
@@ -47,7 +52,26 @@ try:
     ids = [motor_id for motor_id in range(1, 13) if bus.ping(motor_id, num_retry=1) is not None]
     print(json.dumps({"motorIds": ids, "probeError": None}))
 except Exception as error:
-    print(json.dumps({"motorIds": [], "probeError": str(error).strip() or error.__class__.__name__}))
+    # LeRobot wraps serial errors; preserve the underlying OS failure.
+    cause = error
+    while cause.__cause__ is not None:
+        cause = cause.__cause__
+    probe_error = str(cause).strip() or cause.__class__.__name__
+    if isinstance(cause, PermissionError) or getattr(cause, "errno", None) in (errno.EACCES, errno.EPERM):
+        probe_error = f"Permission denied opening {sys.argv[1]}."
+        if sys.platform.startswith("linux"):
+            import grp
+            try:
+                group = grp.getgrgid(Path(sys.argv[1]).stat().st_gid)
+                username = getpass.getuser()
+                if username in group.gr_mem and group.gr_gid not in os.getgroups():
+                    probe_error += f" Your account already belongs to {group.gr_name}, but this desktop session still has old permissions. Restart Linux, or launch Vulcan Studio through sg {shlex.quote(group.gr_name)}."
+                elif group.gr_name in ("dialout", "uucp"):
+                    command = f"sudo usermod -aG {shlex.quote(group.gr_name)} {shlex.quote(username)}"
+                    probe_error += f" Run {command}, then restart Linux before reopening Vulcan Studio."
+            except (OSError, KeyError):
+                pass
+    print(json.dumps({"motorIds": [], "probeError": probe_error}))
 finally:
     if bus is not None and bus.is_connected:
         try:
