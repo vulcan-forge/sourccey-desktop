@@ -62,6 +62,8 @@ pub struct KioskUpdateStatus {
     pub lerobot_update_available: bool,
     pub app_current: Option<String>,
     pub app_remote: Option<String>,
+    pub app_installed_version: String,
+    pub app_source_version: Option<String>,
     pub app_current_commit: Option<String>,
     pub app_remote_commit: Option<String>,
     pub lerobot_current: Option<String>,
@@ -184,8 +186,13 @@ impl KioskUpdateService {
         }
     }
 
-    pub fn check_updates(_app_handle: &AppHandle) -> Result<KioskUpdateStatus, String> {
+    pub fn check_updates(app_handle: &AppHandle) -> Result<KioskUpdateStatus, String> {
         let repo_root = DirectoryService::get_current_dir()?;
+        let app_installed_version = app_handle.package_info().version.to_string();
+        let app_source_version = std::fs::read_to_string(repo_root.join("package.json"))
+            .ok()
+            .and_then(|source| serde_json::from_str::<serde_json::Value>(&source).ok())
+            .and_then(|value| value.get("version")?.as_str().map(str::to_owned));
         let app_tag_prefix = Self::resolve_prefix_env(
             "SOURCCEY_KIOSK_APP_TAG_PREFIX",
             Self::DEFAULT_KIOSK_APP_TAG_PREFIX,
@@ -222,7 +229,7 @@ impl KioskUpdateService {
             .as_ref()
             .and_then(|tag| tag.commit_sha.clone())
             .or_else(|| Self::resolve_ref_commit(&repo_root, update_ref));
-        let app_update_available = if app_remote_info.is_some() {
+        let source_update_available = if app_remote_info.is_some() {
             !Self::is_repo_up_to_date(
                 &repo_root,
                 app_current.as_deref(),
@@ -235,6 +242,11 @@ impl KioskUpdateService {
                 _ => false,
             }
         };
+        let app_update_available = source_update_available
+            || Self::installed_app_needs_update(
+                &app_installed_version,
+                app_source_version.as_deref(),
+            );
 
         let lerobot_dir = repo_root.join("modules").join("lerobot-vulcan");
         let lerobot_current = Self::resolve_current_repo_tag(&lerobot_dir, &lerobot_tag_prefix);
@@ -270,6 +282,8 @@ impl KioskUpdateService {
             lerobot_update_available,
             app_current,
             app_remote,
+            app_installed_version,
+            app_source_version,
             app_current_commit,
             app_remote_commit,
             lerobot_current,
@@ -631,6 +645,16 @@ impl KioskUpdateService {
         };
         Self::record_progress(&progress);
         let _ = app_handle.emit("kiosk:setup-progress", progress);
+    }
+
+    fn installed_app_needs_update(installed: &str, source: Option<&str>) -> bool {
+        match (
+            Self::parse_prefixed_semver(installed, ""),
+            source.and_then(|value| Self::parse_prefixed_semver(value, "")),
+        ) {
+            (Some(installed), Some(source)) => installed < source,
+            _ => false,
+        }
     }
 
     fn resolve_prefix_env(name: &str, fallback: &str) -> String {

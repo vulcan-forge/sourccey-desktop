@@ -7,7 +7,7 @@
     },
     "scripts": {
         "dev": "next dev",
-        "build": "next build",
+        "build": "node node_modules/next/dist/bin/next build",
         "export": "next export -o out",
         "start": "next start",
         "test": "bun test tests/build tests/frontend",

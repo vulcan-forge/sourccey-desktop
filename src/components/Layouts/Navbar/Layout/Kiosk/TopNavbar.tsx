@@ -28,7 +28,6 @@ import {
 } from '@/hooks/System/system-info.hook';
 import { LinkButton } from '@/components/Elements/Link/LinkButton';
 import { useKioskUpdateStatus } from '@/hooks/System/kiosk-update.hook';
-import { useDesktopAppUpdateStatus } from '@/hooks/System/desktop-app-update.hook';
 import { networkSummary, useNetworkStatus } from '@/hooks/WIFI/network.hook';
 
 export const KioskTopNavbar = () => {
@@ -40,8 +39,7 @@ export const KioskTopNavbar = () => {
     const networkStatus = useNetworkStatus();
     const network = networkSummary(networkStatus.isError ? undefined : networkStatus.data);
     const { data: kioskUpdateStatus } = useKioskUpdateStatus({ enabled: shouldCheckUpdates });
-    const { data: desktopAppUpdateStatus } = useDesktopAppUpdateStatus({ enabled: shouldCheckUpdates });
-    const hasConfirmedUpdate = Boolean(kioskUpdateStatus?.lerobotUpdateAvailable || desktopAppUpdateStatus?.updateAvailable);
+    const hasConfirmedUpdate = Boolean(kioskUpdateStatus?.lerobotUpdateAvailable || kioskUpdateStatus?.appUpdateAvailable);
     const isSystemInfoLoading = !hasLoadedSystemInfo(systemInfo);
 
     useEffect(() => {

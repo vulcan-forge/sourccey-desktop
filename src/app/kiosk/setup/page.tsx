@@ -129,8 +129,8 @@ export default function KioskSetupPage() {
         }
     };
 
-    const appCurrent = normalizeVersionLabel(kioskUpdateStatus?.appCurrent, kioskUpdateStatus?.appCurrentCommit);
-    const appLatest = normalizeVersionLabel(kioskUpdateStatus?.appRemote, kioskUpdateStatus?.appRemoteCommit);
+    const appCurrent = normalizeVersionLabel(kioskUpdateStatus?.appInstalledVersion ?? kioskUpdateStatus?.appCurrent, kioskUpdateStatus?.appCurrentCommit);
+    const appLatest = normalizeVersionLabel(kioskUpdateStatus?.appRemote ?? kioskUpdateStatus?.appSourceVersion, kioskUpdateStatus?.appRemoteCommit);
     const appOutdated = Boolean(kioskUpdateStatus?.appUpdateAvailable);
     const runtimeCurrent = normalizeVersionLabel(kioskUpdateStatus?.lerobotCurrent, kioskUpdateStatus?.lerobotCurrentCommit);
     const runtimeLatest = normalizeVersionLabel(kioskUpdateStatus?.lerobotRemote, kioskUpdateStatus?.lerobotRemoteCommit);

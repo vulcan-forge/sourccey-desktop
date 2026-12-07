@@ -11,6 +11,8 @@ export type KioskUpdateStatus = {
     lerobotUpdateAvailable: boolean;
     appCurrent?: string | null;
     appRemote?: string | null;
+    appInstalledVersion?: string | null;
+    appSourceVersion?: string | null;
     appCurrentCommit?: string | null;
     appRemoteCommit?: string | null;
     lerobotCurrent?: string | null;
