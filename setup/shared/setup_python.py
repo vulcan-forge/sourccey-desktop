@@ -11,6 +11,7 @@ import subprocess
 import sys
 import shutil
 import shlex
+import re
 from pathlib import Path
 from typing import Callable, Optional
 
@@ -469,29 +470,67 @@ class PythonSetupManager:
                 self.print_error("uv was not found; run the uv setup step first")
                 return False
 
-            profile = "sourccey-desktop" if desktop else "sourccey-robot"
-            command = [uv_path, "sync", "--locked", "--extra", profile]
-            if desktop:
-                command.extend(["--extra", "xvla"])
-
-            self.print_status(
-                f"Installing lerobot-vulcan in editable mode with the {profile} profile..."
+            machine_profile = "desktop" if desktop else "robot"
+            python_path = lerobot_path / ".venv" / (
+                "Scripts/python.exe" if os.name == "nt" else "bin/python"
             )
-
-            result = self._run_command_as_real_user(
-                command,
-                lerobot_path,
-                env_overrides,
-            )
-            success = result.returncode == 0
-
-            if success:
-                self.print_success(
-                    f"lerobot-vulcan {profile} environment synchronized successfully"
+            if not python_path.exists():
+                result = self._run_command_as_real_user(
+                    [uv_path, "venv", "--python", "3.12", str(lerobot_path / ".venv")],
+                    lerobot_path, env_overrides,
                 )
+                if result.returncode != 0:
+                    self.print_error("Could not create the Vulcan Python environment")
+                    return False
+
+            # Install the plugin explicitly: upstream LeRobot 0.7 does not expose
+            # the old sourccey-robot/desktop wrapper extras. Both requirements in
+            # one transaction keep this selected local Vulcan checkout in use.
+            command = [uv_path, "pip", "install", "--python", str(python_path),
+                       "--upgrade-package", "lerobot-robot-sourccey", "-e",
+                       ".[xvla]" if desktop else "."]
+            plugin_path = self.project_root / "modules" / "lerobot-robot-sourccey"
+            if plugin_path.exists():
+                if not (plugin_path / "src/lerobot_robot_sourccey/__init__.py").is_file():
+                    self.print_error(f"Invalid local Sourccey checkout: {plugin_path}")
+                    return False
+                self.print_status(f"Using local editable Sourccey checkout: {plugin_path}")
+                command.extend(["-e", f"{plugin_path}[{machine_profile}]"])
             else:
-                self.print_error(f"lerobot-vulcan {profile} environment setup failed")
+                ref = os.environ.get("SOURCCEY_ROBOT_REF", "main")
+                if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._/-]{0,199}", ref):
+                    self.print_error("Invalid SOURCCEY_ROBOT_REF; use a Git tag, commit, or branch")
+                    return False
+                requirement = (
+                    f"lerobot-robot-sourccey[{machine_profile}] @ "
+                    f"git+https://github.com/vulcan-forge/lerobot-robot-sourccey.git@{ref}"
+                )
+                self.print_status(f"Installing Sourccey from Git revision {ref}")
+                command.append(requirement)
+            result = self._run_command_as_real_user(command, lerobot_path, env_overrides)
+            if result.returncode != 0:
+                self.print_error(f"Vulcan/Sourccey {machine_profile} package installation failed")
                 return False
+
+            if not desktop:
+                # Refuse old packages before any privileged post-install work.
+                # This also catches an out-of-date local editable checkout.
+                result = self._run_command_as_real_user(
+                    [str(python_path), "-c",
+                     "from lerobot_robot_sourccey.setup import build_parser; "
+                     "from lerobot_robot_sourccey.setup_audio import set_robot_playback_volume, DEFAULT_PLAYBACK_VOLUME; "
+                     "assert DEFAULT_PLAYBACK_VOLUME == 100; "
+                     "from lerobot_robot_sourccey.robots.sourccey.modules.events.executor import LocalAudioConfig; "
+                     "assert LocalAudioConfig().tts_words_per_minute == 115; "
+                     "from lerobot_robot_sourccey.robots.protobuf.generated.sourccey_pb2 import SourcceyRobotAction, SourcceyRobotState; "
+                     "assert 'expires_at_unix_ms' in SourcceyRobotAction.DESCRIPTOR.fields_by_name; "
+                     "assert 'telemetry_json' in SourcceyRobotState.DESCRIPTOR.fields_by_name; "
+                     "build_parser().parse_args(['robot', '--audio-only', '--dry-run'])"],
+                    lerobot_path, env_overrides,
+                )
+                if result.returncode != 0:
+                    self.print_error("Installed Sourccey lacks current audio/motion/telemetry support (0.2.6 or newer). Update the local checkout or SOURCCEY_ROBOT_REF.")
+                    return False
 
             setup_executable = lerobot_path / ".venv" / (
                 "Scripts/sourccey-setup.exe" if os.name == "nt" else "bin/sourccey-setup"
