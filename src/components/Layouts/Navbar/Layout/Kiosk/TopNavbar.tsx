@@ -104,7 +104,8 @@ export const KioskTopNavbar = () => {
     const batteryPercent = calculateBatteryPercent(systemInfo.batteryData);
     const batteryIsCharging = isBatteryCharging(systemInfo.batteryData);
     const batteryPercentString = batteryPercent >= 0 ? `${batteryPercent}%` : 'Off';
-    const networkLabel = networkStatus.isError ? 'Status unavailable' : network.detail;
+    const isIpAddressLoading = !systemInfo.ipAddress || systemInfo.ipAddress === '...';
+    const networkLabel = isIpAddressLoading ? 'Checking address' : systemInfo.ipAddress;
     return (
         <nav className="relative z-80 flex h-16 flex-col border-b border-slate-700 bg-slate-800 backdrop-blur-md">
             <div className="flex h-full items-center justify-between px-8">
@@ -173,8 +174,8 @@ export const KioskTopNavbar = () => {
                                 {network.wired ? <FaNetworkWired className="h-4 w-4" /> : <FaWifi className="h-4 w-4" />}
                             </span>
                             <span className="hidden min-w-0 sm:flex sm:flex-col">
-                                <span className="leading-4">{network.label}</span>
-                                {networkStatus.isPending ? (
+                                <span className="leading-4">IP address</span>
+                                {isIpAddressLoading ? (
                                     <span className="skeleton-shimmer mt-1 h-2.5 w-20 rounded-full bg-slate-500/50" />
                                 ) : (
                                     <span className="max-w-32 truncate text-xs font-normal text-slate-400">{networkLabel}</span>
