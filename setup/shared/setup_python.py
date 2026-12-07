@@ -518,11 +518,13 @@ class PythonSetupManager:
                 result = self._run_command_as_real_user(
                     [str(python_path), "-c",
                      "from lerobot_robot_sourccey.setup import build_parser; "
+                     "from lerobot_robot_sourccey.setup_audio import set_robot_playback_volume, DEFAULT_PLAYBACK_VOLUME; "
+                     "assert DEFAULT_PLAYBACK_VOLUME == 100; "
                      "build_parser().parse_args(['robot', '--audio-only', '--dry-run'])"],
                     lerobot_path, env_overrides,
                 )
                 if result.returncode != 0:
-                    self.print_error("Installed Sourccey lacks audio setup support. Update the local checkout or SOURCCEY_ROBOT_REF.")
+                    self.print_error("Installed Sourccey lacks audio setup support with the 100% playback default. Update the local checkout or SOURCCEY_ROBOT_REF.")
                     return False
 
             setup_executable = lerobot_path / ".venv" / (

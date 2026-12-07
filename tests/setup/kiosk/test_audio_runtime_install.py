@@ -47,6 +47,9 @@ def test_explicit_plugin_install_works_without_vulcan_wrapper_extras(setup_case,
     assert command[-1].startswith("lerobot-robot-sourccey[desktop] @" if desktop else "lerobot-robot-sourccey[robot] @")
     assert command[-1].endswith(".git@main")
     assert calls[-1][0][1:] == ["desktop" if desktop else "robot"]
+    if not desktop:
+        assert "DEFAULT_PLAYBACK_VOLUME == 100" in calls[1][0][-1]
+        assert "set_robot_playback_volume" in calls[1][0][-1]
     assert all(cwd == root for _, cwd, _ in calls)
 
 

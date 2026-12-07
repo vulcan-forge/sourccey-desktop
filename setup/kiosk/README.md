@@ -167,3 +167,10 @@ modules/lerobot-vulcan/.venv/bin/sourccey-setup robot --audio-only
 The new Sourccey installer must be published (or present in the local checkout)
 for this flow to succeed. These setup commands prepare dependencies and configuration;
 starting robot/audio services remains explicit.
+
+
+Robot audio setup sets speaker playback and the active software output to 100%,
+unmutes output, and saves ALSA/WirePlumber defaults through the installed
+`lerobot-robot-sourccey` setup helper. Microphone capture, monitoring, and boost
+controls are unchanged. The kiosk capability check rejects an older robot
+package that lacks this playback-default support. Setup plays no test sound.
