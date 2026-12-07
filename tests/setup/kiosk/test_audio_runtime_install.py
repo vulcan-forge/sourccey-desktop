@@ -82,7 +82,7 @@ def test_old_plugin_capability_failure_stops_before_privileged_setup(setup_case,
     monkeypatch.setattr(manager, "_run_command_as_real_user", fake)
     assert not manager.setup_python_environment()
     assert len(calls) == 2
-    assert any("lacks audio setup support" in message for message in messages)
+    assert any("lacks current audio/motion/telemetry support" in message for message in messages)
 
 
 def test_failed_package_install_stops_post_install(setup_case, monkeypatch):

@@ -174,3 +174,12 @@ unmutes output, and saves ALSA/WirePlumber defaults through the installed
 `lerobot-robot-sourccey` setup helper. Microphone capture, monitoring, and boost
 controls are unchanged. The kiosk capability check rejects an older robot
 package that lacks this playback-default support. Setup plays no test sound.
+
+Robot setup requires the Sourccey plugin's expiring motor-command and sensor
+telemetry capabilities (0.2.6 or newer), as well as the 100% playback default.
+The plugin provides five camera observations (including front-bottom), background
+LiDAR/IMU/battery snapshots and the independent ZeroMQ event channel on 5557.
+New audio configurations use a slower 115 wpm voice and a 60-second processing
+budget. Existing device mappings and audio permissions are preserved; setup never
+moves the robot, speaks a test phrase or enables the microphone.
+See the plugin's [remote control guide](https://github.com/vulcan-forge/lerobot-robot-sourccey/blob/main/docs/03-sdk/03-control-and-telemetry.md).

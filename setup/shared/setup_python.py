@@ -520,11 +520,16 @@ class PythonSetupManager:
                      "from lerobot_robot_sourccey.setup import build_parser; "
                      "from lerobot_robot_sourccey.setup_audio import set_robot_playback_volume, DEFAULT_PLAYBACK_VOLUME; "
                      "assert DEFAULT_PLAYBACK_VOLUME == 100; "
+                     "from lerobot_robot_sourccey.robots.sourccey.modules.events.executor import LocalAudioConfig; "
+                     "assert LocalAudioConfig().tts_words_per_minute == 115; "
+                     "from lerobot_robot_sourccey.robots.protobuf.generated.sourccey_pb2 import SourcceyRobotAction, SourcceyRobotState; "
+                     "assert 'expires_at_unix_ms' in SourcceyRobotAction.DESCRIPTOR.fields_by_name; "
+                     "assert 'telemetry_json' in SourcceyRobotState.DESCRIPTOR.fields_by_name; "
                      "build_parser().parse_args(['robot', '--audio-only', '--dry-run'])"],
                     lerobot_path, env_overrides,
                 )
                 if result.returncode != 0:
-                    self.print_error("Installed Sourccey lacks audio setup support with the 100% playback default. Update the local checkout or SOURCCEY_ROBOT_REF.")
+                    self.print_error("Installed Sourccey lacks current audio/motion/telemetry support (0.2.6 or newer). Update the local checkout or SOURCCEY_ROBOT_REF.")
                     return False
 
             setup_executable = lerobot_path / ".venv" / (
