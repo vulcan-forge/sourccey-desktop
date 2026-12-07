@@ -120,3 +120,50 @@ Regression checks: `bun run test:wifi-ui`, `bun test tests/build tests/frontend`
 Rust tests validate command construction and secret cleanup. These checks do not
 replace physical radio/cable validation. NetworkManager reference:
 [connection activation and device management](https://networkmanager.pages.freedesktop.org/NetworkManager/NetworkManager/nmcli.html).
+
+## Python runtime and audio preparation
+
+On an existing kiosk, refresh the selected local Vulcan runtime and its Sourccey
+plugin using this command from the desktop repository root:
+
+```bash
+sudo python3 setup/kiosk/setup.py --python-only
+```
+
+This creates a Python 3.12 environment if needed, or reuses the existing supported
+environment. It installs local Vulcan and the Sourccey plugin together explicitly,
+so it also works with LeRobot 0.7 without Sourccey wrapper extras. A local
+`modules/lerobot-robot-sourccey` checkout is installed editably and preserved,
+including local work; update that checkout before running setup if needed. When
+no local checkout exists, the installer downloads Sourccey from its Git `main`
+branch. To select a tested tag or immutable commit instead:
+
+```bash
+sudo SOURCCEY_ROBOT_REF=YOUR_TAG_OR_COMMIT python3 setup/kiosk/setup.py --python-only
+```
+
+`SOURCCEY_ROBOT_REF` applies to Git downloads, not an existing local checkout.
+An older checkout lacking the new audio setup options is rejected with an update
+instruction before privileged post-install setup. Python packages are installed
+as the invoking kiosk user; system setup retains the required root privileges.
+The installed Sourccey command performs post-install work in this environment,
+without recursively bootstrapping a second `.venv`.
+
+Robot post-install setup installs missing `alsa-utils` and `espeak-ng` utilities
+and creates a disabled private audio configuration for the kiosk user. It does
+not play sound, record, start an event listener, or replace existing audio
+configuration. Select the speaker/microphone mappings and explicitly enable audio
+before a hardware test. Existing services can already own port 5557; coordinate
+with that listener before starting a separate audio service.
+
+The kiosk command also runs its existing device-mapping and battery provisioning
+steps; stop the host before running it. For **only** audio preparation after the
+package is current, use this command instead:
+
+```bash
+modules/lerobot-vulcan/.venv/bin/sourccey-setup robot --audio-only
+```
+
+The new Sourccey installer must be published (or present in the local checkout)
+for this flow to succeed. These setup commands prepare dependencies and configuration;
+starting robot/audio services remains explicit.

@@ -270,7 +270,7 @@ class KioskSetupScript:
 
     def check_uv(self) -> bool:
         """Check if uv is installed (optional but recommended)"""
-        return self.python_manager.check_uv()
+        return self.python_manager.ensure_uv()
 
     #################################################################
     # System setup functions
