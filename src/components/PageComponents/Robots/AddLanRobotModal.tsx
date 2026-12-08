@@ -78,7 +78,7 @@ export const AddLanRobotModal = ({ existingNicknames, initialDraft, isOpen, onCl
     return (
         <GeneralModal isOpen={isOpen} onClose={() => !isSubmitting && onClose()} title="Add LAN Robot" size="md">
             <div className="rounded-lg border border-slate-700/70 bg-slate-900/60 p-4 text-sm text-slate-300">
-                Add a robot directly on this desktop for LAN teleoperation. Cloud pairing stays on the kiosk for now.
+                Add a robot directly on this desktop for LAN teleoperation.
             </div>
             {initialDraft?.host ? (
                 <div className="rounded-lg border border-emerald-500/40 bg-emerald-500/10 p-4 text-sm text-emerald-100">

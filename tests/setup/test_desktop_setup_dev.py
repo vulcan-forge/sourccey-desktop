@@ -78,10 +78,11 @@ def test_non_root_setup_does_not_restart(monkeypatch):
     assert rerun_as_invoking_user_if_needed() is None
 
 
-def test_desktop_setup_only_selects_required_submodule_by_default():
+def test_desktop_setup_has_no_runtime_submodules_by_default():
     script = _create_script()
 
-    assert script.git_manager.submodule_paths == ["modules/lerobot-vulcan"]
+    assert script.git_manager.submodule_paths == []
+    assert script.with_lerobot is False
 
 
 def test_setup_can_enable_optional_dataset_sync(monkeypatch):
@@ -254,6 +255,7 @@ def test_linux_inotify_ensure_persists_and_reloads_limits(monkeypatch):
 
 def test_run_aborts_when_base_setup_step_fails(monkeypatch):
     script = _create_script()
+    script.with_lerobot = True
     launch_calls = []
 
     monkeypatch.setattr(script, "check_project_structure", lambda: True)
@@ -361,3 +363,24 @@ def test_windows_prerequisites_accept_vs_build_tools(monkeypatch):
     )
 
     assert script.ensure_desktop_tauri_prerequisites() is True
+
+
+def test_default_setup_skips_robot_runtime_and_submodules(monkeypatch):
+    script = _create_script()
+    for name in ["check_project_structure", "check_python_version", "check_git", "ensure_bun", "ensure_rust", "ensure_desktop_tauri_prerequisites", "ensure_linux_tauri_prerequisites", "ensure_linux_inotify_limits", "setup_bun_packages", "ensure_env_file"]:
+        monkeypatch.setattr(script, name, lambda: True)
+    def unexpected(*args, **kwargs):
+        raise AssertionError("Desktop shell setup must not install robot packages")
+    for name in ["ensure_uv", "setup_git_submodules", "setup_python_environment"]:
+        monkeypatch.setattr(script, name, unexpected)
+    assert script.run() is True
+
+
+def test_lerobot_setup_is_explicit_and_selects_only_its_module(monkeypatch):
+    captured = {}
+    def fake_run(self, **kwargs):
+        captured.update(enabled=self.with_lerobot, modules=self.git_manager.submodule_paths)
+        return True
+    monkeypatch.setattr(DesktopDevSetupScript, "run", fake_run)
+    assert setup(with_lerobot=True) is True
+    assert captured == {"enabled": True, "modules": ["modules/lerobot-vulcan"]}

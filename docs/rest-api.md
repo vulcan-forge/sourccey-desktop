@@ -16,7 +16,7 @@ settings. Old saved `custom_graphql_api_url` values and the legacy
 `NEXT_PUBLIC_GRAPHQL_API_URL` variable are accepted and converted from `/v1/graphql`
 to `/v1`; `/api/v1` configuration values are also normalized to `/v1`.
 
-Studio dataset sync and kiosk pairing already use REST and retain their existing
+The optional Studio dataset sync package retains its existing
 Studio hosts and `/api/v1` routes. Dataset sync's `VULCAN_DATASET_SYNC_API_BASE_URL`
 override remains an API origin without `/v1`. These routes are independent of the
 Website account/catalog routes. Local robot storage continues through Tauri.

@@ -1,0 +1,434 @@
+"use client";
+import { workspaceFetch, desktopInfo, socketEndpoint } from "@/workspace/lib/transport";
+import { isTauri } from "@tauri-apps/api/core";
+
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
+import {
+  currentRobotEndpoint,
+  serverRobotEndpoint,
+  subscribeToPage,
+} from "@/workspace/lib/robot-endpoint";
+import type { AISelection } from "@/workspace/lib/ai";
+import { parseEvent, type Robot } from "@/workspace/lib/protocol";
+
+type Message = {
+  id: string;
+  role: "user" | "assistant" | "tool";
+  text: string;
+  model?: string;
+};
+type Chat = {
+  id: string;
+  robotId: string;
+  title: string;
+  messages: Message[];
+  ai?: AISelection;
+  toolsEnabled?: boolean;
+};
+const uid = () => crypto.randomUUID();
+
+export function useRobotWorkspace(defaultAI?: AISelection) {
+  const defaultEndpoint = useSyncExternalStore(
+    subscribeToPage,
+    currentRobotEndpoint,
+    serverRobotEndpoint,
+  );
+  const [endpointOverride, setEndpoint] = useState<string | null>(null);
+  const endpoint = endpointOverride ?? defaultEndpoint;
+  useEffect(() => {
+    if (isTauri()) void desktopInfo().then(info => setEndpoint(info.endpoint)).catch(() => {});
+  }, []);
+  const [transport, setTransport] = useState<"offline" | "scanning" | "online">(
+    "offline",
+  );
+  const [robots, setRobots] = useState<Robot[]>([]);
+  const [connected, setConnected] = useState<string[]>([]);
+  const [selected, setSelected] = useState<string | null>(null);
+  const [connecting, setConnecting] = useState<string | null>(null);
+  const [stopped, setStopped] = useState<string[]>([]);
+  const [chats, setChats] = useState<Chat[]>([]);
+  const [chatId, setChatId] = useState<string | null>(null);
+  const [draft, setDraft] = useState("");
+  const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
+  const [discover, setDiscover] = useState(true);
+  const [leftOpen, setLeftOpen] = useState(false);
+  const [rightOpen, setRightOpen] = useState(false);
+  const [controls, setControls] = useState(false);
+  const [search, setSearch] = useState("");
+  const [pending, setPending] = useState(false);
+  const [mode, setMode] = useState("local");
+  const [lastSeen, setLastSeen] = useState<Record<string, number>>({});
+  const [now, setNow] = useState(0);
+  const socket = useRef<WebSocket | null>(null);
+  const timeout = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const requestTimers = useRef(
+    new Map<string, ReturnType<typeof setTimeout>>(),
+  );
+  const pendingRequests = useRef(
+    new Map<string, { chatId: string; robotId: string }>(),
+  );
+  const connectingTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const active = robots.find((r) => r.id === selected);
+  const chat = chats.find((c) => c.id === chatId);
+  const isStopped = !!selected && stopped.includes(selected);
+  const stale =
+    !!selected && (!lastSeen[selected] || now - lastSeen[selected] > 6000);
+  const ready =
+    transport === "online" &&
+    !!selected &&
+    connected.includes(selected) &&
+    !stale;
+
+  const clearRequests = useCallback(() => {
+    requestTimers.current.forEach(clearTimeout);
+    requestTimers.current.clear();
+    pendingRequests.current.clear();
+    setPending(false);
+  }, []);
+  useEffect(() => {
+    const interval = setInterval(() => setNow(Date.now()), 1000);
+    const timers = requestTimers.current;
+    return () => {
+      clearInterval(interval);
+      if (timeout.current) clearTimeout(timeout.current);
+      if (connectingTimer.current) clearTimeout(connectingTimer.current);
+      timers.forEach(clearTimeout);
+      if (socket.current) {
+        socket.current.onclose = null;
+        socket.current.close();
+      }
+    };
+  }, []);
+
+  const transmit = (data: object) => {
+    if (socket.current?.readyState !== WebSocket.OPEN) {
+      setError("Local connection is offline. Discover robots to reconnect.");
+      return false;
+    }
+    socket.current.send(JSON.stringify(data));
+    return true;
+  };
+  const newChat = (robotId = selected, initialAI = defaultAI) => {
+    const id = uid();
+    setChats((prev) => [
+      {
+        id,
+        robotId: robotId || "",
+        title: "New conversation",
+        messages: [],
+        ai: initialAI
+          ? { provider: initialAI.provider, model: initialAI.model }
+          : undefined,
+      },
+      ...prev,
+    ]);
+    setChatId(id);
+    setDraft("");
+    setDiscover(false);
+    setLeftOpen(false);
+    return id;
+  };
+  const setChatModel = (id: string, ai: AISelection) =>
+    setChats((prev) => prev.map((c) => (c.id === id ? { ...c, ai } : c)));
+  const setChatTools = (id: string, toolsEnabled: boolean) =>
+    setChats((prev) =>
+      prev.map((c) => (c.id === id ? { ...c, toolsEnabled } : c)),
+    );
+  const appendMessages = (id: string, additions: Omit<Message, "id">[]) => {
+    setChats((prev) =>
+      prev.map((c) =>
+        c.id === id
+          ? {
+              ...c,
+              title: c.messages.length
+                ? c.title
+                : additions.find((m) => m.role === "user")?.text.slice(0, 32) ||
+                  c.title,
+              messages: [
+                ...c.messages,
+                ...additions.map((m) => ({ ...m, id: uid() })),
+              ],
+            }
+          : c,
+      ),
+    );
+  };
+  const scan = async () => {
+    try {
+      const response = await workspaceFetch("/api/robots/session", {
+        headers: { "x-vulcan-request": "1" },
+        credentials: "same-origin",
+      });
+      if (!response.ok) throw new Error();
+    } catch {
+      setError("The robot workspace is unavailable. Try again shortly.");
+      return;
+    }
+    let url: URL;
+    try {
+      url = new URL(endpoint);
+      if (
+        !["ws:", "wss:"].includes(url.protocol) ||
+        url.username ||
+        url.password
+      )
+        throw new Error();
+    } catch {
+      setError(
+        "Enter a valid ws:// or wss:// endpoint without embedded credentials.",
+      );
+      return;
+    }
+    if (!isTauri() && location.protocol === "https:" && url.protocol !== "wss:") {
+      setError("This HTTPS page needs a secure wss:// robot endpoint.");
+      return;
+    }
+    let socketUrl: string;
+    try { socketUrl = await socketEndpoint(url.toString()); }
+    catch { setError("The desktop connection could not start. Restart the app and try again."); return; }
+    if (socket.current) {
+      socket.current.onclose = null;
+      socket.current.close();
+    }
+    clearRequests();
+    if (timeout.current) clearTimeout(timeout.current);
+    if (connectingTimer.current) clearTimeout(connectingTimer.current);
+    setConnecting(null);
+    setTransport("scanning");
+    setError("");
+    setRobots([]);
+    setConnected([]);
+    setSelected(null);
+    setControls(false);
+    const ws = new WebSocket(socketUrl);
+    socket.current = ws;
+    timeout.current = setTimeout(() => {
+      ws.close();
+      setTransport("offline");
+      setError(
+        "Discovery timed out. Check that your local robot service is running.",
+      );
+    }, 15000);
+    ws.onopen = () => ws.send(JSON.stringify({ type: "discover" }));
+    ws.onmessage = (event) => {
+      const data = parseEvent(event.data);
+      if (!data) return;
+      if (data.type === "discovered") {
+        if (timeout.current) clearTimeout(timeout.current);
+        setTransport("online");
+        setRobots(data.robots!);
+        setMode(data.mode || "local");
+      } else if (data.type === "connected" && data.robotId) {
+        if (connectingTimer.current) clearTimeout(connectingTimer.current);
+        setConnecting(null);
+        setConnected((prev) => [...new Set([...prev, data.robotId!])]);
+        setSelected(data.robotId);
+        setLastSeen((prev) => ({ ...prev, [data.robotId!]: Date.now() }));
+        setNow(Date.now());
+        newChat(data.robotId);
+        setNotice("");
+      } else if (data.type === "telemetry" && data.robot) {
+        setRobots((prev) =>
+          prev.map((r) => (r.id === data.robot!.id ? data.robot! : r)),
+        );
+        setLastSeen((prev) => ({ ...prev, [data.robot!.id]: Date.now() }));
+        setStopped((prev) =>
+          data.status === "stopped"
+            ? [...new Set([...prev, data.robot!.id])]
+            : prev.filter((id) => id !== data.robot!.id),
+        );
+      } else if (data.type === "disconnected" && data.robotId) {
+        setConnected((prev) => prev.filter((id) => id !== data.robotId));
+        setSelected((prev) => (prev === data.robotId ? null : prev));
+        setDiscover(true);
+        setControls(false);
+      } else if (["reply", "ack", "error"].includes(data.type)) {
+        const request = data.requestId
+          ? pendingRequests.current.get(data.requestId)
+          : undefined;
+        if (request && data.requestId) {
+          clearTimeout(requestTimers.current.get(data.requestId));
+          requestTimers.current.delete(data.requestId);
+          pendingRequests.current.delete(data.requestId);
+          setPending(pendingRequests.current.size > 0);
+          setChats((prev) =>
+            prev.map((c) =>
+              c.id === request.chatId
+                ? {
+                    ...c,
+                    messages: [
+                      ...c.messages,
+                      {
+                        id: uid(),
+                        role: data.type === "reply" ? "assistant" : "tool",
+                        text: data.message || "Request acknowledged.",
+                      },
+                    ],
+                  }
+                : c,
+            ),
+          );
+          if (data.type === "ack" && data.action === "stop")
+            setStopped((prev) => [...new Set([...prev, request.robotId])]);
+          if (data.type === "ack" && data.action === "resume")
+            setStopped((prev) => prev.filter((id) => id !== request.robotId));
+        }
+        if (
+          data.type === "ack" &&
+          ["stop", "resume"].includes(data.action || "")
+        )
+          setNotice(data.message || "Command confirmed.");
+        if (data.type === "error")
+          setError(data.message || "The robot service rejected this request.");
+      }
+    };
+    ws.onerror = () =>
+      setError(
+        "Couldn’t reach the robot service. Check the endpoint and make sure the robot bridge is running.",
+      );
+    ws.onclose = () => {
+      if (timeout.current) clearTimeout(timeout.current);
+      if (connectingTimer.current) clearTimeout(connectingTimer.current);
+      clearRequests();
+      setTransport("offline");
+      setConnected([]);
+      setConnecting(null);
+      setControls(false);
+      setError("Connection closed. Discover robots to reconnect.");
+    };
+  };
+  const connect = (robot: Robot) => {
+    setError("");
+    setConnecting(robot.id);
+    if (!transmit({ type: "connect", robotId: robot.id })) {
+      setConnecting(null);
+      return;
+    }
+    connectingTimer.current = setTimeout(() => {
+      setConnecting(null);
+      setError("The robot did not confirm the connection. Try again.");
+    }, 6000);
+  };
+  const request = (type: "chat" | "command", value: string) => {
+    if (!ready || !chat || pending) return;
+    const id = uid();
+    if (
+      !transmit({
+        type,
+        robotId: selected,
+        requestId: id,
+        ...(type === "chat" ? { message: value } : { action: value }),
+      })
+    )
+      return;
+    pendingRequests.current.set(id, { chatId: chat.id, robotId: selected! });
+    setPending(true);
+    requestTimers.current.set(
+      id,
+      setTimeout(() => {
+        pendingRequests.current.delete(id);
+        requestTimers.current.delete(id);
+        setPending(pendingRequests.current.size > 0);
+        setError(
+          "Request timed out. Check the connection before trying again.",
+        );
+      }, 10000),
+    );
+    setChats((prev) =>
+      prev.map((c) =>
+        c.id === chat.id
+          ? {
+              ...c,
+              title: c.messages.length ? c.title : value.slice(0, 32),
+              messages: [
+                ...c.messages,
+                {
+                  id: uid(),
+                  role: "user",
+                  text: type === "chat" ? value : `Run tool: ${value}`,
+                },
+              ],
+            }
+          : c,
+      ),
+    );
+    if (type === "chat") setDraft("");
+  };
+  const stop = () => {
+    if (!selected || !connected.includes(selected)) return;
+    // Stop always bypasses pending chat/tool requests.
+    if (
+      transmit({
+        type: "command",
+        robotId: selected,
+        requestId: uid(),
+        action: "stop",
+      })
+    )
+      setNotice("Stop requested. Waiting for telemetry confirmation.");
+  };
+
+  const disconnect = () => {
+    if (selected) transmit({ type: "disconnect", robotId: selected });
+    setConnected((prev) => prev.filter((id) => id !== selected));
+    setSelected(null);
+    setDiscover(true);
+    setRightOpen(false);
+    setControls(false);
+  };
+  return {
+    appendMessages,
+    setChatModel,
+    setChatTools,
+    disconnect,
+    endpoint,
+    setEndpoint,
+    transport,
+    robots,
+    connected,
+    selected,
+    setSelected,
+    connecting,
+    stopped,
+    chats,
+    chatId,
+    setChatId,
+    draft,
+    setDraft,
+    error,
+    setError,
+    notice,
+    setNotice,
+    discover,
+    setDiscover,
+    leftOpen,
+    setLeftOpen,
+    rightOpen,
+    setRightOpen,
+    controls,
+    setControls,
+    search,
+    setSearch,
+    pending,
+    mode,
+    active,
+    chat,
+    isStopped,
+    stale,
+    ready,
+    canControl: ready && !active?.readOnly,
+    transmit,
+    newChat,
+    scan,
+    connect,
+    request,
+    stop,
+  };
+}

@@ -128,7 +128,7 @@ export const CalibrationDebugLogs = ({
 
     const handleClearLogs = async () => {
         if (!tauriAvailable) {
-            setClearErrorMessage('Calibration logs are only available inside the desktop or kiosk app.');
+            setClearErrorMessage('Calibration logs are only available inside the desktop app.');
             return;
         }
 
@@ -196,7 +196,7 @@ export const CalibrationDebugLogs = ({
 
             {!tauriAvailable ? (
                 <div className="mt-4 rounded-lg border border-slate-700 bg-slate-950/60 px-4 py-3 text-sm text-slate-400">
-                    Calibration logs are available inside the desktop or kiosk app.
+                    Calibration logs are available inside the desktop app.
                 </div>
             ) : (
                 <>

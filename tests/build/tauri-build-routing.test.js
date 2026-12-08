@@ -10,9 +10,6 @@ describe('Tauri build routing', () => {
         expect(shouldRunReleaseFlow(['build'], { VULCAN_RELEASE_BUILD: '1' })).toBe(false);
     });
 
-    test('keeps kiosk builds on the direct unsigned build path', () => {
-        expect(shouldRunReleaseFlow(['build'], { VULCAN_KIOSK_BUILD: '1' })).toBe(false);
-    });
 
     test('does not route development commands through release builds', () => {
         expect(shouldRunReleaseFlow(['dev'], {})).toBe(false);

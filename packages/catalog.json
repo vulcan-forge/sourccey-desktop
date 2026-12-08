@@ -1,0 +1,29 @@
+{
+  "schemaVersion": 1,
+  "packages": [
+    {
+      "id": "lerobot",
+      "name": "LeRobot",
+      "description": "Calibration, teleoperation, dataset recording, and policy runtimes.",
+      "platforms": ["linux", "macos", "windows"],
+      "driver": "lerobot",
+      "module": "lerobot-vulcan"
+    },
+    {
+      "id": "harness",
+      "name": "Sourccey Harness",
+      "description": "A home for our agent harness, task execution, and evaluation tools.",
+      "platforms": ["linux", "macos", "windows"],
+      "driver": null,
+      "module": null
+    },
+    {
+      "id": "slam",
+      "name": "SLAM tools",
+      "description": "A home for mapping, localization, and navigation tools.",
+      "platforms": ["linux", "macos", "windows"],
+      "driver": null,
+      "module": null
+    }
+  ]
+}

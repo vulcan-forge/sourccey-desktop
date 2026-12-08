@@ -2,7 +2,7 @@
 """
 Python Setup Utilities for Sourccey Desktop
 
-This module contains Python-specific setup functions used by both desktop and kiosk setup scripts.
+This module contains Python-specific setup functions used by desktop setup scripts.
 """
 
 import os

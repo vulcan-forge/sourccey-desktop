@@ -5,4 +5,3 @@ pub mod dataset_sync;
 pub mod log;
 pub mod robot;
 pub mod settings;
-pub mod status;

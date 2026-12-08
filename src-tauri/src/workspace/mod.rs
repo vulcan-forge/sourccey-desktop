@@ -1,0 +1,340 @@
+mod ai;
+mod registry;
+
+use axum::{
+    extract::{
+        ws::{Message, WebSocket},
+        WebSocketUpgrade,
+    },
+    http::{HeaderMap, StatusCode},
+    response::{IntoResponse, Response},
+    routing::get,
+    Router,
+};
+use serde_json::{json, Value};
+use std::{collections::HashSet, time::Duration};
+
+fn simulator_enabled() -> bool {
+    std::env::var("VULCAN_SIMULATOR").as_deref() == Ok("1")
+}
+fn robots() -> Value {
+    robot_catalog(simulator_enabled())
+}
+fn robot_catalog(simulator: bool) -> Value {
+    if !simulator {
+        return json!([]);
+    }
+    json!([
+        {"id":"sourccey-01","name":"Sourccey","model":"Mobile manipulator","battery":86,"latency":12,"temperature":38,"signal":96},
+        {"id":"atlas-02","name":"Atlas","model":"Research platform","battery":72,"latency":18,"temperature":35,"signal":92}
+    ])
+}
+#[derive(serde::Deserialize)]
+struct SocketQuery {
+    token: String,
+}
+async fn upgrade(
+    axum::extract::Query(query): axum::extract::Query<SocketQuery>,
+    headers: HeaderMap,
+    ws: WebSocketUpgrade,
+) -> Response {
+    let origin = headers
+        .get("origin")
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("");
+    if !matches!(
+        origin,
+        "tauri://localhost"
+            | "http://tauri.localhost"
+            | "https://tauri.localhost"
+            | "http://localhost:3000"
+            | "http://127.0.0.1:3000"
+    ) {
+        return (StatusCode::FORBIDDEN, "Origin not allowed").into_response();
+    }
+    let token = query.token;
+    if !simulator_enabled() && !registry::browser_allowed(&token) {
+        return (StatusCode::UNAUTHORIZED, "Connect a robot workspace first").into_response();
+    }
+    ws.max_message_size(16 * 1024)
+        .on_upgrade(move |socket| session(socket, token))
+}
+async fn send(socket: &mut WebSocket, value: Value) -> bool {
+    socket
+        .send(Message::Text(value.to_string().into()))
+        .await
+        .is_ok()
+}
+async fn session(mut socket: WebSocket, token: String) {
+    let demo = simulator_enabled() && !registry::browser_allowed(&token);
+    let connection_mode = if demo { "simulator" } else { "bridge" };
+    let visible_robots = || {
+        if demo {
+            robots()
+        } else {
+            registry::browser_robots(&token)
+        }
+    };
+    let mut connected = HashSet::<String>::new();
+    let mut stopped = HashSet::<String>::new();
+    let mut tick = tokio::time::interval(Duration::from_secs(2));
+    loop {
+        tokio::select! {
+            _ = tick.tick() => {
+                for robot in visible_robots().as_array().unwrap() {
+                    if connected.contains(robot["id"].as_str().unwrap()) && !send(&mut socket, json!({"type":"telemetry","robot":robot,"status": if stopped.contains(robot["id"].as_str().unwrap()) {"stopped"} else {"ready"}})).await { return; }
+                }
+            }
+            incoming = socket.recv() => {
+                let Some(Ok(message)) = incoming else { return; };
+                let Message::Text(text) = message else { continue; };
+                let Ok(data) = serde_json::from_str::<Value>(&text) else {
+                    if !send(&mut socket, json!({"type":"error","message":"Invalid JSON"})).await { return; }
+                    continue;
+                };
+                let kind = data["type"].as_str().unwrap_or("");
+                let request_id = data["requestId"].as_str().unwrap_or("");
+                let id = data["robotId"].as_str().unwrap_or("");
+                let valid = visible_robots().as_array().unwrap().iter().any(|r| r["id"] == id);
+                let reply = match kind {
+                    "discover" => {if !demo{let _=registry::browser_tool(&token,"discover_robots",&json!({})).await;}json!({"type":"discovered","robots":visible_robots(),"mode":connection_mode})},
+                    "connect" if valid => { connected.insert(id.into()); json!({"type":"connected","robotId":id,"mode":connection_mode}) },
+                    "disconnect" => { connected.remove(id); json!({"type":"disconnected","robotId":id}) },
+                    "ping" => json!({"type":"pong"}),
+                    "chat" if connected.contains(id) && !demo=>json!({"type":"error","requestId":request_id,"message":"This bridge is read-only. Use an AI connection for chat."}),
+                    "chat" if connected.contains(id) => json!({"type":"reply","requestId":request_id,"robotId":id,"message":"I’m connected through the local simulator. You can inspect telemetry, run a system check, or try the manual controls. Natural-language robot execution will arrive with the relay and model integration; this message has not moved the robot."}),
+                    "command" if connected.contains(id) && !demo=>json!({"type":"error","requestId":request_id,"message":"This bridge is read-only. Hardware commands are unavailable."}),
+                    "command" if connected.contains(id) => {
+                        let action = data["action"].as_str().unwrap_or("");
+                        match action {
+                            "stop" => { stopped.insert(id.into()); json!({"type":"ack","requestId":request_id,"action":action,"message":"Simulator stopped. Resume to enable movement controls."}) },
+                            "resume" => { stopped.remove(id); json!({"type":"ack","requestId":request_id,"action":action,"message":"Simulator resumed. Manual controls are available."}) },
+                            "forward" | "backward" | "left" | "right" | "home" if stopped.contains(id) => json!({"type":"error","requestId":request_id,"message":"Robot is stopped. Resume before moving."}),
+                            "forward" | "backward" | "left" | "right" | "home" | "inspect" => json!({"type":"ack","requestId":request_id,"action":action,"message":format!("Simulator acknowledged {action}. No physical robot command was sent.")}),
+                            _ => json!({"type":"error","requestId":request_id,"message":"Unsupported action"})
+                        }
+                    },
+                    _ => json!({"type":"error","requestId":request_id,"message":"Connect an available robot before sending requests."})
+                };
+                if !send(&mut socket, reply).await { return; }
+            }
+        }
+    }
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn demo_devices_require_explicit_opt_in() {
+        assert_eq!(robot_catalog(false), json!([]));
+        assert_eq!(robot_catalog(true).as_array().unwrap().len(), 2);
+    }
+}
+
+use std::sync::Arc;
+use tokio::sync::Mutex;
+
+/// Credentials live in Rust memory for this app session; never in browser storage.
+pub struct DesktopWorkspace {
+    origin: String,
+    robot_token: String,
+    ai_session: Arc<Mutex<String>>,
+    client: reqwest::Client,
+}
+
+pub async fn start() -> Result<DesktopWorkspace, String> {
+    let router = Router::new()
+        .route("/ws", get(upgrade))
+        .nest("/ai", ai::router())
+        .merge(registry::router());
+    let listener = tokio::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0))
+        .await
+        .map_err(|e| format!("Could not start the desktop workspace: {e}"))?;
+    let port = listener.local_addr().map_err(|e| e.to_string())?.port();
+    tauri::async_runtime::spawn(async move {
+        if let Err(error) = axum::serve(listener, router).await {
+            eprintln!("Desktop workspace stopped: {error}");
+        }
+    });
+    let origin = format!("http://127.0.0.1:{port}");
+    let client = reqwest::Client::builder()
+        .redirect(reqwest::redirect::Policy::none())
+        .timeout(Duration::from_secs(365))
+        .build()
+        .map_err(|e| e.to_string())?;
+    let response: Value = client
+        .post(format!("{origin}/registry/workspaces"))
+        .send()
+        .await
+        .map_err(|e| e.to_string())?
+        .json()
+        .await
+        .map_err(|e| e.to_string())?;
+    let robot_token = response["token"]
+        .as_str()
+        .ok_or("Could not create the desktop robot workspace")?
+        .to_owned();
+    Ok(DesktopWorkspace {
+        origin,
+        robot_token,
+        ai_session: Arc::new(Mutex::new(String::new())),
+        client,
+    })
+}
+
+#[tauri::command]
+pub fn workspace_info(state: tauri::State<'_, DesktopWorkspace>) -> Value {
+    let endpoint = state.origin.replacen("http:", "ws:", 1) + "/ws";
+    json!({"origin":state.origin,"endpoint":endpoint,"socketEndpoint":format!("{}?token={}",endpoint,state.robot_token)})
+}
+
+#[tauri::command]
+pub async fn workspace_request(
+    state: tauri::State<'_, DesktopWorkspace>,
+    area: String,
+    action: String,
+    body: Option<Value>,
+) -> Result<Value, String> {
+    let (method, path) = request_route(&area, &action, body.as_ref())?;
+    let mut request = state
+        .client
+        .request(method, format!("{}{}", state.origin, path))
+        .header("x-vulcan-session", state.ai_session.lock().await.clone())
+        .header("x-vulcan-workspace", &state.robot_token)
+        .bearer_auth(&state.robot_token);
+    if let Some(body) = body {
+        request = request.json(&body);
+    }
+    let response = request
+        .send()
+        .await
+        .map_err(|_| "The desktop workspace request failed. Try again.".to_string())?;
+    let ok = response.status().is_success();
+    let mut data: Value = response
+        .json()
+        .await
+        .map_err(|_| "The desktop workspace returned an invalid response.".to_string())?;
+    if area == "ai" {
+        if let Some(session) = data.get("sessionId").and_then(Value::as_str) {
+            *state.ai_session.lock().await = session.to_owned();
+        }
+        if let Some(object) = data.as_object_mut() {
+            object.remove("sessionId");
+        }
+        if action == "disconnect" && data["connected"] == false {
+            state.ai_session.lock().await.clear();
+        }
+    }
+    Ok(json!({"ok":ok,"data":data}))
+}
+
+fn request_route(
+    area: &str,
+    action: &str,
+    body: Option<&Value>,
+) -> Result<(reqwest::Method, String), String> {
+    use reqwest::Method;
+    let route = match (area, action) {
+        ("ai", "connection") => (Method::GET, "/ai/connection".into()),
+        ("ai", "connect" | "disconnect" | "default" | "refresh" | "cancel" | "chat") => {
+            (Method::POST, format!("/ai/{action}"))
+        }
+        ("robots", "session") => (Method::GET, "/registry/session".into()),
+        ("robots", "pairing" | "tokens") => (Method::POST, format!("/registry/{action}")),
+        ("robots", "revoke") => (Method::DELETE, "/registry/tokens".into()),
+        ("robots", "unpair") => {
+            let id = body
+                .and_then(|v| v["id"].as_str())
+                .filter(|id| {
+                    !id.is_empty() && id.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'-')
+                })
+                .ok_or("Invalid bridge ID")?;
+            (Method::DELETE, format!("/registry/bridges/{id}"))
+        }
+        _ => return Err("Unsupported desktop workspace action".into()),
+    };
+    Ok(route)
+}
+
+async fn scan_lan(token: &str) -> Result<(), String> {
+    use crate::modules::robot::services::discovery_service::LanRobotDiscoveryService;
+    match LanRobotDiscoveryService::discover_lan_robots().await {
+        Ok(result) => {
+            let robots: Vec<Value> = result.hosts.into_iter().map(|host| {
+                json!({"id":format!("lan-{}",host.ip_address.replace('.',"-")),
+                    "name":host.nickname.or(host.robot_name).unwrap_or_else(||host.ip_address.clone()),
+                    "model":host.robot_type.unwrap_or_else(||"Sourccey".into()),
+                    "battery":null,"latency":null,"temperature":host.thermal_data.and_then(|t| t.temperature_celsius),
+                    "signal":null,"readOnly":true,"bridgeId":"desktop-lan",
+                    "ipAddress":host.ip_address,"hostRunning":host.host_running})
+            }).collect();
+            registry::update_desktop_lan(token, robots);
+            Ok(())
+        }
+        Err(error) => {
+            registry::update_desktop_lan(token, vec![]);
+            Err(error)
+        }
+    }
+}
+
+#[cfg(test)]
+mod desktop_tests {
+    use super::*;
+    #[test]
+    fn ipc_routes_cannot_escape_registered_operations() {
+        assert!(request_route("ai", "chat", None).is_ok());
+        assert!(request_route("robots", "unpair", Some(&json!({"id":"bridge-1"}))).is_ok());
+        assert!(request_route("robots", "unpair", Some(&json!({"id":"../ai/connect"}))).is_err());
+        assert!(request_route("ai", "../registry/workspaces", None).is_err());
+        assert!(request_route("unknown", "chat", None).is_err());
+    }
+
+    #[tokio::test]
+    async fn embedded_workspace_creates_an_authenticated_isolated_session() {
+        let workspace = start().await.expect("start embedded workspace");
+        let session = workspace
+            .client
+            .get(format!("{}/registry/session", workspace.origin))
+            .bearer_auth(&workspace.robot_token)
+            .send()
+            .await
+            .unwrap();
+        assert!(session.status().is_success());
+        let data: Value = session.json().await.unwrap();
+        assert_eq!(data["bridges"], json!([]));
+        let rejected = workspace
+            .client
+            .get(format!("{}/registry/session", workspace.origin))
+            .bearer_auth("wrong-session")
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(rejected.status(), reqwest::StatusCode::UNAUTHORIZED);
+        let ai: Value = workspace
+            .client
+            .get(format!("{}/ai/connection", workspace.origin))
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(ai["connected"], false);
+        assert!(ai.get("sessionId").is_none());
+        registry::update_desktop_lan(
+            &workspace.robot_token,
+            vec![
+                json!({"id":"test-device","name":"Test robot","model":"Sourccey","battery":null,"latency":null,"temperature":null,"signal":null,"readOnly":true}),
+            ],
+        );
+        assert_eq!(
+            registry::browser_robots(&workspace.robot_token)
+                .as_array()
+                .unwrap()
+                .len(),
+            1
+        );
+        assert_eq!(registry::browser_robots("wrong-session"), json!([]));
+    }
+}

@@ -11,17 +11,15 @@
         "export": "next export -o out",
         "start": "next start",
         "test": "bun test tests/build tests/frontend",
-        "test:wifi-ui": "bun tests/wifi/browser-ui.test.js",
         "test:rest-ui": "bun tests/rest/browser-ui.test.js",
         "test:setup": "bun scripts/test/setup-tests.js",
-        "test:rust": "cargo test -q --manifest-path src-tauri/Cargo.toml",
+        "test:rust": "bun scripts/test/rust-tests.js",
         "test:recording": "uv run --no-sync --project modules/lerobot-vulcan python -m unittest discover -s tests/vr_recording -p test_adapter.py",
         "test:all": "bun run test && bun run test:setup && bun run test:recording && bun run test:rust",
         "lint": "eslint .",
         "tauri": "bun scripts/build/tauri-env.js",
         "tauri:release:check": "bun scripts/build/release.js --check",
-        "tauri:kiosk": "export DISPLAY=:0.0 && xhost +local: 2>/dev/null || true && bun tauri dev -- -- --kiosk",
-        "tauri:kiosk desktop": "bun tauri dev -- -- --kiosk"
+        "test:workspace-ui": "node tests/workspace/browser-ui.test.mjs"
     },
     "dependencies": {
         "@stripe/react-stripe-js": "^4.0.2",
@@ -37,6 +35,7 @@
         "@tauri-apps/plugin-process": "^2.3.0",
         "@tauri-apps/plugin-updater": "~2",
         "clsx": "^2.1.1",
+        "lucide-react": "0.468.0",
         "next": "16.3.4",
         "postcss": "^8.5.6",
         "react": "^19.2.1",

@@ -100,7 +100,7 @@ if (existsSync(envPath)) {
 
 const args = process.argv.slice(2);
 const requiresSigningKeys = args[0] === 'build';
-if (args[0] === 'dev' && !checkLinuxInotifyLimits()) {
+if (args[0] === 'dev' && !args.includes('--help') && !args.includes('-h') && !checkLinuxInotifyLimits()) {
     process.exit(1);
 }
 const tauriCandidates =
@@ -135,10 +135,9 @@ if (shouldRunReleaseFlow(args)) {
 }
 
 function stageUvResource() {
-    // Tauri validates configured bundle resources for both `dev` and `build`.
-    // Platform-specific uv binaries are intentionally not committed, so stage
-    // the host's installed uv before either command starts.
-    if (args[0] !== 'dev' && args[0] !== 'build') return () => {};
+    // Release installers bundle uv for optional package setup. Shell development
+    // does not require uv or any robot runtime resources.
+    if (args[0] !== 'build') return () => {};
 
     const executableName = process.platform === 'win32' ? 'uv.exe' : 'uv';
     const destination = join(process.cwd(), 'src-tauri', 'resources', 'uv', executableName);
@@ -149,7 +148,7 @@ function stageUvResource() {
     const located = spawnSync(locator[0], locator[1], { encoding: 'utf8' });
     const source = located.status === 0 ? String(located.stdout).split(/\r?\n/, 1)[0].trim() : '';
     if (!source || !existsSync(source)) {
-        console.error('[tauri-env] uv is required for Tauri development and builds. Install uv and ensure it is on PATH.');
+        console.error('[tauri-env] uv is required for release builds. Install uv and ensure it is on PATH.');
         process.exit(1);
     }
 
@@ -171,6 +170,13 @@ const cleanup = () => {
 };
 
 const effectiveArgs = [...args];
+if (args[0] === 'dev') {
+    // Tauri validates even unused bundle resources during dev. Keep the shell
+    // runnable before the developer opts into a Python package.
+    const separator = effectiveArgs.indexOf('--');
+    effectiveArgs.splice(separator < 0 ? effectiveArgs.length : separator, 0,
+        '--config', JSON.stringify({ bundle: { resources: ['resources/uv/README.txt'] } }));
+}
 
 const child = spawn(bin, effectiveArgs, { stdio: 'inherit', env: process.env });
 

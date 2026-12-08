@@ -1,6 +1,7 @@
 // Run separately: bun tests/rest/browser-ui.test.js
 // Exercises real components with mocked HTTP/native boundaries; no account or robot is used.
 import { chromium } from 'playwright-core';
+import { existsSync } from 'node:fs';
 import assert from 'node:assert/strict';
 import path from 'node:path';
 
@@ -13,7 +14,7 @@ if (!baseURL) {
         plugins: [{
             name: 'mock-next-router',
             setup(builder) {
-                builder.onResolve({ filter: /^next\/navigation$/ }, () => ({ path: path.join(import.meta.dir, '../wifi/browser-router.ts') }));
+                builder.onResolve({ filter: /^next\/navigation$/ }, () => ({ path: path.join(import.meta.dir, './browser-router.ts') }));
             },
         }],
     });
@@ -35,7 +36,8 @@ if (!baseURL) {
         server.stop(true);
     }
 } else {
-    const browser = await chromium.launch({ channel: process.platform === 'win32' ? 'msedge' : 'chrome', headless: true });
+    const executablePath = process.env.CHROME_PATH || chromium.executablePath();
+    const browser = await chromium.launch({ ...(existsSync(executablePath) ? { executablePath } : { channel: process.platform === 'win32' ? 'msedge' : 'chrome' }), headless: true });
     let passed = 0;
     const test = async (name, url, check) => {
         const page = await browser.newPage();

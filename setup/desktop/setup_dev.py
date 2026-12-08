@@ -118,6 +118,7 @@ class DesktopDevSetupScript:
     }
 
     def __init__(self):
+        self.with_lerobot = False
         self.project_root = project_root
         self.errors: list[str] = []
         self.warnings: list[str] = []
@@ -134,7 +135,7 @@ class DesktopDevSetupScript:
         self.git_manager = GitSetupManager(
             self.project_root,
             *callbacks,
-            submodule_paths=["modules/lerobot-vulcan"],
+            submodule_paths=[],
         )
 
     def print_status(self, message: str, color: str = Colors.BLUE):
@@ -185,7 +186,7 @@ class DesktopDevSetupScript:
     def setup_git_submodules(self, use_https: bool = False) -> bool:
         if self.git_manager.submodule_paths is not None:
             self.print_status(
-                "Skipping optional lerobot-dataset-sync submodule. "
+                "Installing LeRobot; skipping optional lerobot-dataset-sync. "
                 "Use --with-dataset-sync to install it."
             )
         return self.git_manager.setup_git_submodules(use_https=use_https)
@@ -572,7 +573,7 @@ class DesktopDevSetupScript:
             self.print_error("System requirements check failed.")
             return False
 
-        if not self.ensure_uv():
+        if self.with_lerobot and not self.ensure_uv():
             self.print_error("uv is required for Sourccey desktop setup.")
             self.print_error("Install uv from https://docs.astral.sh/uv/getting-started/installation/")
             self.print_error("Then run this script again.")
@@ -599,27 +600,28 @@ class DesktopDevSetupScript:
 
         self.print_header("SETTING UP PROJECT")
 
-        if not self.setup_git_submodules(use_https=use_https):
-            self.print_error("Git submodule setup failed.")
+        if self.with_lerobot:
+            if not self.setup_git_submodules(use_https=use_https):
+                self.print_error("Git submodule setup failed.")
 
-            if not use_https:
-                self.print_error("")
-                self.print_error("This might be due to SSH connectivity issues.")
-                self.print_error("Try running setup with HTTPS instead:")
-                self.print_error("")
-                self.print_error(
-                    f"  {self.current_python_command()} setup/desktop/setup_dev.py --use-https"
-                )
-                self.print_error("")
-                self.print_error("This will use HTTPS URLs instead of SSH for git operations.")
-            else:
-                self.print_error("Git submodule setup failed even with HTTPS.")
-                self.print_error("Check your internet connection and try again.")
-            return False
+                if not use_https:
+                    self.print_error("")
+                    self.print_error("This might be due to SSH connectivity issues.")
+                    self.print_error("Try running setup with HTTPS instead:")
+                    self.print_error("")
+                    self.print_error(
+                        f"  {self.current_python_command()} setup/desktop/setup_dev.py --use-https"
+                    )
+                    self.print_error("")
+                    self.print_error("This will use HTTPS URLs instead of SSH for git operations.")
+                else:
+                    self.print_error("Git submodule setup failed even with HTTPS.")
+                    self.print_error("Check your internet connection and try again.")
+                return False
 
-        if not self.setup_python_environment():
-            self.print_error("Project setup failed.")
-            return False
+            if not self.setup_python_environment():
+                self.print_error("Project setup failed.")
+                return False
 
         if not self.setup_bun_packages():
             self.print_error("Project setup failed.")
@@ -644,9 +646,13 @@ def setup(
     use_https: bool = False,
     launch: bool = False,
     with_dataset_sync: bool = False,
+    with_lerobot: bool = False,
 ) -> bool:
     """Convenience entrypoint for tests and other scripts."""
     script = DesktopDevSetupScript()
+    script.with_lerobot = with_lerobot or with_dataset_sync
+    if script.with_lerobot:
+        script.git_manager.submodule_paths = ["modules/lerobot-vulcan"]
     if with_dataset_sync:
         script.git_manager.submodule_paths = None
     return script.run(use_https=use_https, launch=launch)
@@ -676,9 +682,13 @@ def main() -> None:
         default=False,
         help="Also install the optional private lerobot-dataset-sync submodule",
     )
+    parser.add_argument("--with-lerobot", action="store_true", help="Also prepare the optional LeRobot Python runtime")
     args = parser.parse_args()
 
     script = DesktopDevSetupScript()
+    script.with_lerobot = args.with_lerobot or args.with_dataset_sync
+    if script.with_lerobot:
+        script.git_manager.submodule_paths = ["modules/lerobot-vulcan"]
     if args.with_dataset_sync:
         script.git_manager.submodule_paths = None
 

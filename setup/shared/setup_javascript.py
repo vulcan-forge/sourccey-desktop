@@ -2,8 +2,8 @@
 """
 JavaScript/Bun Setup Utilities for Sourccey Desktop
 
-This module contains JavaScript and Bun-specific setup functions used by both
-desktop and kiosk setup scripts. It handles cross-platform scenarios including
+This module contains JavaScript and Bun-specific setup functions used by
+desktop setup scripts. It handles cross-platform scenarios including
 proper sudo handling on Linux.
 """
 

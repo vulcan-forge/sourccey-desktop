@@ -67,7 +67,7 @@ export const DiscoverLanRobotsModal = ({ isOpen, onClose, onSelectRobot }: Disco
     return (
         <GeneralModal isOpen={isOpen} onClose={() => !isDiscovering && onClose()} title="Discover Robots on This LAN" size="lg">
             <div className="rounded-xl border border-slate-700/70 bg-slate-900/60 p-4 text-sm text-slate-300">
-                Discovery sends the Sourccey LAN broadcast and waits for kiosk devices on your local network to reply. A robot can show
+                Discovery sends the Sourccey LAN broadcast and waits for robots on your local network to reply. A robot can show
                 up here even if its host process is currently stopped.
             </div>
 
