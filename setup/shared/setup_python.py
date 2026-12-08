@@ -17,6 +17,8 @@ from typing import Callable, Optional
 
 from setup_helper import get_real_user_home, should_run_as_user, wrap_command
 
+SOURCCEY_ROBOT_REVISION = "52ab25cd5c3e2cd56d82a116382819edb730079a"
+
 #################################################################
 # Helper Functions
 #################################################################
@@ -471,45 +473,62 @@ class PythonSetupManager:
                 return False
 
             machine_profile = "desktop" if desktop else "robot"
-            python_path = lerobot_path / ".venv" / (
-                "Scripts/python.exe" if os.name == "nt" else "bin/python"
-            )
-            if not python_path.exists():
-                result = self._run_command_as_real_user(
-                    [uv_path, "venv", "--python", "3.12", str(lerobot_path / ".venv")],
-                    lerobot_path, env_overrides,
-                )
-                if result.returncode != 0:
-                    self.print_error("Could not create the Vulcan Python environment")
-                    return False
-
-            # Install the plugin explicitly: upstream LeRobot 0.7 does not expose
-            # the old sourccey-robot/desktop wrapper extras. Both requirements in
-            # one transaction keep this selected local Vulcan checkout in use.
-            command = [uv_path, "pip", "install", "--python", str(python_path),
-                       "--upgrade-package", "lerobot-robot-sourccey", "-e",
-                       ".[xvla]" if desktop else "."]
+            profile = f"sourccey-{machine_profile}"
             plugin_path = self.project_root / "modules" / "lerobot-robot-sourccey"
             if plugin_path.exists():
                 if not (plugin_path / "src/lerobot_robot_sourccey/__init__.py").is_file():
                     self.print_error(f"Invalid local Sourccey checkout: {plugin_path}")
                     return False
+                plugin_requirement = ["-e", f"{plugin_path}[{machine_profile}]"]
                 self.print_status(f"Using local editable Sourccey checkout: {plugin_path}")
-                command.extend(["-e", f"{plugin_path}[{machine_profile}]"])
             else:
-                ref = os.environ.get("SOURCCEY_ROBOT_REF", "main")
+                ref = os.environ.get("SOURCCEY_ROBOT_REF", SOURCCEY_ROBOT_REVISION)
                 if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._/-]{0,199}", ref):
                     self.print_error("Invalid SOURCCEY_ROBOT_REF; use a Git tag, commit, or branch")
                     return False
-                requirement = (
+                plugin_requirement = [
                     f"lerobot-robot-sourccey[{machine_profile}] @ "
                     f"git+https://github.com/vulcan-forge/lerobot-robot-sourccey.git@{ref}"
-                )
+                ]
                 self.print_status(f"Installing Sourccey from Git revision {ref}")
-                command.append(requirement)
+
+            # Preserve the selected Vulcan release's dependency versions and indexes.
+            # Never replace a failed locked sync with an unconstrained pip install.
+            command = [uv_path, "sync", "--locked", "--extra", profile]
+            if desktop:
+                command.extend(["--extra", "xvla"])
+            self.print_status(f"Synchronizing the locked {profile} environment...")
             result = self._run_command_as_real_user(command, lerobot_path, env_overrides)
             if result.returncode != 0:
-                self.print_error(f"Vulcan/Sourccey {machine_profile} package installation failed")
+                self.print_error(f"Locked {profile} environment setup failed")
+                return False
+
+            python_path = lerobot_path / ".venv" / (
+                "Scripts/python.exe" if os.name == "nt" else "bin/python"
+            )
+            # Refresh just the plugin for audio/control support. It cannot change
+            # torch or any other dependency chosen by the release lockfile.
+            command = [uv_path, "pip", "install", "--python", str(python_path),
+                       "--no-deps", *plugin_requirement]
+            result = self._run_command_as_real_user(command, lerobot_path, env_overrides)
+            if result.returncode != 0:
+                self.print_error(f"Sourccey {machine_profile} plugin installation failed")
+                return False
+
+            result = self._run_command_as_real_user(
+                [uv_path, "pip", "check", "--python", str(python_path)], lerobot_path, env_overrides,
+            )
+            if result.returncode != 0:
+                self.print_error("Sourccey is incompatible with the locked runtime; update the release lockfile instead of upgrading dependencies during setup.")
+                return False
+            # pip check covers base dependencies; also validate the selected
+            # plugin extras, whose dependencies may be conditional or nested.
+            result = self._run_command_as_real_user(
+                [str(python_path), str(Path(__file__).with_name("check_plugin_dependencies.py")), machine_profile],
+                lerobot_path, env_overrides,
+            )
+            if result.returncode != 0:
+                self.print_error("Sourccey profile dependencies do not match the release lockfile; update the lockfile before running post-install setup.")
                 return False
 
             if not desktop:

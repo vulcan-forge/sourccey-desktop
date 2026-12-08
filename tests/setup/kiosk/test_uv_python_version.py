@@ -53,11 +53,12 @@ def test_setup_python_environment_syncs_desktop_editable_profile(monkeypatch, tm
 
     assert manager.setup_python_environment(desktop=True) is True
 
-    assert captured[0][0][:3] == [str(Path("/tmp/uv")), "pip", "install"]
-    assert ".[xvla]" in captured[0][0]
-    assert captured[0][0][-1].startswith("lerobot-robot-sourccey[desktop] @ git+")
-    assert captured[1][0][-1] == "desktop"
-    assert Path(captured[1][0][0]).name in {"sourccey-setup", "sourccey-setup.exe"}
+    assert captured[0][0][:3] == [str(Path("/tmp/uv")), "sync", "--locked"]
+    assert captured[0][0][3:] == ["--extra", "sourccey-desktop", "--extra", "xvla"]
+    assert captured[1][0][-1].startswith("lerobot-robot-sourccey[desktop] @ git+")
+    assert "--no-deps" in captured[1][0]
+    assert captured[-1][0][-1] == "desktop"
+    assert Path(captured[-1][0][0]).name in {"sourccey-setup", "sourccey-setup.exe"}
     assert captured[0][1] == tmp_path / "modules" / "lerobot-vulcan"
     assert "UV_PYTHON" not in captured[0][2]
     assert Path(captured[0][2]["SOURCCEY_UV_BIN"]) == Path("/tmp/uv")
@@ -83,11 +84,13 @@ def test_setup_python_environment_syncs_robot_editable_profile(monkeypatch, tmp_
 
     assert manager.setup_python_environment(skip_udev=skip_udev) is True
 
-    assert captured[0][0][:3] == [str(Path("/tmp/uv")), "pip", "install"]
-    assert captured[0][0][-1].startswith("lerobot-robot-sourccey[robot] @ git+")
-    assert "--audio-only" in captured[1][0][-1]
-    assert captured[2][0][1:] == (["robot", "--skip-udev"] if skip_udev else ["robot"])
-    assert Path(captured[2][0][0]).name in {"sourccey-setup", "sourccey-setup.exe"}
+    assert captured[0][0][:3] == [str(Path("/tmp/uv")), "sync", "--locked"]
+    assert captured[0][0][3:] == ["--extra", "sourccey-robot"]
+    assert captured[1][0][-1].startswith("lerobot-robot-sourccey[robot] @ git+")
+    assert "--no-deps" in captured[1][0]
+    assert "--audio-only" in captured[4][0][-1]
+    assert captured[-1][0][1:] == (["robot", "--skip-udev"] if skip_udev else ["robot"])
+    assert Path(captured[-1][0][0]).name in {"sourccey-setup", "sourccey-setup.exe"}
     assert captured[0][1] == tmp_path / "modules" / "lerobot-vulcan"
     assert "UV_PYTHON" not in captured[0][2]
     assert Path(captured[0][2]["SOURCCEY_UV_BIN"]) == Path("/tmp/uv")

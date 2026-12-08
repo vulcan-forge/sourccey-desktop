@@ -123,20 +123,28 @@ replace physical radio/cable validation. NetworkManager reference:
 
 ## Python runtime and audio preparation
 
-On an existing kiosk, refresh the selected local Vulcan runtime and its Sourccey
-plugin using this command from the desktop repository root:
+Setup first runs `uv sync --locked` with the selected release's robot or desktop
+profile (plus XVLA for desktop). This preserves `modules/lerobot-vulcan/uv.lock`,
+its dependency versions and package indexes, and its supported Python versions.
+A failed locked sync stops setup; it never falls back to an unlocked install.
+
+For the current audio/control setup helpers, only the Sourccey plugin is then
+replaced with `uv pip install --no-deps`. The default is immutable commit
+`52ab25cd5c3e2cd56d82a116382819edb730079a` (0.2.6). This step cannot upgrade
+PyTorch or other release dependencies. Base dependencies and the complete
+selected plugin extras are checked before privileged post-install actions.
+An incompatible plugin stops setup and requires a deliberate release lockfile
+update; setup does not resolve new versions to satisfy it.
+
+On an existing kiosk, run from the desktop repository root:
 
 ```bash
 sudo python3 setup/kiosk/setup.py --python-only
 ```
 
-This creates a Python 3.12 environment if needed, or reuses the existing supported
-environment. It installs local Vulcan and the Sourccey plugin together explicitly,
-so it also works with LeRobot 0.7 without Sourccey wrapper extras. A local
-`modules/lerobot-robot-sourccey` checkout is installed editably and preserved,
-including local work; update that checkout before running setup if needed. When
-no local checkout exists, the installer downloads Sourccey from its Git `main`
-branch. To select a tested tag or immutable commit instead:
+A local `modules/lerobot-robot-sourccey` checkout is installed editably and
+preserved, including local work, using the same `--no-deps` restriction. To
+explicitly select a different plugin tag or commit when no local checkout exists:
 
 ```bash
 sudo SOURCCEY_ROBOT_REF=YOUR_TAG_OR_COMMIT python3 setup/kiosk/setup.py --python-only
