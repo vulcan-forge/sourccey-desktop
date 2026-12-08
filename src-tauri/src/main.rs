@@ -470,6 +470,7 @@ fn main() {
             let workspace = tauri::async_runtime::block_on(workspace::start())
                 .map_err(std::io::Error::other)?;
             app.manage(workspace);
+            workspace::execution::initialize(app.handle().clone());
             // Database initialization
             let app_handle = app.handle();
             tauri::async_runtime::block_on(async {
@@ -605,8 +606,13 @@ fn main() {
             #[cfg(feature = "desktop")]
             transmit_queued_metadata,
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running tauri application");
+        .build(tauri::generate_context!())
+        .expect("error while building tauri application")
+        .run(|_, event| {
+            if matches!(event, tauri::RunEvent::Exit) {
+                tauri::async_runtime::block_on(workspace::execution::shutdown());
+            }
+        });
 }
 
 #[cfg(test)]

@@ -2,7 +2,8 @@
 
 A desktop workspace for discovering robots and chatting with an LLM. The opening
 screen matches the Sourccey web app: **Discover robots**, AI connections in the
-sidebar, and chat once a provider is connected. No account, robot runtime download,
+sidebar, and chat once a provider is connected. Navigation starts closed at every
+window size; use the menu button to open it. The robot drawer starts closed too. No account, robot runtime download,
 or setup wizard is required to open the workspace.
 
 The app is desktop-only (Windows, macOS, Linux). Robot hosting, touchscreen UI,
@@ -48,8 +49,48 @@ open app session.
 
 **Discover robots** scans the desktop LAN using the existing Sourccey discovery
 protocol and combines observations with paired bridges. No LeRobot installation
-is needed for discovery. Real robot observations and AI tools are read-only.
-LeRobot teleoperation remains an optional separate toolset. Robot connections can
+is needed for discovery. The robot drawer follows the Inkling 2 Mini workspace pattern in Vulcan colors:
+**Drive**, **LeRobot**, and **Status**. Camera previews, LiDAR, all reported joint/base
+state, sensor payloads, and separate Actions/Events histories work without LeRobot.
+Driver previews start paused. Native observation polling continues while the drawer
+is closed, so freshness and execution logs remain current.
+
+Connecting a robot verifies both its advertised command and observation sockets.
+A small embedded Python worker speaks the Sourccey wire protocol directly; it uses
+only pyzmq and protobuf and does not import LeRobot or install ML dependencies.
+The first connection can prepare this transport environment with bundled uv and
+Python 3.12. `SOURCCEY_ROBOT_PYTHON` can select an existing compatible Python for
+development. The worker/protocol source lives in `scripts/robot_bridge`.
+
+Manual base/lift nudges and arm-joint steps require fresh observations and advertised
+host support for protocol 1, command expiry, and stop. Commands are bounded; a sent
+command is not evidence that physical movement completed. Legacy protocol 0 remains
+observable. A Stop action remains available when observations go stale.
+
+The optional LeRobot package unlocks calibrated leader-arm teleop, dataset episode
+replay, and bounded AI policy inference. Both the UI and Rust runtime enforce the
+package requirement and require host-advertised expiring commands and stop support. LeRobot currently uses the standard robot command/observation
+ports 5555/5556; the built-in manual transport respects other advertised ports.
+Dataset/model refresh populates local choices. Teleop keyboard input expires after
+350 ms and is released on blur/close. Stop checks the managed process tree, retries
+remain possible after a failed stop, and loss of observations stops active LeRobot
+processes. App exit also stops tracked LeRobot execution.
+
+Built-in LLM providers use the same owner-scoped tool dispatcher as the panel.
+They can discover/connect robots, inspect capabilities, retrieve observations and
+camera frames, inspect actions/events, execute bounded movement/joint steps, stop,
+and use the installed LeRobot operations. Package-dependent tools are advertised
+only while LeRobot is installed, and execution rechecks installation. Camera bytes
+travel as image parts for compatible models rather than as base64 text context;
+local models without vision receive an explicit limitation. Camera tool images are
+also visible in chat traces. Provider image input formats follow the
+[Ollama vision API](https://docs.ollama.com/capabilities/vision),
+[Grok image API](https://docs.x.ai/developers/model-capabilities/images/understanding),
+and [Gemini content API](https://ai.google.dev/api/generate-content).
+
+Read-only agent tokens retain read-only scope; they cannot execute owner tools.
+Robot IDs are resolved inside the authenticated workspace, and tools cannot supply
+an arbitrary execution endpoint, shell command, or executable. Robot connections can
 create scoped pairing codes and agent tokens; use the local API address shown in
 that dialog. Pairings are currently held in memory. The optional bridge command is run from a
 Vulcan web-app source checkout on the same desktop; the loopback relay is not
@@ -79,13 +120,18 @@ bun run build
 bun run test
 bun run test:setup
 bun run test:workspace-ui
+bun run test:robot-bridge
 bun run test:rust
 ```
 
 The workspace UI suite uses the built static frontend with mocked native boundaries;
 it does not install packages or use a provider key. Install Playwright Chromium or
 set `CHROME_PATH` to your browser executable before running browser checks. Rust tests cover the embedded
-relay, provider adapters, package allowlist, and existing desktop services.
+relay, provider adapters, execution arguments/scopes, package allowlist, checked
+process termination, and existing desktop services. The robot-bridge suite exercises
+a local simulated host, including observations, camera bytes, stale-link rejection,
+legacy compatibility, command expiry, joint steps, and stopping. Hardware-specific
+teleoperation and actual policy execution still need validation on a robot.
 
 For LeRobot recording development, `bun run test:recording` uses the optional
 runtime prepared with `--with-lerobot`. Recording adapters remain under

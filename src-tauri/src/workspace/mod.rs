@@ -1,5 +1,7 @@
 mod ai;
+pub mod execution;
 mod registry;
+mod robot_io;
 
 use axum::{
     extract::{
@@ -65,7 +67,14 @@ async fn send(socket: &mut WebSocket, value: Value) -> bool {
         .await
         .is_ok()
 }
-async fn session(mut socket: WebSocket, token: String) {
+async fn session(socket: WebSocket, token: String) {
+    let mut connected = HashSet::<String>::new();
+    session_loop(socket, token.clone(), &mut connected).await;
+    for id in connected {
+        let _ = registry::browser_tool(&token, "disconnect_robot", &json!({"robot_id":id})).await;
+    }
+}
+async fn session_loop(mut socket: WebSocket, token: String, connected: &mut HashSet<String>) {
     let demo = simulator_enabled() && !registry::browser_allowed(&token);
     let connection_mode = if demo { "simulator" } else { "bridge" };
     let visible_robots = || {
@@ -75,7 +84,6 @@ async fn session(mut socket: WebSocket, token: String) {
             registry::browser_robots(&token)
         }
     };
-    let mut connected = HashSet::<String>::new();
     let mut stopped = HashSet::<String>::new();
     let mut tick = tokio::time::interval(Duration::from_secs(2));
     loop {
@@ -98,12 +106,23 @@ async fn session(mut socket: WebSocket, token: String) {
                 let valid = visible_robots().as_array().unwrap().iter().any(|r| r["id"] == id);
                 let reply = match kind {
                     "discover" => {if !demo{let _=registry::browser_tool(&token,"discover_robots",&json!({})).await;}json!({"type":"discovered","robots":visible_robots(),"mode":connection_mode})},
-                    "connect" if valid => { connected.insert(id.into()); json!({"type":"connected","robotId":id,"mode":connection_mode}) },
-                    "disconnect" => { connected.remove(id); json!({"type":"disconnected","robotId":id}) },
+                    "connect" if valid => {
+                        let robot = visible_robots().as_array().unwrap().iter().find(|r|r["id"]==id).cloned().unwrap();
+                        let result = if !demo && robot["bridgeId"]=="desktop-lan" { registry::browser_tool(&token,"connect_robot",&json!({"robot_id":id})).await } else { json!({}) };
+                        if result.get("error").is_some() { json!({"type":"error","robotId":id,"message":result["error"]}) }
+                        else { connected.insert(id.into()); json!({"type":"connected","robotId":id,"mode":connection_mode}) }
+                    },
+                    "disconnect" => { if !demo { let _=registry::browser_tool(&token,"disconnect_robot",&json!({"robot_id":id})).await; } connected.remove(id); json!({"type":"disconnected","robotId":id}) },
                     "ping" => json!({"type":"pong"}),
-                    "chat" if connected.contains(id) && !demo=>json!({"type":"error","requestId":request_id,"message":"This bridge is read-only. Use an AI connection for chat."}),
+                    "chat" if connected.contains(id) && !demo=>json!({"type":"error","requestId":request_id,"message":"Use an AI connection for workspace chat."}),
                     "chat" if connected.contains(id) => json!({"type":"reply","requestId":request_id,"robotId":id,"message":"I’m connected through the local simulator. You can inspect telemetry, run a system check, or try the manual controls. Natural-language robot execution will arrive with the relay and model integration; this message has not moved the robot."}),
-                    "command" if connected.contains(id) && !demo=>json!({"type":"error","requestId":request_id,"message":"This bridge is read-only. Hardware commands are unavailable."}),
+                    "command" if connected.contains(id) && !demo => {
+                        let action=data["action"].as_str().unwrap_or("");
+                        let name=match action {"stop"=>"stop_robot","inspect"=>"get_robot_observations",_=>""};
+                        let result=registry::browser_tool(&token,name,&json!({"robot_id":id})).await;
+                        if result.get("error").is_some() { json!({"type":"error","requestId":request_id,"message":result["error"]}) }
+                        else { json!({"type":"ack","requestId":request_id,"action":action,"message":result.to_string()}) }
+                    },
                     "command" if connected.contains(id) => {
                         let action = data["action"].as_str().unwrap_or("");
                         match action {
@@ -240,7 +259,7 @@ fn request_route(
             (Method::POST, format!("/ai/{action}"))
         }
         ("robots", "session") => (Method::GET, "/registry/session".into()),
-        ("robots", "pairing" | "tokens") => (Method::POST, format!("/registry/{action}")),
+        ("robots", "pairing" | "tokens" | "tool") => (Method::POST, format!("/registry/{action}")),
         ("robots", "revoke") => (Method::DELETE, "/registry/tokens".into()),
         ("robots", "unpair") => {
             let id = body
@@ -265,8 +284,8 @@ async fn scan_lan(token: &str) -> Result<(), String> {
                     "name":host.nickname.or(host.robot_name).unwrap_or_else(||host.ip_address.clone()),
                     "model":host.robot_type.unwrap_or_else(||"Sourccey".into()),
                     "battery":null,"latency":null,"temperature":host.thermal_data.and_then(|t| t.temperature_celsius),
-                    "signal":null,"readOnly":true,"bridgeId":"desktop-lan",
-                    "ipAddress":host.ip_address,"hostRunning":host.host_running})
+                    "signal":null,"readOnly":false,"bridgeId":"desktop-lan",
+                    "ipAddress":host.ip_address,"hostRunning":host.host_running,"commandPort":host.command_port,"observationPort":host.observation_port})
             }).collect();
             registry::update_desktop_lan(token, robots);
             Ok(())

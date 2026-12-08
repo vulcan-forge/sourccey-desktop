@@ -13,7 +13,10 @@ operations, and expose progress and failures. Credentials and local runtime file
 belong in the OS application-data directory, outside the source tree. Development
 LeRobot environments may use the existing `modules/lerobot-vulcan` checkout.
 
-The shell, robot discovery, and LLM connections must work with no packages installed.
+The shell, robot discovery, observation transport, bounded manual controls, and LLM
+connections work with no optional packages installed. The base transport is embedded
+under `scripts/robot_bridge`; it depends only on pyzmq/protobuf. LeRobot-specific
+teleop, replay, and policy operations are checked in Rust and in the panel.
 Future package registration should include compatibility/version metadata and
 verified artifacts before enabling new installers. Harness and SLAM have reserved
 slots only; their source repositories, dependencies, and lifecycle still need to

@@ -1,4 +1,4 @@
-//! Workspace-scoped, read-only robot registry shared by HTTP, MCP, AI and WebSockets.
+//! Workspace-scoped robot registry. Mutating tools require the desktop owner token.
 use axum::{
     extract::{DefaultBodyLimit, Path},
     http::{HeaderMap, StatusCode},
@@ -181,13 +181,50 @@ pub fn browser_robots(token: &str) -> Value {
 pub fn browser_allowed(token: &str) -> bool {
     access(token).is_ok_and(|a| a.admin)
 }
-pub fn tools() -> Value {
+fn bridge_tools() -> Value {
     json!([
      {"name":"list_bridges","description":"List paired local bridges and whether their heartbeat is recent.","inputSchema":{"type":"object","properties":{},"additionalProperties":false}},
      {"name":"discover_robots","description":"Request fresh discovery on paired online bridges. Results identify pending scans and never invent robots.","inputSchema":{"type":"object","properties":{"bridge_id":{"type":"string"}},"additionalProperties":false}},
      {"name":"get_robot_status","description":"Read a robot's reported telemetry and bridge freshness. Does not move hardware.","inputSchema":{"type":"object","properties":{"robot_id":{"type":"string"}},"required":["robot_id"],"additionalProperties":false}},
      {"name":"get_robot_logs","description":"Read bounded bridge discovery diagnostics for a robot, excluding credentials and host log files.","inputSchema":{"type":"object","properties":{"robot_id":{"type":"string"}},"required":["robot_id"],"additionalProperties":false}}
     ])
+}
+pub fn tools() -> Value {
+    let mut definitions = bridge_tools().as_array().cloned().unwrap_or_default();
+    definitions.extend(
+        super::execution::tools(false)
+            .into_iter()
+            .filter(|t| t["annotations"]["readOnlyHint"] == true),
+    );
+    json!(definitions)
+}
+pub async fn owner_tools() -> Value {
+    let mut definitions = bridge_tools().as_array().cloned().unwrap_or_default();
+    definitions.extend(super::execution::tools(
+        super::execution::lerobot_installed().await,
+    ));
+    json!(definitions)
+}
+fn robot_for_access(a: &Access, id: &str) -> Result<Value> {
+    let s = store();
+    s.workspaces
+        .get(&a.workspace)
+        .and_then(|w| {
+            w.bridges
+                .values()
+                .flat_map(|b| b.robots.iter())
+                .find(|r| r["id"] == id)
+        })
+        .cloned()
+        .ok_or_else(|| error(StatusCode::NOT_FOUND, "Robot not found in this workspace."))
+}
+async fn robot_tool(h: HeaderMap, Json(body): Json<Value>) -> Result<Json<Value>> {
+    let a = owner(&h)?;
+    let name = body["name"]
+        .as_str()
+        .ok_or_else(|| error(StatusCode::BAD_REQUEST, "Tool name is required"))?;
+    let args = body.get("arguments").cloned().unwrap_or_else(|| json!({}));
+    Ok(Json(run_tool(&a, name, &args).await?))
 }
 async fn run_tool(a: &Access, name: &str, args: &Value) -> Result<Value> {
     if !args.is_object() {
@@ -196,6 +233,20 @@ async fn run_tool(a: &Access, name: &str, args: &Value) -> Result<Value> {
             "Tool arguments must be an object.",
         ));
     }
+    if super::execution::is_tool(name) {
+        if !a.admin
+            && (super::execution::is_mutating(name) || super::execution::requires_lerobot(name))
+        {
+            return Err(error(StatusCode::FORBIDDEN,"Robot execution requires the desktop owner's session. This agent token is read-only."));
+        }
+        let id = args["robot_id"]
+            .as_str()
+            .ok_or_else(|| error(StatusCode::BAD_REQUEST, "robot_id is required"))?;
+        let robot = robot_for_access(a, id)?;
+        return super::execution::execute(&robot, name, args)
+            .await
+            .map_err(|message| error(StatusCode::BAD_REQUEST, &message));
+    }
     let allowed: &[&str] = match name {
         "list_bridges" => &[],
         "discover_robots" => &["bridge_id"],
@@ -203,7 +254,7 @@ async fn run_tool(a: &Access, name: &str, args: &Value) -> Result<Value> {
         _ => {
             return Err(error(
                 StatusCode::BAD_REQUEST,
-                "Unknown or forbidden tool. Physical control is unavailable.",
+                "Unknown or forbidden robot tool.",
             ));
         }
     };
@@ -599,14 +650,20 @@ async fn mcp(h: HeaderMap, body: axum::body::Bytes) -> Response {
             return rpc_error(-32602, "Invalid initialization parameters");
         }
         "initialize" => {
-            json!({"protocolVersion":"2025-11-25","capabilities":{"tools":{}},"serverInfo":{"name":"vulcan-robotics","version":env!("CARGO_PKG_VERSION")},"instructions":"Read-only tools for paired robot bridges. No hardware control or arbitrary commands are supported."})
+            json!({"protocolVersion":"2025-11-25","capabilities":{"tools":{}},"serverInfo":{"name":"vulcan-robotics","version":env!("CARGO_PKG_VERSION")},"instructions":"Robot observations and bounded execution tools. Execution requires an owner session, fresh observations, advertised capabilities, and installed packages where applicable."})
         }
         "ping" => json!({}),
         "tools/list" => {
-            let mut definitions = tools();
+            let mut definitions = if a.admin {
+                owner_tools().await
+            } else {
+                tools()
+            };
             for t in definitions.as_array_mut().unwrap() {
-                t["annotations"] =
-                    json!({"readOnlyHint":true,"destructiveHint":false,"openWorldHint":false});
+                if t.get("annotations").is_none() {
+                    t["annotations"] =
+                        json!({"readOnlyHint":true,"destructiveHint":false,"openWorldHint":false});
+                }
             }
             json!({"tools":definitions})
         }
@@ -637,6 +694,7 @@ pub fn router() -> Router {
     Router::new()
         .route("/registry/workspaces", post(new_workspace))
         .route("/registry/session", get(session))
+        .route("/registry/tool", post(robot_tool))
         .route("/registry/pairing", post(pair_code))
         .route("/registry/tokens", post(agent_token).delete(revoke_agents))
         .route("/registry/bridges/{id}", delete(unpair))
@@ -758,5 +816,98 @@ pub fn update_desktop_lan(token: &str, robots: Vec<Value>) {
                 completed: 0,
             },
         );
+    }
+}
+
+/// Only a fresh native packet can refresh the built-in LAN bridge's liveness.
+pub fn update_native_observation(id: &str, connection: &Value) {
+    let fresh = connection["status"] == "connected"
+        && connection["observationAgeSeconds"]
+            .as_f64()
+            .is_some_and(|age| age < 1.0);
+    let mut s = store();
+    for workspace in s.workspaces.values_mut() {
+        if let Some(bridge) = workspace.bridges.get_mut("desktop-lan") {
+            if let Some(robot) = bridge.robots.iter_mut().find(|r| r["id"] == id) {
+                robot["connection"] = connection.clone();
+                if fresh {
+                    bridge.last_seen = Some(Instant::now());
+                    bridge.observed_at = Some(now());
+                    let telemetry = &connection["observation"]["telemetry"];
+                    if let Some(battery) = telemetry["battery"]["state_of_charge"].as_f64() {
+                        robot["battery"] = json!(battery);
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod execution_tests {
+    use super::*;
+    #[tokio::test]
+    async fn execution_is_scoped_to_the_owner_and_the_workspace_robot() {
+        let created = new_workspace().await.unwrap().0;
+        let token = created["token"].as_str().unwrap();
+        let id = format!("test-{}", uuid::Uuid::new_v4());
+        update_desktop_lan(
+            token,
+            vec![
+                json!({"id":id,"name":"Test robot","model":"Sourccey","ipAddress":"192.168.1.20","bridgeId":"desktop-lan","battery":null,"latency":null,"temperature":null,"signal":null}),
+            ],
+        );
+        let owner = access(token).unwrap();
+        let reader = Access {
+            admin: false,
+            ..owner.clone()
+        };
+        let rejected = run_tool(
+            &reader,
+            "drive_robot",
+            &json!({"robot_id":id,"direction":"forward"}),
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(rejected.0, StatusCode::FORBIDDEN);
+        let other = new_workspace().await.unwrap().0;
+        let outsider = access(other["token"].as_str().unwrap()).unwrap();
+        assert_eq!(
+            run_tool(&outsider, "get_robot_observations", &json!({"robot_id":id}))
+                .await
+                .unwrap_err()
+                .0,
+            StatusCode::NOT_FOUND
+        );
+        let observations = run_tool(&reader, "get_robot_observations", &json!({"robot_id":id}))
+            .await
+            .unwrap();
+        assert_eq!(observations["lerobotInstalled"], false);
+        assert_eq!(observations["reportedRobot"]["name"], "Test robot");
+        assert!(run_tool(
+            &owner,
+            "start_lerobot_policy",
+            &json!({"robot_id":id,"model_path":"test/model","task":"fold"})
+        )
+        .await
+        .unwrap_err()
+        .1
+         .0["error"]
+            .as_str()
+            .unwrap()
+            .contains("Install the LeRobot"));
+        let actions = run_tool(&reader, "get_robot_actions", &json!({"robot_id":id}))
+            .await
+            .unwrap();
+        assert!(actions["actions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|a| a["status"] == "failed"));
+        assert!(tools()
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|t| t["name"] != "drive_robot"));
     }
 }

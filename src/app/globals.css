@@ -2744,3 +2744,100 @@ body {
 .package-progress { border-top: 1px solid var(--line); padding-top: 16px; color: var(--secondary); }
 .package-progress progress { width: 100%; accent-color: var(--orange); }
 .package-progress pre { max-height: 160px; overflow: auto; white-space: pre-wrap; font-size: 12px; }
+
+/* Navigation is opt-in on every desktop size. */
+.chat-sidebar:not(.is-open) { display: none; }
+.chat-sidebar.is-open { display: flex; position: fixed; top: 76px; bottom: 0; left: 0; width: 270px; z-index: 50; transform: none; visibility: visible; box-shadow: 20px 0 60px #0005; }
+.sidebar-mobile-header { display: flex; justify-content: flex-end; align-items: center; min-height: 42px; }
+.navigation-toggle { display: inline-flex; }
+.navigation-scrim { display: block; position: fixed; inset: 76px 0 0; background: #0007; z-index: 45; backdrop-filter: blur(2px); }
+
+/* Inkling's robot drawer structure, in the Vulcan workspace palette. */
+.robot-panel-backdrop { position: fixed; inset: 0; z-index: 55; background: #0007; backdrop-filter: blur(3px); }
+.robot-panel { position: fixed; inset: 0 0 0 auto; z-index: 60; width: min(420px, 100vw); display: flex; flex-direction: column; background: #101923; border-left: 1px solid #ffffff12; box-shadow: -24px 0 64px #0006; overflow: hidden; }
+.robot-panel[data-connected="true"] { width: min(1040px, calc(100vw - 60px)); }
+.robot-panel-header { min-height: 66px; padding: 12px 20px; display: flex; align-items: center; gap: 12px; border-bottom: 1px solid var(--line); }
+.robot-header-symbol { display: grid; place-items: center; width: 34px; height: 34px; color: var(--orange); background: #fb923c10; border-radius: 10px; }
+.robot-panel-header h2 { font-size: 17px; font-weight: 550; flex: 1; margin: 0; }
+.robot-panel-body { flex: 1; min-height: 0; padding: 14px 20px 24px; overflow: auto; }
+.robot-panel h3 { font-size: 15px; margin: 0 0 5px; }
+.robot-panel h4 { font-size: 13px; margin: 0 0 12px; }
+.robot-panel input,.robot-panel select,.robot-panel textarea { min-width: 0; background: #0c131d; border: 1px solid #ffffff15; border-radius: 10px; padding: 10px 12px; color: var(--text); }
+.robot-panel input:focus-visible,.robot-panel select:focus-visible,.robot-panel textarea:focus-visible { outline: 2px solid var(--orange); outline-offset: 2px; }
+.robot-link-status { display: flex; gap: 12px; align-items: center; justify-content: space-between; margin-bottom: 15px; font-size: 12px; }
+.robot-link-status > span,.robot-link-status button,.robot-panel-footer > span { display: flex; align-items: center; gap: 8px; }
+.robot-link-status button { min-height: 40px; color: var(--secondary); }
+.robot-panel i { display: inline-block; width: 6px; height: 6px; border-radius: 50%; background: var(--muted); }
+.robot-panel i.is-live { background: #8bd6a4; }
+.robot-workspace-tabs { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 4px; padding: 4px; margin-bottom: 18px; border: 1px solid #ffffff0c; border-radius: 14px; background: #0b121c; }
+.robot-workspace-tabs button { min-height: 44px; display: flex; align-items: center; justify-content: center; gap: 8px; padding: 8px; border-radius: 10px; font-size: 13px; color: var(--muted); }
+.robot-workspace-tabs button[aria-selected="true"] { background: #253241; color: var(--text); box-shadow: 0 1px 3px #0003; }
+.robot-driving-heading { display: flex; align-items: center; gap: 10px; margin-bottom: 10px; }
+.robot-driving-heading select { flex: 1; }
+.robot-subtle { display: inline-flex; align-items: center; gap: 6px; min-height: 42px; border: 1px solid var(--line); border-radius: 10px; padding: 8px 12px; color: var(--secondary); }
+.robot-driving-placeholder { min-height: 240px; display: flex; flex-direction: column; gap: 12px; align-items: center; justify-content: center; border: 1px solid var(--line); border-radius: 12px; background: #0a1119; color: var(--muted); text-align: center; padding: 24px; }
+.robot-driving-placeholder strong { color: var(--secondary); font-size: 16px; }
+.robot-driving-placeholder p { margin: 0; font-size: 12px; }
+.robot-camera-grid { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 10px; }
+.robot-camera-tile { min-width: 0; aspect-ratio: 4/3; position: relative; overflow: hidden; background: #080d13; border-radius: 12px; border: 1px solid var(--line); }
+.robot-camera-tile img { width: 100%; height: 100%; object-fit: contain; }
+.robot-camera-placeholder { height: 100%; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; color: var(--muted); font-size: 12px; }
+.robot-camera-name,.robot-camera-freshness { position: absolute; display: flex; align-items: center; gap: 6px; left: 10px; padding: 5px 8px; border-radius: 6px; background: #0009; font-size: 11px; }
+.robot-camera-name { top: 10px; }.robot-camera-freshness { bottom: 10px; }
+.robot-manual-controls { margin-top: 16px; padding: 16px; background: #ffffff03; border: 1px solid var(--line); border-radius: 14px; }
+.robot-manual-controls > header { display: flex; gap: 12px; justify-content: space-between; align-items: center; margin-bottom: 16px; }
+.robot-manual-controls header p { margin: 0; color: var(--muted); font-size: 11px; }
+.robot-stop { display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: 40px; border-radius: 10px; border: 1px solid #fa756533; background: #fa756510; color: #f9a397; padding: 9px 14px; flex-shrink: 0; }
+.robot-drive-layout { display: grid; grid-template-columns: minmax(0,1fr) 64px; gap: 12px; max-width: 440px; margin: 0 auto; }
+.robot-direction-pad { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 7px; }
+.robot-direction-pad button,.robot-lift-pad button { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 5px; background: #ffffff05; border: 1px solid #ffffff10; border-radius: 12px; min-height: 64px; font-size: 10px; color: var(--secondary); }
+.robot-direction-pad button:active,.robot-lift-pad button:active { background: #fb923c20; color: var(--orange); }
+.robot-lift-pad { display: grid; gap: 7px; padding-left: 8px; border-left: 1px solid var(--line); }
+.robot-note { color: var(--muted); font-size: 12px; line-height: 1.6; margin: 12px 0; }
+.robot-error { font-size: 12px; line-height: 1.6; border: 1px solid #fa756540; background: #fa756510; color: #f9a397; padding: 12px; border-radius: 10px; overflow-wrap: anywhere; }
+.robot-servo-controls { margin-top: 12px; border-top: 1px solid var(--line); }
+.robot-servo-controls summary { min-height: 46px; display: flex; align-items: center; justify-content: space-between; font-size: 13px; cursor: pointer; }
+.robot-servo-controls select { width: 100%; margin-bottom: 8px; }
+.robot-servo-row { display: grid; grid-template-columns: minmax(0,1fr) 54px 44px 44px; gap: 7px; align-items: center; padding: 5px 0; font-size: 12px; }
+.robot-servo-row strong { font-family: monospace; color: var(--secondary); font-weight: 400; }
+.robot-servo-row button { display: grid; place-items: center; min-height: 40px; background: #ffffff05; border-radius: 8px; border: 1px solid var(--line); }
+.robot-status-summary { display: grid; grid-template-columns: repeat(4,minmax(0,1fr)); gap: 8px; margin: 4px 0 20px; }
+.robot-status-summary > div { display: flex; gap: 9px; padding: 14px; border: 1px solid var(--line); border-radius: 12px; color: var(--muted); font-size: 11px; }
+.robot-status-summary strong { display: block; margin-top: 5px; color: var(--text); font-size: 13px; font-weight: 500; }
+.robot-state-tabs { display: flex; gap: 5px; border-bottom: 1px solid var(--line); }
+.robot-state-tabs button { min-height: 44px; padding: 10px 14px; color: var(--muted); border-bottom: 2px solid transparent; font-size: 13px; }
+.robot-state-tabs button[aria-selected="true"] { color: var(--orange-soft); border-bottom-color: var(--orange); }
+.robot-observation-state { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 20px; padding: 18px 0; }
+.robot-state-caption { grid-column: 1/-1; display: flex; align-items: center; justify-content: space-between; font-size: 11px; color: var(--muted); }
+.robot-arm-state dl,.robot-base-state dl,.robot-connection-details dl { margin: 0; }
+.robot-arm-state dl > div,.robot-base-state dl > div,.robot-connection-details dl > div { display: flex; justify-content: space-between; gap: 15px; padding: 8px 0; border-bottom: 1px solid #ffffff07; font-size: 12px; }
+.robot-panel dt { color: var(--secondary); }.robot-panel dd { margin: 0; font-variant-numeric: tabular-nums; }
+.robot-base-state,.robot-raw-state { grid-column: 1/-1; }
+.robot-base-state dl { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 0 20px; }
+.robot-panel summary { cursor: pointer; }
+.robot-raw-state summary,.robot-connection-details summary { padding: 14px 0; font-size: 12px; color: var(--secondary); }
+.robot-panel pre { font-size: 11px; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 320px; overflow: auto; color: var(--secondary); background: #0a1119; border: 1px solid var(--line); padding: 14px; border-radius: 10px; }
+.robot-event-list { padding: 12px 0; }
+.robot-event { border-bottom: 1px solid var(--line); }
+.robot-event > summary { display: grid; grid-template-columns: minmax(0,1fr) auto auto; gap: 12px; align-items: center; font-size: 12px; min-height: 46px; }
+.robot-event summary small,.robot-event summary time { font-size: 10px; color: var(--muted); }.robot-event.is-error summary small { color: #f9a397; }
+.robot-connection-details { border-top: 1px solid var(--line); margin-top: 14px; }
+.robot-package-required { padding: 18px; display: flex; gap: 14px; background: #fb923c08; border: 1px solid #fb923c22; border-radius: 14px; margin-bottom: 18px; color: var(--orange-soft); }
+.robot-package-required p { color: var(--secondary); font-size: 12px; line-height: 1.7; margin: 8px 0; }
+.robot-package-required button { display: flex; align-items: center; gap: 7px; min-height: 36px; font-size: 12px; }
+.robot-operation-tabs { display: flex; gap: 6px; margin-bottom: 16px; }.robot-operation-tabs button { padding: 10px 15px; border-radius: 10px; color: var(--muted); font-size: 13px; }.robot-operation-tabs button[aria-pressed="true"] { background: #ffffff0b; color: var(--text); }
+.robot-package-controls fieldset { border: 0; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 16px; }
+.robot-package-controls fieldset:disabled { opacity: .5; }.robot-package-controls label { display: flex; flex-direction: column; gap: 8px; font-size: 12px; color: var(--secondary); }
+.robot-package-controls textarea { min-height: 80px; resize: vertical; }.robot-package-controls .robot-note { grid-column: 1/-1; }
+.robot-primary { background: linear-gradient(100deg,#ff6e6a,#ffc915); color: #121212; display: flex; align-items: center; justify-content: center; gap: 8px; border-radius: 10px; padding: 12px; min-height: 44px; font-size: 13px; grid-column: 1/-1; }
+.robot-package-controls > .robot-subtle { margin-top: 16px; }.robot-teleop-keyboard { display: flex; gap: 8px; flex-wrap: wrap; }.robot-teleop-keyboard button { min-width: 46px; min-height: 46px; border: 1px solid var(--line); border-radius: 10px; background: #ffffff05; touch-action: none; }
+.robot-panel-footer { display: flex; align-items: center; justify-content: space-between; gap: 10px; min-height: 64px; border-top: 1px solid var(--line); padding: 10px 20px; font-size: 11px; color: var(--muted); }
+@media(max-width:850px) { .robot-status-summary { grid-template-columns: repeat(2,minmax(0,1fr)); } }
+@media(max-width:700px) { .chat-sidebar.is-open { top:70px; }.navigation-scrim { top:70px; }.robot-panel[data-connected="true"],.robot-panel { width:100%; }.robot-panel-body { padding-inline:14px; }.robot-panel-header { padding-inline:14px; }.robot-package-controls fieldset { grid-template-columns:1fr; }.robot-event > summary { gap:5px; }.robot-panel-footer { padding-inline:14px; } }
+.robot-camera-grid { grid-template-columns: repeat(auto-fit,minmax(min(240px,100%),1fr)); max-height: 300px; overflow: auto; }
+.robot-camera-tile { aspect-ratio: 16/9; max-height: 240px; }
+.robot-lidar-view { min-width: 0; border: 1px solid var(--line); border-radius: 12px; padding: 10px; background: #0a1119; height: 240px; display: flex; flex-direction: column; }
+.robot-lidar-view header { display: flex; justify-content: space-between; gap: 8px; color: var(--secondary); font-size: 11px; }
+.robot-lidar-view header span { display: inline-flex; align-items: center; gap: 7px; }.robot-lidar-view small { color:var(--muted);font-size:10px; }
+.robot-lidar-view svg { width:100%; min-height:0; flex:1; }.robot-lidar-grid { fill:none;stroke:#ffffff12;stroke-width:.5; }.robot-lidar-view text { fill:var(--muted);font-size:5px; }.robot-lidar-return { fill:var(--orange-soft); }.robot-lidar-origin { fill:#e5edf7; }
+.robot-sensor-state { grid-column:1/-1; border-top:1px solid var(--line); padding-top:16px; }.robot-sensor-state dl { display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:0 20px;margin:0; }.robot-sensor-state dl>div { display:flex;justify-content:space-between;gap:10px;padding:8px 0;border-bottom:1px solid #ffffff07;font-size:12px; }

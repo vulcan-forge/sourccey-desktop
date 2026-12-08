@@ -8,6 +8,10 @@ export type Robot = {
   signal: number | null;
   readOnly?: boolean;
   bridgeId?: string;
+  ipAddress?: string;
+  commandPort?: number;
+  observationPort?: number;
+  hostRunning?: boolean;
 };
 export type ServerEvent = {
   type: string;

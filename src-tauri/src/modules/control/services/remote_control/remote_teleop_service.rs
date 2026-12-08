@@ -234,6 +234,15 @@ impl RemoteTeleopService {
         ))
     }
 
+    pub fn stop_immediately(
+        app: &AppHandle,
+        db: DatabaseConnection,
+        state: &RemoteTeleopProcess,
+        nickname: &str,
+    ) -> Result<(), String> {
+        crate::modules::control::services::remote_control::remote_command_utils::stop_managed_process(app,db,&state.0,nickname)
+    }
+
     pub fn stop_teleop(
         app_handle: &AppHandle,
         db_connection: DatabaseConnection,

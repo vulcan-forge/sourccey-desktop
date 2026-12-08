@@ -15,11 +15,12 @@
         "test:setup": "bun scripts/test/setup-tests.js",
         "test:rust": "bun scripts/test/rust-tests.js",
         "test:recording": "uv run --no-sync --project modules/lerobot-vulcan python -m unittest discover -s tests/vr_recording -p test_adapter.py",
-        "test:all": "bun run test && bun run test:setup && bun run test:recording && bun run test:rust",
+        "test:all": "bun run test && bun run test:setup && bun run test:robot-bridge && bun run test:recording && bun run test:rust",
         "lint": "eslint .",
         "tauri": "bun scripts/build/tauri-env.js",
         "tauri:release:check": "bun scripts/build/release.js --check",
-        "test:workspace-ui": "node tests/workspace/browser-ui.test.mjs"
+        "test:workspace-ui": "node tests/workspace/browser-ui.test.mjs",
+        "test:robot-bridge": "bun scripts/test/robot-tests.js"
     },
     "dependencies": {
         "@stripe/react-stripe-js": "^4.0.2",

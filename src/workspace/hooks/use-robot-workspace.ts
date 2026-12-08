@@ -1,5 +1,6 @@
 "use client";
 import { workspaceFetch, desktopInfo, socketEndpoint } from "@/workspace/lib/transport";
+import { useRobotRuntime } from "./use-robot-runtime";
 import { isTauri } from "@tauri-apps/api/core";
 
 import {
@@ -22,6 +23,7 @@ type Message = {
   role: "user" | "assistant" | "tool";
   text: string;
   model?: string;
+  image?: string;
 };
 type Chat = {
   id: string;
@@ -76,6 +78,7 @@ export function useRobotWorkspace(defaultAI?: AISelection) {
   );
   const connectingTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const active = robots.find((r) => r.id === selected);
+  const runtime = useRobotRuntime(selected);
   const chat = chats.find((c) => c.id === chatId);
   const isStopped = !!selected && stopped.includes(selected);
   const stale =
@@ -218,6 +221,7 @@ export function useRobotWorkspace(defaultAI?: AISelection) {
     }, 15000);
     ws.onopen = () => ws.send(JSON.stringify({ type: "discover" }));
     ws.onmessage = (event) => {
+      if (socket.current !== ws) return;
       const data = parseEvent(event.data);
       if (!data) return;
       if (data.type === "discovered") {
@@ -250,6 +254,7 @@ export function useRobotWorkspace(defaultAI?: AISelection) {
         setDiscover(true);
         setControls(false);
       } else if (["reply", "ack", "error"].includes(data.type)) {
+        if (data.type === "error" && data.robotId) { setConnecting(null); if (connectingTimer.current) clearTimeout(connectingTimer.current); }
         const request = data.requestId
           ? pendingRequests.current.get(data.requestId)
           : undefined;
@@ -289,11 +294,11 @@ export function useRobotWorkspace(defaultAI?: AISelection) {
           setError(data.message || "The robot service rejected this request.");
       }
     };
-    ws.onerror = () =>
-      setError(
-        "Couldn’t reach the robot service. Check the endpoint and make sure the robot bridge is running.",
-      );
+    ws.onerror = () => {
+      if (socket.current === ws) setError("Couldn’t reach the robot service. Check the endpoint and make sure the robot bridge is running.");
+    };
     ws.onclose = () => {
+      if (socket.current !== ws) return;
       if (timeout.current) clearTimeout(timeout.current);
       if (connectingTimer.current) clearTimeout(connectingTimer.current);
       clearRequests();
@@ -314,7 +319,7 @@ export function useRobotWorkspace(defaultAI?: AISelection) {
     connectingTimer.current = setTimeout(() => {
       setConnecting(null);
       setError("The robot did not confirm the connection. Try again.");
-    }, 6000);
+    }, 190000);
   };
   const request = (type: "chat" | "command", value: string) => {
     if (!ready || !chat || pending) return;
@@ -383,7 +388,26 @@ export function useRobotWorkspace(defaultAI?: AISelection) {
     setRightOpen(false);
     setControls(false);
   };
+  const applyToolResults = (tools: { name: string; result: unknown }[]) => {
+    for (const tool of tools) {
+      if (!tool.result || typeof tool.result !== "object") continue;
+      const result = tool.result as { error?: string; robotId?: string; robots?: Robot[]; connection?: unknown };
+      if (result.error) continue;
+      if (tool.name === "discover_robots" && Array.isArray(result.robots)) { setRobots(result.robots); }
+      if (tool.name === "connect_robot" && result.robotId && result.connection) {
+        setConnected(prev => [...new Set([...prev,result.robotId!])]); setSelected(result.robotId);
+        setDiscover(false); setLastSeen(prev => ({...prev,[result.robotId!]:Date.now()}));
+      }
+      if (tool.name === "disconnect_robot" && result.robotId) {
+        setConnected(prev=>prev.filter(id=>id!==result.robotId));
+        if (selected===result.robotId) {setSelected(null);setRightOpen(false);}
+      }
+    }
+    void runtime.refresh();
+  };
   return {
+    runtime,
+    applyToolResults,
     appendMessages,
     setChatModel,
     setChatTools,

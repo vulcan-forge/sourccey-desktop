@@ -129,10 +129,12 @@ export function Workspace() {
         selection,
         toolsEnabled,
       );
+      w.applyToolResults(reply.tools);
       w.appendMessages(id, [
         ...reply.tools.map((tool) => ({
           role: "tool" as const,
-          text: `${tool.name}\n${JSON.stringify(tool.result, null, 2)}`,
+          text: `${tool.name}\n${JSON.stringify(tool.result && typeof tool.result === "object" && "jpegBase64" in tool.result ? { ...tool.result, jpegBase64: "[JPEG frame]" } : tool.result, null, 2)}`,
+          image: tool.result && typeof tool.result === "object" && "jpegBase64" in tool.result && typeof tool.result.jpegBase64 === "string" ? `data:image/jpeg;base64,${tool.result.jpegBase64}` : undefined,
         })),
         { role: "assistant", text: reply.message, model: selection.model },
       ]);
@@ -153,9 +155,11 @@ export function Workspace() {
       <header className="app-header">
         <div className="app-header-brand">
           <button
-            className="icon-button mobile-only"
-            aria-label="Open navigation"
-            onClick={() => w.setLeftOpen(true)}
+            className="icon-button navigation-toggle"
+            aria-label={w.leftOpen ? "Close navigation" : "Open navigation"}
+            aria-expanded={w.leftOpen}
+            aria-controls="workspace-navigation"
+            onClick={() => w.setLeftOpen(value => !value)}
           >
             <Menu size={20} />
           </button>
@@ -186,6 +190,7 @@ export function Workspace() {
               <ChevronDown size={13} />
             </button>
           )}
+          <button className="icon-button" aria-label="Open robotics" aria-expanded={w.rightOpen} aria-controls="robot-panel" onClick={() => w.setRightOpen(value => !value)}><Bot size={20} /></button>
           {w.selected && (
             <>
               <span className="header-robot-name">
@@ -238,11 +243,14 @@ export function Workspace() {
         {w.leftOpen && (
           <button
             className="scrim navigation-scrim"
-            aria-label="Close navigation"
+            aria-label="Close navigation backdrop"
             onClick={() => w.setLeftOpen(false)}
           />
         )}
         <aside
+          id="workspace-navigation"
+          inert={!w.leftOpen}
+          aria-hidden={!w.leftOpen}
           className={`chat-sidebar ${w.leftOpen ? "is-open" : ""}`}
           aria-label="Conversations"
         >
@@ -564,6 +572,7 @@ export function Workspace() {
                             <ChevronDown size={13} />
                           </summary>
                           <pre>{message.text}</pre>
+                          {message.image && <Image unoptimized width={640} height={480} src={message.image} alt="Robot camera observation" />}
                         </details>
                       ) : (
                         <>
@@ -639,7 +648,7 @@ export function Workspace() {
                             <Sparkles size={16} />
                             <span>
                               Robot tools
-                              <small>Discovery and status only</small>
+                              <small>Observations and robot execution</small>
                             </span>
                           </span>
                           <input
@@ -669,9 +678,9 @@ export function Workspace() {
                         </button>
                         <button
                           type="button"
-                          disabled={!w.canControl || w.pending}
+                          disabled={!w.selected || w.pending}
                           onClick={() => {
-                            w.request("command", "inspect");
+                            void w.runtime.refresh();
                             setToolsOpen(false);
                           }}
                         >
@@ -684,9 +693,7 @@ export function Workspace() {
                           onClick={openControls}
                         >
                           <Settings2 size={16} />
-                          {w.active?.readOnly
-                            ? "Robot details"
-                            : "Manual controls"}
+                          {"Robot workspace"}
                         </button>
                       </div>
                     )}
@@ -777,7 +784,7 @@ export function Workspace() {
             </div>
           )}
         </main>
-        <RobotDetails w={w} />
+        <RobotDetails key={w.selected || "no-robot"} w={w} onPackages={() => { w.setRightOpen(false); setPackagesOpen(true); }} />
       </div>
     </div>
   );
