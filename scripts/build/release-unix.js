@@ -36,15 +36,20 @@ function run(command, args, options = {}) {
  * @returns {string}
  */
 function requireCommand(command, help) {
-    const result = spawnSync('sh', ['-lc', `command -v "${command}"`], { encoding: 'utf8' });
+    const result = spawnSync('which', [command], { encoding: 'utf8' });
     if (result.status !== 0 || !result.stdout.trim()) fail(`${command} is required. ${help}`);
     return result.stdout.trim();
 }
 
 function assertUpdaterSigningEnvironment() {
     for (const name of ['TAURI_SIGNING_PRIVATE_KEY', 'TAURI_SIGNING_PRIVATE_KEY_PASSWORD']) {
-        if (!process.env[name]) fail(`${name} is required for release updater artifacts.`);
+        if (process.env[name] === undefined || (name === 'TAURI_SIGNING_PRIVATE_KEY' && !process.env[name])) fail(`${name} is required for release updater artifacts.`);
     }
+}
+
+function cleanBundles() {
+    // Only disposable installers/app staging; preserve Cargo's compiled output.
+    rmSync(bundleDir, { recursive: true, force: true });
 }
 
 function stageUv() {
@@ -68,4 +73,4 @@ function runTauriBuild(args = []) {
     }
 }
 
-module.exports = { assertUpdaterSigningEnvironment, bundleDir, existsSync, fail, requireCommand, run, runTauriBuild, stageUv };
+module.exports = { assertUpdaterSigningEnvironment, cleanBundles, bundleDir, existsSync, fail, requireCommand, run, runTauriBuild, stageUv };

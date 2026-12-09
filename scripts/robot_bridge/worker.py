@@ -63,14 +63,15 @@ def status(session):
     age = time.monotonic() - session["last_packet"] if session["last_packet"] else None
     connected = age is not None and age < STALE_SECONDS and session["command_ready"]
     capabilities = session.get("observation", {}).get("telemetry", {}).get("capabilities", {})
-    commands_enabled = bool(connected and age <= .75 and session.get("protocol_version") == 1
+    host_control = session.get("observation", {}).get("telemetry", {}).get("control", {})
+    commands_enabled = bool(host_control.get("actions_enabled") is True and host_control.get("owner") in (None, "lan") and connected and age <= .75 and session.get("protocol_version") == 1
                             and capabilities.get("command_expiry") and capabilities.get("stop_motion"))
     return {"ipAddress": session["ip"], "commandPort": session["command_port"],
             "observationPort": session["observation_port"],
             "status": "connecting" if session["pending"] else "connected" if connected else "stale",
             "mode": "manual-ready" if commands_enabled else "observation-only",
             "commandsEnabled": commands_enabled,
-            "control": motion.status(session),
+            "control": motion.status(session), "hostControl": host_control,
             "protocolVersion": session.get("protocol_version"),
             "invalidPackets": session.get("invalid_packets", 0),
             "lastObservationError": session.get("last_error"),

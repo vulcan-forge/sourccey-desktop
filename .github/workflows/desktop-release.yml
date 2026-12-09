@@ -1,0 +1,236 @@
+name: Desktop releases
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      platform:
+        description: Native build to validate (does not publish a release)
+        type: choice
+        options: [all, windows, macos, linux]
+        default: all
+permissions:
+  contents: read
+concurrency:
+  group: desktop-release-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  prepare:
+    runs-on: ubuntu-24.04
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      matrix: ${{ steps.matrix.outputs.value }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          lfs: true
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: '1.4.5'
+      - name: Verify release ancestry and stamp version
+        id: version
+        env:
+          EVENT: ${{ github.event_name }}
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          if [ "$EVENT" = push ]; then
+            git merge-base --is-ancestor HEAD origin/main
+            version=$(bun scripts/release/version.js "$REF_NAME")
+          else
+            version=$(node -p 'require("./package.json").version')
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+      - name: Choose native runners
+        id: matrix
+        env:
+          PLATFORM: ${{ inputs.platform || 'all' }}
+        run: |
+          node - <<'JS' >> "$GITHUB_OUTPUT"
+          const fs = require('fs');
+          const include = [
+            {platform:'windows', runner:['self-hosted','Windows','X64','sourccey-signing']},
+            {platform:'linux', runner:['ubuntu-22.04']},
+            {platform:'macos', runner:['macos-15'], arch:'arm64'},
+            {platform:'macos', runner:['macos-15-intel'], arch:'x64'},
+          ].filter(p => process.env.PLATFORM === 'all' || p.platform === process.env.PLATFORM);
+          console.log('value=' + JSON.stringify({include}));
+          JS
+      - name: Signing configuration preflight
+        env:
+          PLATFORM: ${{ inputs.platform || 'all' }}
+          UPDATER_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          MAC_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          MAC_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          MAC_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+          MAC_ID: ${{ secrets.APPLE_ID }}
+          MAC_APP_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
+          MAC_TEAM: ${{ secrets.APPLE_TEAM_ID }}
+        run: |
+          node - <<'JS'
+          const required = ['UPDATER_KEY'];
+          if (['all','macos'].includes(process.env.PLATFORM)) required.push('MAC_CERTIFICATE','MAC_PASSWORD','MAC_IDENTITY','MAC_ID','MAC_APP_PASSWORD','MAC_TEAM');
+          const missing = required.filter(key => !process.env[key]);
+          if (missing.length) { console.error('Configure signing secrets before building: ' + missing.join(', ') + '. See docs/desktop-releases.md.'); process.exit(1); }
+          JS
+      - run: bun install --frozen-lockfile
+      - uses: astral-sh/setup-uv@v6
+      - run: bun run test
+      - run: bun run test:setup
+      - run: bun run test:robot-bridge
+      - run: bun x tsc --noEmit
+      - run: bun run build:frontend
+      - uses: actions/upload-artifact@v4
+        with:
+          name: desktop-frontend
+          path: |
+            out
+            .local/build/frontend.json
+          include-hidden-files: true
+          retention-days: 7
+  native:
+    needs: prepare
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.prepare.outputs.matrix) }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 90
+    # Serializes use of the physical signing token across tags/manual builds.
+    concurrency:
+      group: desktop-native-${{ matrix.platform }}-${{ matrix.arch || 'x64' }}
+      cancel-in-progress: false
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Preserve source bytes for the shared export
+        if: runner.os == 'Windows'
+        run: git config --global core.autocrlf false
+      - uses: actions/checkout@v4
+        with:
+          lfs: true
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: '1.4.5'
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: '1.100.0'
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+          key: desktop-${{ matrix.platform }}-${{ matrix.arch || 'x64' }}
+          cache-on-failure: true
+      - uses: astral-sh/setup-uv@v6
+      - name: Linux prerequisites
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev build-essential curl wget file libxdo-dev libayatana-appindicator3-dev librsvg2-dev patchelf libssl-dev
+      - name: Stamp release
+        if: github.event_name == 'push'
+        env:
+          REF_NAME: ${{ github.ref_name }}
+        run: bun scripts/release/version.js "$REF_NAME"
+      - run: bun install --frozen-lockfile
+      - uses: actions/download-artifact@v4
+        with:
+          name: desktop-frontend
+          path: .
+      - run: bun scripts/build/prepare-frontend.js --check
+      - name: Configure macOS signing
+        if: runner.os == 'macOS'
+        env:
+          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+        run: |
+          set -euo pipefail
+          test -n "$APPLE_CERTIFICATE"
+          keychain="$RUNNER_TEMP/sourccey-signing.keychain-db"
+          password=$(openssl rand -hex 24)
+          echo "::add-mask::$password"
+          printf '%s' "$APPLE_CERTIFICATE" | base64 --decode > "$RUNNER_TEMP/signing.p12"
+          security create-keychain -p "$password" "$keychain"
+          security set-keychain-settings -lut 21600 "$keychain"
+          security unlock-keychain -p "$password" "$keychain"
+          security import "$RUNNER_TEMP/signing.p12" -P "$APPLE_CERTIFICATE_PASSWORD" -A -t cert -f pkcs12 -k "$keychain"
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$password" "$keychain" > /dev/null
+          security list-keychains -d user -s "$keychain" login.keychain-db
+      - name: Native signed build
+        env:
+          BUILD_PLATFORM: ${{ matrix.platform }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          NO_STRIP: 'true'
+        run: |
+          bun run "build:$BUILD_PLATFORM" --check
+          bun run "build:$BUILD_PLATFORM"
+      - name: Clean temporary macOS credentials
+        if: always() && runner.os == 'macOS'
+        run: |
+          security delete-keychain "$RUNNER_TEMP/sourccey-signing.keychain-db" || true
+          rm -f "$RUNNER_TEMP/signing.p12"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: desktop-${{ matrix.platform }}-${{ matrix.arch || 'x64' }}
+          path: .local/release/
+          include-hidden-files: true
+          if-no-files-found: error
+          retention-days: 14
+  publish:
+    if: github.event_name == 'push'
+    needs: [prepare, native]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: desktop-*
+          path: .local/artifacts
+      - run: sudo apt-get update && sudo apt-get install -y minisign
+      - name: Verify all platforms and trusted updater signatures
+        env:
+          VERSION: ${{ needs.prepare.outputs.version }}
+        run: node scripts/release/artifacts.js assemble .local/artifacts .local/publish "$VERSION"
+      - name: Publish complete release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          # No --clobber: a published version is immutable. Failed drafts can be removed explicitly.
+          if gh release view "$REF_NAME" >/dev/null 2>&1; then
+            echo 'This release already exists; refusing to overwrite it.' >&2
+            exit 1
+          fi
+          if [[ "$REF_NAME" != *-* ]]; then
+            previous=$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name 2>/dev/null || true)
+            PREVIOUS="$previous" NEXT="$REF_NAME" node - <<'JS'
+          const old = process.env.PREVIOUS;
+          if (old) {
+            const next = process.env.NEXT;
+            if (!/^v\d+\.\d+\.\d+$/.test(old)) throw Error('Review the current latest release before publishing.');
+            const a = next.slice(1).split('.').map(BigInt), b = old.slice(1).split('.').map(BigInt);
+            const index = a.findIndex((n,i) => n !== b[i]);
+            if (index < 0 || a[index] <= b[index]) throw Error('Stable releases must advance the current latest version.');
+          }
+          JS
+          fi
+          flags=()
+          if [[ "$REF_NAME" == *-* ]]; then flags+=(--prerelease --latest=false); else flags+=(--latest); fi
+          gh release create "$REF_NAME" .local/publish/* --draft --verify-tag --title "Sourccey desktop $REF_NAME" --generate-notes "${flags[@]}"
+          gh release edit "$REF_NAME" --draft=false "${flags[@]}"

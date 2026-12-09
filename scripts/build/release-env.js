@@ -24,7 +24,7 @@ function loadReleaseEnvironment(root = process.cwd(), environment = process.env)
         if ((value.startsWith('"') && value.endsWith('"')) || (value.startsWith("'") && value.endsWith("'"))) {
             value = value.slice(1, -1);
         }
-        if (!environment[name]) environment[name] = value;
+        if (environment[name] === undefined) environment[name] = value;
     }
 
     return environment;

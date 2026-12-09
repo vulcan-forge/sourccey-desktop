@@ -2920,3 +2920,26 @@ body {
 .package-start-help { margin-top: 18px; font-size: 12px; color: var(--secondary); }
 .package-start-help summary { cursor: pointer; }
 .package-start-help pre { overflow-x: auto; padding: 12px; border-radius: 8px; background: #0c131d; font-size: 11px; }
+.robot-manual-arming { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; margin: 12px 0; }
+.robot-manual-arming label { display: flex; align-items: center; gap: 8px; font-size: 12px; }
+.robot-manual-arming small { color: var(--muted); font-size: 11px; }
+.robot-direction-pad button,.robot-lift-pad button { touch-action: none; user-select: none; }
+
+.updates-dialog { width:min(560px,calc(100vw - 32px)); border:1px solid var(--line); border-radius:18px; background:var(--surface); color:var(--text,#e8edf4); padding:0; box-shadow:0 24px 100px #0008; }
+.updates-dialog::backdrop { background:#03070cb3; backdrop-filter:blur(5px); }
+.updates-dialog header { display:flex; justify-content:space-between; align-items:center; padding:24px; border-bottom:1px solid var(--line); }
+.updates-dialog h2 { margin:5px 0 0; font-size:22px; }
+.update-content { padding:28px 24px; text-align:center; }
+.update-content p { color:var(--muted); font-size:14px; line-height:1.6; }
+.update-symbol { display:grid; place-items:center; margin:0 auto 20px; width:60px; height:60px; border-radius:18px; background:#5f9edb1a; color:var(--orange); }
+.update-actions { display:flex; flex-wrap:wrap; justify-content:center; gap:12px; margin-top:24px; }
+.update-actions button { display:flex; gap:8px; align-items:center; }
+.update-notes { text-align:left; max-height:220px; overflow:auto; white-space:pre-wrap; font:13px/1.6 inherit; padding:16px; background:#0002; border-radius:10px; }
+.update-content progress { width:100%; accent-color:var(--orange); }
+
+.updates-dialog { margin:auto; max-height:calc(100dvh - 48px); }
+.update-actions button { border-radius:10px; padding:11px 15px; border:1px solid var(--line); min-height:42px; font-size:13px; }
+.update-actions .primary { background:var(--orange); color:#111923; border-color:transparent; font-weight:600; }
+.update-actions .secondary { background:#ffffff05; }
+.update-content p.error { color:#fca5a5; }
+.update-content h3 { margin:0 0 12px; font-size:18px; font-weight:550; }

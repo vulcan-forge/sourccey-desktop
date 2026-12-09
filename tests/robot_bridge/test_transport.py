@@ -33,6 +33,7 @@ class Host:
         self.running = True
         self.paused = False
         self.actions = []
+        self.control = {"actions_enabled": True, "owner": None}
         self.ready = threading.Event()
         self.thread = threading.Thread(target=self.loop, daemon=True)
         self.thread.start()
@@ -56,7 +57,7 @@ class Host:
                 state = proto.SourcceyRobotState(protocol_version=self.version)
                 state.left_arm_joints.shoulder_pan = 12.5
                 state.base_position.z_pos = 20
-                state.telemetry_json = json.dumps({"schema_version": 1, "host_time_ms": int(time.time()*1000), "capabilities": {
+                state.telemetry_json = json.dumps({"schema_version": 1, "control": self.control, "host_time_ms": int(time.time()*1000), "capabilities": {
                     "command_expiry": True, "stop_motion": True, "base_ready": True, "lift_ready": True,
                     "joint_units": "normalized", "arms": {"left": {"ready": True}}},
                     "imu": {"temperature_c": 24}, "lidar": {"scan": {"points": [[90, 2, 100]]}}})
@@ -134,7 +135,8 @@ def test_movement_has_wire_expiry_and_automatically_stops(pair):
     time.sleep(.4)
     assert any(action.base_target_velocity.x_vel > 0 for action in host.actions)
     assert all(action.expires_at_unix_ms > 0 for action in host.actions)
-    assert any(action.stop_motion for action in host.actions)
+    assert not any(action.stop_motion for action in host.actions)
+    assert any(action.base_target_velocity.x_vel == 0 for action in host.actions)
     assert worker.request("status")["data"]["connections"][0]["control"]["active"] is False
 
 
@@ -174,3 +176,29 @@ def test_legacy_observations_remain_visible_but_do_not_enable_motion():
     finally:
         worker.close()
         host.close()
+
+
+def test_release_fences_old_renewals_and_stop_explicitly_disarms(pair):
+    host, worker = pair
+    drive = {"operation": "drive", "direction": "forward", "durationMs": 350, "controllerId": "hold", "sequence": 1}
+    assert worker.request("control", ipAddress=host.ip, control=drive)["ok"]
+    assert worker.request("control", ipAddress=host.ip, control={"operation": "release", "controllerId": "hold", "sequence": 3})["ok"]
+    assert not worker.request("control", ipAddress=host.ip, control={**drive, "sequence": 2})["ok"]
+    time.sleep(.1)
+    assert not any(a.stop_motion for a in host.actions)
+    assert worker.request("control", ipAddress=host.ip, control={**drive, "sequence": 4})["ok"]
+    assert worker.request("control", ipAddress=host.ip, control={"operation": "stop"})["ok"]
+    time.sleep(.1)
+    assert any(a.stop_motion for a in host.actions)
+
+
+def test_disabled_actions_and_other_owner_keep_observations_visible(pair):
+    host, worker = pair
+    for control in [{"actions_enabled": False, "owner": None}, {"actions_enabled": True, "owner": "cloud"}]:
+        host.control = control
+        time.sleep(.1)
+        status = worker.request("status")["data"]["connections"][0]
+        assert status["observation"]["state"]["left_shoulder_pan.pos"] == 12.5
+        assert not status["commandsEnabled"]
+        assert not worker.request("control", ipAddress=host.ip, control={"operation": "drive", "direction": "forward", "controllerId": "other", "sequence": 1})["ok"]
+    assert host.actions == []

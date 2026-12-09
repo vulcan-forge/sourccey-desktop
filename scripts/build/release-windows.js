@@ -69,6 +69,13 @@ function runTauriBuild(args = []) {
     console.log('[release] Removed stale NSIS artifacts from previous releases.');
     const backupDirectory = mkdtempSync(join(tmpdir(), 'vulcan-release-'));
     const uvBackup = join(backupDirectory, 'uv.exe');
+    const hadUv = existsSync(uvResource);
+    if (!hadUv) {
+        const located = spawnSync('where.exe', ['uv.exe'], { encoding: 'utf8' });
+        const source = located.status === 0 ? String(located.stdout).split(/\r?\n/)[0].trim() : '';
+        if (!source || !existsSync(source)) fail('uv.exe is required on PATH for Windows release builds.');
+        copyFileSync(source, uvResource);
+    }
     copyFileSync(uvResource, uvBackup);
     /** @type {ReturnType<typeof spawnSync>} */
     let result;
@@ -80,7 +87,8 @@ function runTauriBuild(args = []) {
             shell: process.platform === 'win32',
         });
     } finally {
-        copyFileSync(uvBackup, uvResource);
+        if (hadUv) copyFileSync(uvBackup, uvResource);
+        else rmSync(uvResource, { force: true });
         rmSync(backupDirectory, { recursive: true, force: true });
         console.log('[release] Restored the unsigned source copy of uv.exe.');
     }
@@ -148,5 +156,5 @@ if (process.argv.includes('--check')) {
 }
 const buildArguments = process.argv.slice(2).filter((argument) => argument !== '--check');
 runTauriBuild(buildArguments);
-verifyArtifacts();
+verifyArtifacts(); require('../release/artifacts').collect();
 console.log('[release] Signed Windows release build completed successfully.');

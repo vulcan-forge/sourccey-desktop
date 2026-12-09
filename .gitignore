@@ -64,3 +64,6 @@ devops/keys/
 
 # Shared Cargo build output
 /crates/target/
+
+# Verified frontend export stamps
+/.local/

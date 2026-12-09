@@ -29,14 +29,19 @@ await page.addInitScript(({ frame }) => {
     transformCallback: () => 1, unregisterCallback: () => {},
     invoke: async (command, args = {}) => {
       state.calls.push({ command, args });
+      if (command === 'desktop_updates') {
+        if (args.action === 'check') return {status:'available',currentVersion:'0.1.4',version:'0.1.5',notes:'Improved robot controls'};
+        if (args.action === 'download') return {status:'ready',version:'0.1.5'};
+        throw Error('Release manual controls before installing a desktop update.');
+      }
       if (command === 'workspace_info') return { origin: 'http://127.0.0.1:9999', endpoint: 'ws://127.0.0.1:9999/ws', socketEndpoint: 'ws://127.0.0.1:9999/ws?token=test' };
       if (command === 'workspace_request') {
         if (args.area === 'robots') {
           if (args.action !== 'tool') return { ok: true, data: { bridges: [] } };
           const { name, arguments: input } = args.body;
           if (name === 'get_robot_observations') return { ok:true, data: { robotId:'lan-test', lerobotInstalled:state.installed, executionTransport:true, activeOperation:state.active, actions:state.actions, events:state.events, connection: {
-            ipAddress:'192.168.1.20', status:state.stale?'stale':'connected', commandsEnabled:!state.stale, commandPort:5555, observationPort:5556, protocolVersion:1, observationsReceived:144, observationAgeSeconds:state.stale?4:0.03,
-            observation:{state:{'left_shoulder_pan.pos':12.5,'left_gripper.pos':22,'right_shoulder_pan.pos':-3,'z.pos':20,'x.vel':0,'y.vel':0,'theta.vel':0},cameras:[{name:'front_left',imageAvailable:true,jpegBytes:200}],telemetry:{battery:{state_of_charge:75,voltage:12.6},imu:{temperature_c:24},lidar:{healthy:true,scan:{points:[[90,2,100],[180,1,90]]}}},packetBytes:2048}
+            ipAddress:'192.168.1.20', status:state.stale?'stale':'connected', commandsEnabled:!state.stale, hostControl:{actions_enabled:true,owner:"lan"}, commandPort:5555, observationPort:5556, protocolVersion:1, observationsReceived:144, observationAgeSeconds:state.stale?4:0.03,
+            observation:{state:{'left_shoulder_pan.pos':12.5,'left_gripper.pos':22,'right_shoulder_pan.pos':-3,'z.pos':20,'x.vel':0,'y.vel':0,'theta.vel':0},cameras:[{name:'front_left',imageAvailable:true,jpegBytes:200}],telemetry:{capabilities:{base_ready:true,lift_ready:true,joint_units:"normalized",arms:{left:{ready:true},right:{ready:true}}},battery:{state_of_charge:75,voltage:12.6},imu:{temperature_c:24},lidar:{healthy:true,scan:{points:[[90,2,100],[180,1,90]]}}},packetBytes:2048}
           } } };
           if (name === 'get_robot_camera') return {ok:true,data:{jpegBase64:frame,observedAt:Date.now()/1000,camera:input.camera}};
           if (name === 'list_lerobot_datasets') return {ok:true,data:[{name:'Fold towel',repo_id:'vulcan-studio/towel',path:'/tmp/test-dataset',total_episodes:3}]};
@@ -112,6 +117,19 @@ try {
   const startup = await page.evaluate(() => window.__workspaceTest.calls.map(c => c.command));
   assert(!startup.some(c => ['setup_check', 'setup_run', 'install_package', 'desktop_update_check'].includes(c)), 'No installation or update gate on startup');
   await page.screenshot({ path: '/tmp/sourccey-workspace.png' });
+  await page.getByRole('button',{name:'Open navigation',exact:true}).click();
+  await page.getByRole('button',{name:'Updates',exact:true}).click();
+  const updates=page.getByRole('dialog',{name:'Updates',exact:true});
+  await updates.getByRole('button',{name:'Check for updates',exact:true}).click();
+  await updates.getByText('Version 0.1.5 · Installed 0.1.4',{exact:true}).waitFor();
+  await updates.getByRole('button',{name:'Download update',exact:true}).click();
+  await updates.getByRole('button',{name:'Install and restart',exact:true}).click();
+  await updates.getByRole('alert').waitFor();
+  assert((await updates.getByRole('alert').innerText()).includes('Release manual controls before installing a desktop update.'));
+  await page.screenshot({path:'/tmp/sourccey-updates.png'});
+  await updates.getByRole('button',{name:'Close updates',exact:true}).click();
+  console.log('PASS explicit update check, verified-ready download, and blocked install retry');
+
   await page.getByRole('button', { name: 'Discover robots', exact: true }).click();
   await page.getByRole('heading', { name: 'No robots found' }).waitFor();
   await page.getByRole('button', { name: 'Search again' }).click();
@@ -123,6 +141,7 @@ try {
   await page.getByRole('button',{name:'Open robotics',exact:true}).click();
   const robot=page.getByRole('dialog',{name:'Sourccey',exact:true});
   await robot.getByRole('button',{name:'Move forward',exact:true}).waitFor();
+  await robot.getByRole('button',{name:'Enable controls',exact:true}).click();
   await page.waitForFunction(()=>!document.querySelector('[aria-label="Move forward"]').disabled);
   await robot.getByRole('button',{name:'Start view',exact:true}).click();
   await robot.getByAltText('Front left robot camera').waitFor();

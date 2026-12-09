@@ -17,6 +17,7 @@ platform's Tauri build prerequisites. Python is needed only for the developer
 setup helper; uv and the LeRobot runtime are optional packages.
 
 ```sh
+bun run setup:check
 bun install --frozen-lockfile
 python3 setup/desktop/setup_dev.py --use-https
 bun tauri dev
@@ -96,11 +97,15 @@ A small embedded Python worker speaks the Sourccey wire protocol directly; it us
 only pyzmq and protobuf and does not import LeRobot or install ML dependencies.
 The first connection can prepare this transport environment with bundled uv and
 Python 3.12. `SOURCCEY_ROBOT_PYTHON` can select an existing compatible Python for
-development. The worker/protocol source lives in `scripts/robot_bridge`.
+development. The worker/protocol source lives in `scripts/robot_bridge`. See
+[robot control](docs/robot-control.md) for ownership, hold/release and channel behavior.
 
-Manual base/lift nudges and arm-joint steps require fresh observations and advertised
+Hold-to-drive base/lift controls and arm-joint steps require fresh observations and advertised
 host support for protocol 1, command expiry, and stop. Commands are bounded; a sent
-command is not evidence that physical movement completed. Legacy protocol 0 remains
+command is not evidence that physical movement completed. Enable controls explicitly,
+then hold a direction; release/blur stops that movement while keeping robot actions
+enabled. Stop disarms actions, requiring explicit re-enabling on the robot. Control
+owned by another source remains view-only. Legacy protocol 0 remains
 observable. A Stop action remains available when observations go stale.
 
 The optional LeRobot package unlocks calibrated leader-arm teleop, dataset episode
@@ -195,7 +200,13 @@ runtime prepared with `--with-lerobot`. Recording adapters remain under
 `scripts/vr_recording`. Native robot commands require a robot and platform serial
 permissions (for example, Linux `dialout` membership).
 
-Official builds use `bun tauri build` and the platform release scripts under
-`scripts/build`. Signing credentials and platform signing prerequisites are still
-required for releases. Generated output, Python environments, datasets, recordings,
+Build individually on each native OS with `bun run build:windows`,
+`bun run build:macos`, or `bun run build:linux`. Add `--check` for signing
+preflight. Windows retains SafeNet EV signing. `bun tauri build` selects the same
+flow. Frontend exports are reused only after input and output verification;
+compiler caches are retained. See [desktop releases](docs/desktop-releases.md)
+for tag automation, the Windows signing runner, signing secrets and update-feed
+migration. The sidebar's **Updates** dialog shows release notes and download
+progress, verifies signatures and requires robot operations to stop before
+installation/restart. Generated output, Python environments, datasets, recordings,
 installers, and secrets must remain untracked.

@@ -226,6 +226,7 @@ pub fn is_tool(name: &str) -> bool {
             | "get_robot_capabilities"
             | "get_robot_camera"
             | "drive_robot"
+            | "release_robot"
             | "step_robot_joint"
             | "stop_robot"
             | "list_lerobot_datasets"
@@ -269,7 +270,8 @@ pub fn tools(lerobot: bool) -> Vec<Value> {
         schema("get_robot_actions","Read bounded action history including failed and successful requests.",json!({"limit":{"type":"integer","minimum":1,"maximum":50}}),&[]),
         schema("get_robot_events","Read connection, action, error and LeRobot process events.",json!({"limit":{"type":"integer","minimum":1,"maximum":50}}),&[]),
         schema("get_robot_camera","Read a fresh advertised camera JPEG frame. Returns image data and capture time.",json!({"camera":{"type":"string","maxLength":80}}),&["camera"]),
-        schema("drive_robot","Send a bounded base or lift movement; requires fresh observations and advertised hardware support. Sent is not proof of movement.",json!({"direction":{"type":"string","enum":["forward","backward","left","right","turn_left","turn_right","up","down"]},"speed":{"type":"number","minimum":0.05,"maximum":1},"duration_ms":{"type":"integer","minimum":100,"maximum":1000}}),&["direction"]),
+        schema("drive_robot","Send a bounded base or lift movement; requires fresh observations and advertised hardware support. Sent is not proof of movement.",json!({"direction":{"type":"string","enum":["forward","backward","left","right","turn_left","turn_right","up","down"]},"speed":{"type":"number","minimum":0.05,"maximum":1},"duration_ms":{"type":"integer","minimum":100,"maximum":1000},"controller_id":{"type":"string","maxLength":100},"sequence":{"type":"integer","minimum":0,"maximum":9007199254740991u64}}),&["direction"]),
+        schema("release_robot","Release a manual controller without disarming robot actions. Controller and sequence fence delayed input.",json!({"controller_id":{"type":"string","maxLength":100},"sequence":{"type":"integer","minimum":0,"maximum":9007199254740991u64}}),&["controller_id","sequence"]),
         schema("step_robot_joint","Step a calibrated arm joint by at most five normalized units, using fresh reported position.",json!({"side":{"type":"string","enum":["left","right"]},"joint":{"type":"string","enum":["shoulder_pan","shoulder_lift","elbow_flex","wrist_flex","wrist_roll","gripper"]},"delta":{"type":"number","minimum":-5,"maximum":5}}),&["side","joint","delta"]),
         schema("stop_robot","Stop local teleop, replay or policy processes and send stop_motion to the host. Inspect reported state to confirm physical stopping.",json!({}),&[]),
     ];
@@ -482,6 +484,9 @@ async fn execute_inner(robot: &Value, name: &str, args: &Value) -> Result<Value,
         }
         return Ok(result);
     }
+    if name == "release_robot" {
+        return super::robot_io::request(&app,"control",json!({"ipAddress":ip,"control":{"operation":"release","controllerId":args["controller_id"],"sequence":args["sequence"]}})).await;
+    }
     if matches!(name, "stop_robot" | "disconnect_robot") {
         let mut errors = vec![];
         if let Err(error) = stop_lerobot(&app, id).await {
@@ -601,8 +606,8 @@ async fn execute_inner(robot: &Value, name: &str, args: &Value) -> Result<Value,
         } else {
             json!({"operation":"servo","side":args["side"],"joint":args["joint"],"delta":args["delta"]})
         };
-        control["controllerId"] = json!(format!("desktop-{id}"));
-        control["sequence"] = json!(chrono::Utc::now().timestamp_micros() as u64);
+        control["controllerId"] = args.get("controller_id").cloned().unwrap_or_else(||json!(format!("desktop-{id}")));
+        control["sequence"] = args.get("sequence").cloned().unwrap_or_else(||json!(chrono::Utc::now().timestamp_micros() as u64));
         return super::robot_io::request(
             &app,
             "control",

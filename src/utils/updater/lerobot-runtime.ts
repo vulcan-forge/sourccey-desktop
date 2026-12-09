@@ -36,7 +36,7 @@ export const getLerobotRuntimeStatusMessage = (
 
 export const formatLerobotRuntimeVersionLabel = (tag?: string | null, commit?: string | null) => {
     if (tag && tag.trim().length > 0) {
-        return tag.trim().replace(/^vulcan\//, '').replace(/^kiosk\//, '');
+        return tag.trim().replace(/^vulcan\//, '');
     }
     if (commit && commit.trim().length > 0) {
         return commit.slice(0, 10);

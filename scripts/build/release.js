@@ -1,3 +1,4 @@
+process.env.PATH = require('./tool-path').toolPath();
 const { spawnSync } = require('child_process');
 const { join } = require('path');
 const { loadReleaseEnvironment } = require('./release-env');
@@ -11,10 +12,12 @@ function fail(message) {
     process.exit(1);
 }
 
-loadReleaseEnvironment();
-for (const name of ['TAURI_SIGNING_PRIVATE_KEY', 'TAURI_SIGNING_PRIVATE_KEY_PASSWORD']) {
-    if (!process.env[name]) fail(`${name} is required for official updater artifacts.`);
+const flags = process.argv.slice(2);
+if (flags.some(flag => flag === '--debug' || flag === '--no-bundle' || flag.startsWith('--target') || flag.startsWith('--bundles') || flag.startsWith('--config'))) {
+    fail('Official builds use the native host and configured release bundles. Use bun tauri dev for development.');
 }
+loadReleaseEnvironment();
+
 
 const requestedArgument = process.argv.find((argument) => argument.startsWith('--platform='));
 const requestedPlatform = requestedArgument?.split('=', 2)[1];
@@ -26,6 +29,13 @@ if (requestedPlatform && !['windows', 'macos', 'linux'].includes(requestedPlatfo
 if (requestedPlatform && requestedPlatform !== hostPlatform) {
     fail(`${requestedPlatform} releases must run natively on ${requestedPlatform}; this host is ${hostPlatform}.`);
 }
+
+for (const name of ['TAURI_SIGNING_PRIVATE_KEY', 'TAURI_SIGNING_PRIVATE_KEY_PASSWORD']) {
+    if (process.env[name] === undefined || (name === 'TAURI_SIGNING_PRIVATE_KEY' && !process.env[name])) fail(`${name} is required for official updater artifacts.`);
+}
+
+const doctor = spawnSync('bun', ['scripts/build/doctor.js', '--release'], { stdio: 'inherit', env: process.env, shell: process.platform === 'win32' });
+if (doctor.error || doctor.status !== 0) fail('Fix build prerequisites before starting a signed release.');
 
 const script = join(process.cwd(), 'scripts', 'build', `release-${hostPlatform}.js`);
 const forwardedArguments = process.argv.slice(2).filter((argument) => !argument.startsWith('--platform='));

@@ -1,7 +1,8 @@
 "use client";
 import Image from "next/image";
 import { Packages } from "@/workspace/components/packages";
-import { Box } from "lucide-react";
+import { Box, Download } from "lucide-react";
+import { Updates } from "./updates";
 import { useEffect, useRef, useState } from "react";
 import {
   Activity,
@@ -61,6 +62,7 @@ export function Workspace() {
   };
   const noRobots = w.transport === "online" && w.robots.length === 0;
   const [packagesOpen, setPackagesOpen] = useState(false);
+  const [updatesOpen, setUpdatesOpen] = useState(false);
   const [robotConnectionsOpen, setRobotConnectionsOpen] = useState(false);
   const [aiOpen, setAiOpen] = useState(false);
   const [modelPickerOpen, setModelPickerOpen] = useState(false);
@@ -208,6 +210,7 @@ export function Workspace() {
           )}
         </div>
       </header>
+      <Updates open={updatesOpen} onClose={() => setUpdatesOpen(false)} />
       <Packages open={packagesOpen} onClose={() => setPackagesOpen(false)} />
       <RobotConnections
         open={robotConnectionsOpen}
@@ -413,6 +416,7 @@ export function Workspace() {
                 <ChevronRight size={14} />
               </button>
             )}
+            <button onClick={() => { setUpdatesOpen(true); w.setLeftOpen(false); }}><Download size={16} />Updates<ChevronRight size={14} /></button>
             <details className="connection-settings">
               <summary>
                 <Settings2 size={15} />

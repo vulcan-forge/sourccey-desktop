@@ -373,3 +373,12 @@ mod desktop_tests {
         assert_eq!(registry::browser_robots("wrong-session"), json!([]));
     }
 }
+
+/// Checking updates never creates a transport worker or acquires robot ownership.
+pub async fn ensure_update_idle(app: &tauri::AppHandle) -> Result<(), String> {
+    let status = robot_io::request(app, "status", json!({})).await?;
+    if status["connections"].as_array().is_some_and(|items| items.iter().any(|item| item["control"]["active"] == true)) {
+        return Err("Release manual controls before installing a desktop update.".into());
+    }
+    Ok(())
+}

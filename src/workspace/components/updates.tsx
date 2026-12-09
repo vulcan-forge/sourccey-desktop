@@ -1,0 +1,48 @@
+"use client";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { invoke, isTauri } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
+import { Download, RefreshCw, X } from "lucide-react";
+const subscribe = () => () => {};
+const serverRuntime = () => false;
+type Update = { status: "available" | "current" | "ready"; currentVersion?: string; version?: string; notes?: string };
+export function Updates({ open, onClose }: { open: boolean; onClose: () => void }) {
+  const desktop = useSyncExternalStore(subscribe, isTauri, serverRuntime);
+  const dialog = useRef<HTMLDialogElement>(null);
+  const [update, setUpdate] = useState<Update | null>(null);
+  const [busy, setBusy] = useState("");
+  const [error, setError] = useState("");
+  const [progress, setProgress] = useState<{ received: number; total?: number } | null>(null);
+  useEffect(() => { if (open) dialog.current?.showModal(); else dialog.current?.close(); }, [open]);
+  useEffect(() => {
+    if (!isTauri()) return;
+    const subscription = listen<{ received: number; total?: number }>("desktop-update-progress", event => setProgress(event.payload));
+    return () => { void subscription.then(stop => stop()); };
+  }, []);
+  const run = async (action: string) => {
+    setBusy(action); setError("");
+    if (action === "download") setProgress(null);
+    try {
+      const result = await invoke<Update>("desktop_updates", { action });
+      setUpdate(previous => ({ ...previous, ...result }));
+    } catch (e) { setError(String(e)); }
+    finally { setBusy(""); }
+  };
+  return <dialog className="updates-dialog" ref={dialog} onCancel={onClose} onClose={onClose} aria-labelledby="updates-title">
+    <header><div><span className="eyebrow">Sourccey desktop</span><h2 id="updates-title">Updates</h2></div><button className="icon-button" onClick={onClose} aria-label="Close updates"><X size={20}/></button></header>
+    <div className="update-content">
+      <div className="update-symbol"><Download size={28}/></div>
+      <h3>{update?.status === "ready" ? "Ready to install" : update?.status === "available" ? "An update is available" : update?.status === "current" ? "You’re up to date" : "Keep Sourccey up to date"}</h3>
+      <p>{update?.version ? `Version ${update.version}` : "Check for the latest desktop features and fixes."}{update?.currentVersion ? ` · Installed ${update.currentVersion}` : ""}</p>
+      {update?.notes && <pre className="update-notes">{update.notes}</pre>}
+      {busy === "download" && <div role="status"><progress max={progress?.total || undefined} value={progress?.total ? progress.received : undefined}/><p>{progress ? `${(progress.received / 1048576).toFixed(1)} MB downloaded` : "Starting download…"}</p></div>}
+      {update?.status === "ready" && <p>The download is verified. Stop robot operations, then install and restart.</p>}
+      {error && <p className="error" role="alert">{error}</p>}
+      {!desktop ? <p>Desktop updates are available in the installed Sourccey app.</p> : <div className="update-actions">
+        <button className="secondary" disabled={!!busy} onClick={() => void run("check")}><RefreshCw size={16}/>{busy === "check" ? "Checking…" : "Check for updates"}</button>
+        {update?.status === "available" && <button className="primary" disabled={!!busy} onClick={() => void run("download")}>{busy === "download" ? "Downloading…" : "Download update"}</button>}
+        {update?.status === "ready" && <button className="primary" disabled={!!busy} onClick={() => void run("install")}>{busy === "install" ? "Installing…" : "Install and restart"}</button>}
+      </div>}
+    </div>
+  </dialog>;
+}

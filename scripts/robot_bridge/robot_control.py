@@ -50,7 +50,12 @@ class MotionControls:
         was_active = session.pop("motion", None)
         if was_active:
             try:
-                self._send(session, {"stop_motion": True})
+                values = {"x.vel": 0.0, "y.vel": 0.0, "theta.vel": 0.0}
+                if was_active["direction"] in ("up", "down"):
+                    position = session.get("observation", {}).get("state", {}).get("z.pos")
+                    if type(position) in (int, float) and math.isfinite(position):
+                        values["z.pos"] = position
+                self._send(session, values)
             except (ValueError, zmq.ZMQError):
                 pass  # The independent host watchdog also stops on silence.
 
@@ -58,6 +63,10 @@ class MotionControls:
         if not isinstance(command, dict):
             raise ValueError("Invalid control request.")
         op = command.get("operation")
+        if op == "release":
+            self._sequence(session, command, stop=True)
+            self.stop(session)
+            return {"status": "released", "operation": "release", "actionsDisarmed": False}
         if op == "stop":
             # Emergency stop is always permitted on an established control socket.
             # Ordinary release carries sequence fencing and cannot cancel newer input.
@@ -69,6 +78,11 @@ class MotionControls:
         if not session.get("command_ready") or not session.get("last_packet") or self.clock()-session["last_packet"] > .75:
             self.stop(session)
             raise ValueError("Fresh observations and a command handshake are required for movement.")
+        host_control = session.get("observation", {}).get("telemetry", {}).get("control", {})
+        if host_control.get("actions_enabled") is not True:
+            raise ValueError("Start accepting actions on the robot before moving this robot.")
+        if host_control.get("owner") not in (None, "lan"):
+            raise ValueError("Another source owns control. Stop actions on the robot, then start accepting actions again.")
         caps = session.get("observation", {}).get("telemetry", {}).get("capabilities", {})
         if not caps.get("command_expiry") or not caps.get("stop_motion") or session.get("protocol_version") != 1:
             raise ValueError("Update the robot host before enabling movement.")
@@ -129,6 +143,10 @@ class MotionControls:
         if not lease:
             return
         now = self.clock()
+        control = session.get("observation", {}).get("telemetry", {}).get("control", {})
+        if control.get("actions_enabled") is not True or control.get("owner") not in (None, "lan"):
+            self.stop(session)
+            return
         if now >= lease["deadline"] or not session.get("command_ready") or not session.get("last_packet") or now-session["last_packet"] > .75:
             self.stop(session)
             return

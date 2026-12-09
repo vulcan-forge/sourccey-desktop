@@ -3,6 +3,7 @@ export type RobotEvent = { id: string; at: number; operation: string; status: st
 export type RobotConnection = {
   ipAddress: string; status: string; commandsEnabled: boolean; commandPort: number; observationPort: number;
   protocolVersion: number | null; observationsReceived: number; observationAgeSeconds: number | null; lastObservationAt?: number;
+  hostControl?: {actions_enabled?: boolean; owner?: string | null; error?: string};
   control?: { active: boolean; operation: string | null };
   observation?: { state: Record<string, number>; cameras: { name: string; imageAvailable: boolean; jpegBytes: number }[]; telemetry: Record<string, unknown>; packetBytes: number };
 };

@@ -97,6 +97,11 @@ try {
   console.log('PASS real package IPC, download boundaries, AI adapter, and authenticated robot WebSocket');
 
   await click('Open navigation');
+  await click('Updates');
+  await waitFor(`return document.querySelector('[aria-labelledby="updates-title"]').open;`);
+  assert.equal(await execute(`return document.querySelector('[aria-labelledby="updates-title"]').innerText.includes('Check for updates');`),true);
+  await click('Close updates');
+  await click('Open navigation');
   await click('Packages');
   await waitFor(`return document.querySelector('[aria-labelledby="packages-title"]').open && document.querySelectorAll('.package-card').length === 3;`);
   assert.equal(await execute(`return document.querySelector('[aria-labelledby="packages-title"]').innerText.includes('Open Sourccey Desktop');`), false);

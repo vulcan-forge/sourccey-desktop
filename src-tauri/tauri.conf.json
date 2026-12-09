@@ -5,7 +5,7 @@
     "identifier": "ai.vulcanrobotics.studio",
     "build": {
         "beforeDevCommand": "bun run dev",
-        "beforeBuildCommand": "bun run build",
+        "beforeBuildCommand": "bun run build:frontend",
         "frontendDist": "../out",
         "devUrl": "http://localhost:3000"
     },
@@ -47,7 +47,6 @@
             "icons/icon.ico"
         ],
         "resources": {
-            "resources/uv/uv.exe": "resources/uv/uv.exe",
             "resources/uv/README.txt": "resources/uv/README.txt",
             "../scripts/vr_recording/__init__.py": "scripts/vr_recording/__init__.py",
             "../scripts/vr_recording/naming.py": "scripts/vr_recording/naming.py",
@@ -70,7 +69,7 @@
         "updater": {
             "active": true,
             "endpoints": [
-                "https://sourccey.nyc3.cdn.digitaloceanspaces.com/updater/latest.json"
+                "https://github.com/vulcan-forge/sourccey-desktop/releases/latest/download/latest.json"
             ],
             "dialog": true,
             "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEJFNUFGRjMzNzA0MTc1MQpSV1JSRndRMzg2L2xDMEtDVEVLOXBPNXhrS3BrcFpHYW5QOGdJNzFRdjRvMlpmNUIwRkJrenM5RAo="

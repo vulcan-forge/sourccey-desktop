@@ -1,5 +1,6 @@
 "use client";
 import Image from "next/image";
+import { useManualDrive } from "../hooks/use-manual-drive";
 import { useEffect, useRef, useState } from "react";
 import { Activity, ArrowDown, ArrowLeft, ArrowRight, ArrowUp, Bot, Box, Camera, ChevronDown, Eye, Gauge, Minus, Pause, Play, Plus, Radio, RotateCcw, RotateCw, Settings2, Square, Unplug, X } from "./icons";
 import type { useRobotWorkspace } from "../hooks/use-robot-workspace";
@@ -151,12 +152,38 @@ export function RobotDetails({ w, onPackages }: { w: Workspace; onPackages: () =
     document.addEventListener("keydown",keyboard);
     return()=>{document.removeEventListener("keydown",keyboard);previous?.focus();};
   },[rightOpen,setRightOpen]);
-  if(!w.rightOpen)return null;
   const connection=runtime.connection;
   const cameras=connection?.observation?.cameras||[];
   const lidar=connection?.observation?.telemetry.lidar;
-  const manual=runtime.fresh&&connection?.commandsEnabled&&!runtime.pending&&!runtime.snapshot?.activeOperation;
-  const motion=(direction:string)=>void runtime.run("drive_robot",{direction,speed:0.2,duration_ms:350});
+  const capabilities=connection?.observation?.telemetry.capabilities as {base_ready?:boolean;lift_ready?:boolean;joint_units?:string;arms?:Record<string,{ready?:boolean}>} | undefined;
+  const baseReady=capabilities?.base_ready===true, liftReady=capabilities?.lift_ready===true;
+  const [armed, setArmed] = useState(false);
+  const [speed, setSpeed] = useState(0.2);
+  const available = runtime.fresh && connection?.commandsEnabled === true && !runtime.pending && !runtime.snapshot?.activeOperation;
+  const manual = available && armed && rightOpen && section === "drive";
+  const drive = useManualDrive(w.selected, manual, speed, error => { setArmed(false); runtime.setError(error); });
+  useEffect(() => { if (!available || !rightOpen || section !== "drive") setArmed(false); }, [available, rightOpen, section]);
+  const hold=drive.hold, release=drive.release;
+  useEffect(() => {
+    if(!manual)return;
+    const keys:Record<string,string>={w:"forward",s:"backward",a:"left",d:"right",q:"turn_left",e:"turn_right",ArrowUp:"forward",ArrowDown:"backward",ArrowLeft:"left",ArrowRight:"right",PageUp:"up",PageDown:"down",z:"up",x:"down"};
+    const down=(event:KeyboardEvent)=>{
+      if(event.repeat||event.ctrlKey||event.metaKey||event.altKey||(event.target as HTMLElement)?.closest('input,textarea,select,[contenteditable="true"],[role="tablist"]'))return;
+      const direction=keys[event.key];
+      if(direction && (["up","down"].includes(direction)?liftReady:baseReady)){event.preventDefault();hold(direction);}
+    };
+    const up=(event:KeyboardEvent)=>{if(keys[event.key]){event.preventDefault();release();}};
+    window.addEventListener("keydown",down);window.addEventListener("keyup",up);
+    return()=>{window.removeEventListener("keydown",down);window.removeEventListener("keyup",up);release();};
+  },[manual,baseReady,liftReady,hold,release]);
+  const press = (direction: string) => ({
+    onPointerDown: (e: React.PointerEvent<HTMLButtonElement>) => { e.preventDefault(); e.currentTarget.setPointerCapture(e.pointerId); drive.hold(direction); },
+    onPointerUp: drive.release, onPointerCancel: drive.release, onLostPointerCapture: drive.release, onBlur: drive.release,
+    onKeyDown: (e: React.KeyboardEvent<HTMLButtonElement>) => { if (!e.repeat && [" ", "Enter"].includes(e.key)) { e.preventDefault(); drive.hold(direction); } },
+    onKeyUp: (e: React.KeyboardEvent<HTMLButtonElement>) => { if ([" ", "Enter"].includes(e.key)) { e.preventDefault(); drive.release(); } },
+  });
+  if(!w.rightOpen)return null;
+
   return <>
     <button className="robot-panel-backdrop" aria-label="Close robotics backdrop" onClick={()=>w.setRightOpen(false)}/>
     <aside ref={panel} id="robot-panel" className="robot-panel" data-connected={!!w.selected} role="dialog" aria-modal="true" aria-labelledby="robot-panel-title">
@@ -169,10 +196,11 @@ export function RobotDetails({ w, onPackages }: { w: Workspace; onPackages: () =
         {section==="drive"&&<section id="robot-drive-panel" role="tabpanel" aria-labelledby="robot-drive-tab">
           <div className="robot-driving-heading"><select aria-label="Driving camera" value={feed} onChange={e=>setFeed(e.target.value)}><option value="all">All feeds</option>{cameras.map(c=><option key={c.name} value={c.name}>{label(c.name)}</option>)}<option value="lidar">LiDAR</option></select><button className="robot-subtle" aria-pressed={preview} onClick={()=>setPreview(v=>!v)}>{preview?<Pause size={14}/>:<Play size={14}/>} {preview?"Pause":"Start view"}</button></div>
           {!preview?<div className="robot-driving-placeholder"><Camera size={30} strokeWidth={1}/><strong>Driver View</strong><p>Start for live cameras. Observations remain available in Status.</p></div>:!cameras.length&&!lidar?<div className="robot-driving-placeholder"><Camera size={28}/><p>No camera advertised in the latest observation.</p></div>:<div className="robot-camera-grid">{(feed==="all"||feed==="lidar")&&!!lidar&&<LidarView value={lidar} fresh={runtime.fresh}/>} {cameras.filter(c=>feed==="all"||c.name===feed).map(c=><CameraFeed key={`${w.selected}:${c.name}`} id={w.selected!} name={c.name} active={preview&&runtime.fresh&&c.imageAvailable}/>)}</div>}
-          <section className="robot-manual-controls"><header><div><h3>Drive controls <span className="robot-built-in">Built in</span></h3><p>Tap to move the base or lift. Expand arm joints for individual controls.</p></div><button className="robot-stop" disabled={!w.selected} onClick={()=>void runtime.run("stop_robot")}><Square size={12} fill="currentColor"/>Stop</button></header>
-            <div className="robot-drive-layout"><div className="robot-direction-pad">{[["turn_left","Rotate left",RotateCcw],["forward","Forward",ArrowUp],["turn_right","Rotate right",RotateCw],["left","Left",ArrowLeft],["backward","Backward",ArrowDown],["right","Right",ArrowRight]].map(([direction,name,Icon])=>{const DirectionIcon=Icon as typeof ArrowUp;return <button key={direction as string} aria-label={`Move ${String(name).toLowerCase()}`} disabled={!manual} onClick={()=>motion(direction as string)}><DirectionIcon size={20}/><span>{name as string}</span></button>;})}</div><div className="robot-lift-pad"><button disabled={!manual} aria-label="Lift up" onClick={()=>motion("up")}><ArrowUp size={18}/>Lift</button><button disabled={!manual} aria-label="Lift down" onClick={()=>motion("down")}><ArrowDown size={18}/>Lower</button></div></div>
-            {!manual&&<p className="robot-note">{!w.selected?"Connect a robot to drive.":runtime.snapshot?.activeOperation?"Stop the current operation to use Drive controls.":!runtime.fresh?"Waiting for live robot status before enabling movement.":!connection?.commandsEnabled?"This robot is available for observation only. Update its host software to enable driving.":"Sending command…"}</p>}
-            <details className="robot-servo-controls"><summary>Arm joints<ChevronDown size={14}/></summary><select aria-label="Arm side" value={arm} onChange={e=>setArm(e.target.value)}><option value="left">Left arm</option><option value="right">Right arm</option></select>{JOINTS.map(joint=><div className="robot-servo-row" key={joint}><span>{label(joint)}</span><strong>{number(connection?.observation?.state[`${arm}_${joint}.pos`])}</strong><button aria-label={`Decrease ${joint}`} disabled={!manual} onClick={()=>void runtime.run("step_robot_joint",{side:arm,joint,delta:-1})}><Minus size={15}/></button><button aria-label={`Increase ${joint}`} disabled={!manual} onClick={()=>void runtime.run("step_robot_joint",{side:arm,joint,delta:1})}><Plus size={15}/></button></div>)}</details>
+          <section className="robot-manual-controls"><header><div><h3>Drive controls <span className="robot-built-in">Built in</span></h3><p>Hold a direction or use WASD / arrows. Q/E rotate; Z/X move the lift.</p></div><button className="robot-stop" disabled={!w.selected} onClick={()=>void runtime.run("stop_robot")}><Square size={12} fill="currentColor"/>Stop</button></header>
+            <div className="robot-manual-arming"><button className="robot-subtle" disabled={!available} aria-pressed={armed} onClick={() => setArmed(v => !v)}>{armed ? "Disable controls" : "Enable controls"}</button><label>Speed<select aria-label="Drive speed" value={speed} onChange={e => {drive.release(); setSpeed(Number(e.target.value));}}><option value="0.2">Slow</option><option value="0.4">Medium</option><option value="0.6">Fast</option></select></label><small>Hold to move · release to stop</small></div>
+            <div className="robot-drive-layout"><div className="robot-direction-pad">{[["turn_left","Rotate left",RotateCcw],["forward","Forward",ArrowUp],["turn_right","Rotate right",RotateCw],["left","Left",ArrowLeft],["backward","Backward",ArrowDown],["right","Right",ArrowRight]].map(([direction,name,Icon])=>{const DirectionIcon=Icon as typeof ArrowUp;return <button key={direction as string} aria-label={`Move ${String(name).toLowerCase()}`} disabled={!manual || !baseReady} {...press(direction as string)}><DirectionIcon size={20}/><span>{name as string}</span></button>;})}</div><div className="robot-lift-pad"><button disabled={!manual || !liftReady} aria-label="Lift up" {...press("up")}><ArrowUp size={18}/>Lift</button><button disabled={!manual || !liftReady} aria-label="Lift down" {...press("down")}><ArrowDown size={18}/>Lower</button></div></div>
+            {!manual&&<p className="robot-note">{!w.selected?"Connect a robot to drive.":runtime.snapshot?.activeOperation?"Stop the current operation to use Drive controls.":!runtime.fresh?"Waiting for live robot status before enabling movement.":!connection?.commandsEnabled?(connection?.hostControl?.actions_enabled !== true ? "Start accepting actions on the robot to enable driving." : "Another source owns control. Stop and start actions on the robot to hand over."):"Enable controls in this window, then hold a direction."}</p>}
+            <details className="robot-servo-controls"><summary>Arm joints<ChevronDown size={14}/></summary><select aria-label="Arm side" value={arm} onChange={e=>setArm(e.target.value)}><option value="left">Left arm</option><option value="right">Right arm</option></select>{JOINTS.map(joint=><div className="robot-servo-row" key={joint}><span>{label(joint)}</span><strong>{number(connection?.observation?.state[`${arm}_${joint}.pos`])}</strong><button aria-label={`Decrease ${joint}`} disabled={!manual || !capabilities?.arms?.[arm]?.ready || capabilities?.joint_units!=="normalized" || connection?.observation?.state[`${arm}_${joint}.pos`]==null} onClick={()=>void runtime.run("step_robot_joint",{side:arm,joint,delta:-1})}><Minus size={15}/></button><button aria-label={`Increase ${joint}`} disabled={!manual || !capabilities?.arms?.[arm]?.ready || capabilities?.joint_units!=="normalized" || connection?.observation?.state[`${arm}_${joint}.pos`]==null} onClick={()=>void runtime.run("step_robot_joint",{side:arm,joint,delta:1})}><Plus size={15}/></button></div>)}</details>
           </section>
         </section>}
         {section==="status"&&<section id="robot-status-panel" role="tabpanel" aria-labelledby="robot-status-tab">

@@ -3,6 +3,7 @@
 #![allow(unused_imports)]
 
 // Import modules from the database folder
+mod desktop_updates;
 mod database;
 use database::connection::DatabaseManager;
 use serde::Serialize;
@@ -496,6 +497,7 @@ fn main() {
         .manage(init_remote_rollout())
         .manage(init_remote_inference())
         .invoke_handler(tauri::generate_handler![
+            desktop_updates::desktop_updates,
             //----------------------------------------------------------//
             // Log API
             //----------------------------------------------------------//
