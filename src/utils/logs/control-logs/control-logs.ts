@@ -1,6 +1,7 @@
 import { clearControlledRobot, ControlType } from '@/hooks/Control/control.hook';
 import { clearRemoteRobotState } from '@/hooks/Control/remote-control.hook';
 import { toastErrorDefaults, toastSuccessDefaults } from '@/utils/toast/toast-utils';
+import { isTauri } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import { toast } from 'react-toastify';
 
@@ -47,6 +48,8 @@ class LogListenerManager {
     }
 
     public async setup(onLogReceived: (log: string) => void): Promise<void> {
+        if (!isTauri()) return;
+
         // Store the callback
         this.onLogReceived = onLogReceived;
 
@@ -147,6 +150,8 @@ class ProcessShutdownManager {
     }
 
     public async setup(): Promise<void> {
+        if (!isTauri()) return;
+
         // If already setup, return immediately
         if (this.isSetup) {
             return;
