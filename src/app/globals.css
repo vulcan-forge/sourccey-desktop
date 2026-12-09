@@ -2769,7 +2769,7 @@ body {
 .robot-link-status button { min-height: 40px; color: var(--secondary); }
 .robot-panel i { display: inline-block; width: 6px; height: 6px; border-radius: 50%; background: var(--muted); }
 .robot-panel i.is-live { background: #8bd6a4; }
-.robot-workspace-tabs { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 4px; padding: 4px; margin-bottom: 18px; border: 1px solid #ffffff0c; border-radius: 14px; background: #0b121c; }
+.robot-workspace-tabs { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 4px; padding: 4px; margin-bottom: 18px; border: 1px solid #ffffff0c; border-radius: 14px; background: #0b121c; }
 .robot-workspace-tabs button { min-height: 44px; display: flex; align-items: center; justify-content: center; gap: 8px; padding: 8px; border-radius: 10px; font-size: 13px; color: var(--muted); }
 .robot-workspace-tabs button[aria-selected="true"] { background: #253241; color: var(--text); box-shadow: 0 1px 3px #0003; }
 .robot-driving-heading { display: flex; align-items: center; gap: 10px; margin-bottom: 10px; }
@@ -2826,6 +2826,20 @@ body {
 .robot-package-required p { color: var(--secondary); font-size: 12px; line-height: 1.7; margin: 8px 0; }
 .robot-package-required button { display: flex; align-items: center; gap: 7px; min-height: 36px; font-size: 12px; }
 .robot-operation-tabs { display: flex; gap: 6px; margin-bottom: 16px; }.robot-operation-tabs button { padding: 10px 15px; border-radius: 10px; color: var(--muted); font-size: 13px; }.robot-operation-tabs button[aria-pressed="true"] { background: #ffffff0b; color: var(--text); }
+.robot-built-in { display: inline-block; margin-left: 7px; padding: 3px 7px; border-radius: 6px; color: #a5c9b4; background: #8bd6a410; font-size: 10px; font-weight: 500; vertical-align: middle; }
+.robot-packages { margin-top: 24px; padding-top: 18px; border-top: 1px solid var(--line); }
+.robot-packages-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 10px; }
+.robot-packages-heading h3 { margin: 0; color: var(--muted); font-size: 11px; letter-spacing: .09em; text-transform: uppercase; }
+.robot-package-card { border: 1px solid var(--line); border-radius: 12px; background: #ffffff02; }
+.robot-package-card > summary { display: flex; align-items: center; gap: 10px; min-height: 72px; padding: 12px 14px; list-style: none; border-radius: 12px; }
+.robot-package-card > summary::-webkit-details-marker { display: none; }
+.robot-package-card > summary:focus-visible { outline: 2px solid var(--orange); outline-offset: 3px; }
+.robot-package-icon { display: grid; place-items: center; flex: 0 0 34px; height: 34px; border-radius: 9px; color: var(--secondary); background: #ffffff07; }
+.robot-package-label { display: flex; flex: 1; min-width: 0; flex-direction: column; gap: 4px; }
+.robot-package-label strong { font-size: 13px; font-weight: 500; }.robot-package-label small { font-size: 11px; line-height: 1.4; color: var(--muted); }
+.robot-package-badge { flex-shrink: 0; font-size: 10px; padding: 4px 7px; border-radius: 6px; background: #ffffff07; color: var(--muted); }.robot-package-badge.is-installed { color: #a5c9b4; background: #8bd6a410; }
+.robot-package-chevron { flex-shrink: 0; color: var(--muted); transition: transform .15s; }.robot-package-card[open] > summary .robot-package-chevron { transform: rotate(180deg); }
+.robot-package-content { padding: 4px 14px 16px; }.robot-package-content > p { margin: 0 0 12px; font-size: 12px; line-height: 1.65; color: var(--secondary); }
 .robot-package-controls fieldset { border: 0; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 16px; }
 .robot-package-controls fieldset:disabled { opacity: .5; }.robot-package-controls label { display: flex; flex-direction: column; gap: 8px; font-size: 12px; color: var(--secondary); }
 .robot-package-controls textarea { min-height: 80px; resize: vertical; }.robot-package-controls .robot-note { grid-column: 1/-1; }

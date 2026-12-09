@@ -29,7 +29,7 @@ async function waitFor(script) {
   throw new Error(`Native UI timed out: ${script}`);
 }
 async function click(name) {
-  const element = await execute(`return [...document.querySelectorAll('button')].find(button =>
+  const element = await execute(`return [...document.querySelectorAll('button, summary')].find(button =>
     (button.getAttribute('aria-label') === arguments[0] || button.innerText.trim() === arguments[0]) && button.getClientRects().length);`, [name]);
   assert(element, `Visible button: ${name}`);
   const id = element['element-6066-11e4-a52e-4f735466cecf'];
@@ -96,8 +96,9 @@ try {
   await click('Status');
   await click('Actions');
   await click('Events');
-  await click('LeRobot');
-  assert.equal(await execute(`return [...document.querySelectorAll('button')].find(b=>b.innerText.trim()==='Start teleop')?.matches(':disabled');`), true);
+  assert.equal(await execute(`return document.querySelector('[aria-label="Robot workspace"]').querySelectorAll('[role="tab"]').length;`),2);
+  await click('LeRobot package');
+  assert.equal(await execute(`return [...document.querySelectorAll('button')].filter(b=>b.innerText.trim()==='Start teleop').length;`),0);
   await click('Close robotics');
   console.log('PASS native dialogs, robot tabs, and disabled execution without a robot');
 

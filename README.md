@@ -84,7 +84,9 @@ and policies.
 **Discover robots** scans the desktop LAN using the existing Sourccey discovery
 protocol and combines observations with paired bridges. No LeRobot installation
 is needed for discovery. The robot drawer follows the Inkling 2 Mini workspace pattern in Vulcan colors:
-**Drive**, **LeRobot**, and **Status**. Camera previews, LiDAR, all reported joint/base
+**Drive** and **Status** are the main views. A separate, collapsed **Packages**
+section contains LeRobot, with teleop, replay, and AI policy controls shown only
+when that package is installed. Camera previews, LiDAR, all reported joint/base
 state, sensor payloads, and separate Actions/Events histories work without LeRobot.
 Driver previews start paused. Native observation polling continues while the drawer
 is closed, so freshness and execution logs remain current.
