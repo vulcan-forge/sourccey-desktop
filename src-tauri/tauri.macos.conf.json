@@ -6,6 +6,14 @@
             "dmg"
         ],
         "resources": {
+            "resources/uv/README.txt": "resources/uv/README.txt",
+            "../scripts/vr_recording/__init__.py": "scripts/vr_recording/__init__.py",
+            "../scripts/vr_recording/naming.py": "scripts/vr_recording/naming.py",
+            "../scripts/vr_recording/runner.py": "scripts/vr_recording/runner.py",
+            "../scripts/vr_recording/standard_runner.py": "scripts/vr_recording/standard_runner.py",
+            "../scripts/vr_recording/teleoperator.py": "scripts/vr_recording/teleoperator.py",
+            "../scripts/vr_recording/vulcan_vr.proto": "scripts/vr_recording/vulcan_vr.proto",
+            "../scripts/vr_recording/vulcan_vr_pb2.py": "scripts/vr_recording/vulcan_vr_pb2.py",
             "resources/uv/uv": "resources/uv/uv"
         }
     }

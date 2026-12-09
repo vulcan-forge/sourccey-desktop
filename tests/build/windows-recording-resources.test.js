@@ -4,12 +4,13 @@ const { resolve } = require('path');
 
 const tauriDir = resolve(__dirname, '../../src-tauri');
 const base = JSON.parse(readFileSync(resolve(tauriDir, 'tauri.conf.json'), 'utf8'));
-const windows = JSON.parse(readFileSync(resolve(tauriDir, 'tauri.windows.conf.json'), 'utf8'));
 
-describe('Windows recording resources', () => {
+
+for (const platform of ['windows','macos','linux']) describe(`${platform} recording resources`, () => {
     test('packages the recording adapters and their local imports at the runtime paths', () => {
-        // A Windows resource array replaces the shared resource map entirely.
-        const resources = windows.bundle.resources ?? base.bundle.resources;
+        const config=JSON.parse(readFileSync(resolve(tauriDir, `tauri.${platform}.conf.json`),'utf8'));
+        // Keep complete maps so every packaging tool sees the required runtime paths.
+        const resources = config.bundle.resources ?? base.bundle.resources;
         for (const filename of [
             '__init__.py',
             'runner.py',
@@ -23,6 +24,7 @@ describe('Windows recording resources', () => {
             expect(resources[source]).toBe(`scripts/vr_recording/${filename}`);
             expect(existsSync(resolve(tauriDir, source))).toBe(true);
         }
-        expect(resources['resources/uv/uv.exe']).toBe('resources/uv/uv.exe');
+        const uv=platform==='windows'?'uv.exe':'uv';
+        expect(resources[`resources/uv/${uv}`]).toBe(`resources/uv/${uv}`);
     });
 });
