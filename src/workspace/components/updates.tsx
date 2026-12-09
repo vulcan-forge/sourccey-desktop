@@ -1,8 +1,9 @@
 "use client";
-import { useEffect, useRef, useState, useSyncExternalStore } from "react";
-import { invoke, isTauri } from "@tauri-apps/api/core";
+import { invoke,isTauri } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
-import { Download, RefreshCw, X } from "lucide-react";
+import { Download,RefreshCw } from "lucide-react";
+import { useEffect,useRef,useState,useSyncExternalStore } from "react";
+import { BackButton } from "./back-button";
 const subscribe = () => () => {};
 const serverRuntime = () => false;
 type Update = { status: "available" | "current" | "ready"; currentVersion?: string; version?: string; notes?: string };
@@ -29,7 +30,7 @@ export function Updates({ open, onClose }: { open: boolean; onClose: () => void 
     finally { setBusy(""); }
   };
   return <dialog className="updates-dialog" ref={dialog} onCancel={onClose} onClose={onClose} aria-labelledby="updates-title">
-    <header><div><span className="eyebrow">Sourccey desktop</span><h2 id="updates-title">Updates</h2></div><button className="icon-button" onClick={onClose} aria-label="Close updates"><X size={20}/></button></header>
+    <header className="panel-heading"><BackButton onClick={onClose} label="Close updates" /><div><span className="eyebrow">Sourccey desktop</span><h2 id="updates-title">Updates</h2></div></header>
     <div className="update-content">
       <div className="update-symbol"><Download size={28}/></div>
       <h3>{update?.status === "ready" ? "Ready to install" : update?.status === "available" ? "An update is available" : update?.status === "current" ? "You’re up to date" : "Keep Sourccey up to date"}</h3>

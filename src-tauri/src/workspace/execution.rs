@@ -55,7 +55,7 @@ fn history() -> std::sync::MutexGuard<'static, HashMap<String, History>> {
         .lock()
         .unwrap_or_else(|e| e.into_inner())
 }
-fn app() -> Result<AppHandle, String> {
+pub(super) fn app() -> Result<AppHandle, String> {
     APP.get()
         .cloned()
         .ok_or("Desktop robot execution is unavailable".into())
@@ -246,6 +246,7 @@ pub fn is_mutating(name: &str) -> bool {
         "connect_robot"
             | "disconnect_robot"
             | "drive_robot"
+            | "release_robot"
             | "step_robot_joint"
             | "stop_robot"
             | "start_lerobot_teleop"
@@ -292,8 +293,23 @@ fn validate(name: &str, args: &Value) -> Result<(), String> {
         .into_iter()
         .find(|t| t["name"] == name)
         .ok_or("Unknown robot tool")?;
+    validate_schema(&definition["inputSchema"],args)?;
+    if name == "step_robot_joint" && args["delta"].as_f64() == Some(0.0) {
+        return Err("Joint delta must be nonzero".into());
+    }
+    if name == "set_lerobot_teleop_keys"
+        && args["keys"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|v| !["w", "a", "s", "d", "q", "e", "r", "f"].contains(&v.as_str().unwrap_or("")))
+    {
+        return Err("Unsupported teleop key".into());
+    }
+    Ok(())
+}
+pub(super) fn validate_schema(schema: &Value, args: &Value) -> Result<(), String> {
     let input = args.as_object().ok_or("Tool arguments must be an object")?;
-    let schema = &definition["inputSchema"];
     for required in schema["required"].as_array().unwrap() {
         if !input.contains_key(required.as_str().unwrap()) {
             return Err(format!("Missing {}", required));
@@ -313,6 +329,7 @@ fn validate(name: &str, args: &Value) -> Result<(), String> {
             Some("boolean") => value.is_boolean(),
             Some("integer") => value.is_i64() || value.is_u64(),
             Some("number") => value.as_f64().is_some_and(f64::is_finite),
+            Some("object") => value.as_object().is_some_and(|object|object.len()<=spec["maxProperties"].as_u64().unwrap_or(20) as usize && value.to_string().len()<=16384),
             Some("array") => value
                 .as_array()
                 .is_some_and(|v| v.len() <= 8 && v.iter().all(Value::is_string)),
@@ -334,18 +351,6 @@ fn validate(name: &str, args: &Value) -> Result<(), String> {
                 return Err(format!("{key} is out of range"));
             }
         }
-    }
-    if name == "step_robot_joint" && args["delta"].as_f64() == Some(0.0) {
-        return Err("Joint delta must be nonzero".into());
-    }
-    if name == "set_lerobot_teleop_keys"
-        && args["keys"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .any(|v| !["w", "a", "s", "d", "q", "e", "r", "f"].contains(&v.as_str().unwrap_or("")))
-    {
-        return Err("Unsupported teleop key".into());
     }
     Ok(())
 }

@@ -1,4 +1,5 @@
 mod ai;
+mod app_tools;
 pub mod execution;
 mod registry;
 mod robot_io;
@@ -198,6 +199,7 @@ pub async fn start(dev_origin: Option<String>) -> Result<DesktopWorkspace, Strin
         .as_str()
         .ok_or("Could not create the desktop robot workspace")?
         .to_owned();
+    registry::trust_native_owner(&robot_token);
     Ok(DesktopWorkspace {
         origin,
         robot_token,

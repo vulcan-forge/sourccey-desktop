@@ -1,16 +1,16 @@
 "use client";
-import { useEffect, useRef, useState } from "react";
 import {
-  BrainCircuit,
-  Check,
-  ChevronRight,
-  Plus,
-  Search,
-  Star,
-  X,
+BrainCircuit,
+Check,
+ChevronRight,
+Plus,
+Search,
+Star,
 } from "@/workspace/components/icons";
-import { aiProviders, type AIProviderId, type AISelection } from "@/workspace/lib/ai";
 import type { useAIConnection } from "@/workspace/hooks/use-ai-connection";
+import { aiProviders,type AIProviderId,type AISelection } from "@/workspace/lib/ai";
+import { useEffect,useRef,useState } from "react";
+import { BackButton } from "./back-button";
 type AI = ReturnType<typeof useAIConnection>;
 export function ModelPicker({
   ai,
@@ -92,18 +92,15 @@ export function ModelPicker({
         if (e.target === e.currentTarget) close();
       }}
     >
-      <div className="ai-dialog-heading">
+      <div className="ai-dialog-heading panel-heading"><BackButton
+          label="Close model picker"
+          onClick={close}
+         />
         <div>
           <BrainCircuit size={19} />
           <h2 id="model-picker-title">Choose a model</h2>
         </div>
-        <button
-          className="icon-button"
-          aria-label="Close model picker"
-          onClick={close}
-        >
-          <X size={19} />
-        </button>
+
       </div>
       <div className="model-search">
         <Search size={17} />

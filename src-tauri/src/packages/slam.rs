@@ -152,6 +152,110 @@ pub async fn open_slam_package(app: AppHandle) -> Result<(), String> {
         .open_url(format!("http://127.0.0.1:{port}/"), None::<&str>)
         .map_err(|e| e.to_string())
 }
+/// The same local map API used by the SLAM viewer, with fixed routes and no
+/// arbitrary URLs, filesystem paths, ingestion streams or manual-drive bypass.
+pub async fn api_tool(operation: &str, params: &Value, data: &Value) -> Result<Value, String> {
+    let port = configured().ok_or("Connect Sourccey SLAM first")?;
+    let segment = |key: &str| -> Result<String, String> {
+        let value = params[key]
+            .as_str()
+            .ok_or_else(|| format!("{key} is required"))?;
+        if value.is_empty()
+            || value.len() > 100
+            || !value
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b"_-".contains(&b))
+        {
+            return Err(format!("Invalid {key}"));
+        }
+        Ok(value.into())
+    };
+    let (method, path) = match operation {
+        "status" => ("GET", "status".into()),
+        "context" => ("GET", "context".into()),
+        "map" => ("GET", "map".into()),
+        "survey" => ("GET", "survey".into()),
+        "memory" => ("GET", "memory".into()),
+        "objects" => ("GET", "objects".into()),
+        "rooms" => ("GET", "rooms".into()),
+        "frame" => (
+            "GET",
+            format!("frame/{}/{}", segment("frame")?, segment("camera")?),
+        ),
+        "room_evidence" => (
+            "GET",
+            format!("rooms/{}/image/{}", segment("room")?, segment("camera")?),
+        ),
+        "heading" => ("GET", format!("rooms/{}/heading", segment("room")?)),
+        "rotation_map" => ("GET", format!("agent/atlas/{}", segment("room")?)),
+        "move_status" => ("GET", format!("agent/result/{}", segment("id")?)),
+        "view_evidence" => (
+            "GET",
+            format!(
+                "agent/atlas/{}/{}/{}",
+                segment("room")?,
+                segment("scan_ms")?,
+                segment("camera")?
+            ),
+        ),
+        "locate" => ("POST", "locate".into()),
+        "remember" => ("POST", "objects".into()),
+        "route" => ("POST", "route".into()),
+        "sweep" => ("GET", format!("sweep/{}", segment("frame")?)),
+        "observe" => ("POST", "agent/observe".into()),
+        "assess_move" => ("POST", "agent/assess".into()),
+        "propose_move" => ("POST", "agent/propose".into()),
+        "capture_view" => ("POST", "agent/capture".into()),
+        "self_returns" => ("GET", "agent/self-returns".into()),
+        "reload_rooms" => ("POST", "rooms/reload".into()),
+        "room_labels" => ("POST", format!("rooms/{}/labels", segment("room")?)),
+        _ => return Err("Unsupported SLAM operation. Use the advertised map operations.".into()),
+    };
+    let client = reqwest::Client::builder()
+        .no_proxy()
+        .redirect(reqwest::redirect::Policy::none())
+        .timeout(Duration::from_secs(30))
+        .build()
+        .map_err(|e| e.to_string())?;
+    let mut request = client.request(
+        reqwest::Method::from_bytes(method.as_bytes()).map_err(|e| e.to_string())?,
+        format!("http://127.0.0.1:{port}/api/{path}"),
+    );
+    if method == "POST" {
+        request = request.json(data);
+    }
+    let mut response = request
+        .send()
+        .await
+        .map_err(|_| "SLAM request failed; a state-changing result may be uncertain.")?;
+    let ok = response.status().is_success();
+    let image = response
+        .headers()
+        .get("content-type")
+        .is_some_and(|v| v.as_bytes().starts_with(b"image/jpeg"));
+    let mut bytes = Vec::new();
+    while let Some(chunk) = response
+        .chunk()
+        .await
+        .map_err(|_| "Could not read SLAM response")?
+    {
+        if bytes.len() + chunk.len() > 2 * 1024 * 1024 {
+            return Err("SLAM response exceeded the tool limit; request a compact view.".into());
+        }
+        bytes.extend_from_slice(&chunk);
+    }
+    if !ok {
+        return Err(format!("SLAM request returned HTTP {}", response.status()));
+    }
+    if image {
+        use base64::Engine;
+        return Ok(
+            json!({"jpegBase64":base64::engine::general_purpose::STANDARD.encode(bytes),"mimeType":"image/jpeg","source":"slam","operation":operation}),
+        );
+    }
+    serde_json::from_slice(&bytes).map_err(|_| "SLAM returned invalid JSON".into())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

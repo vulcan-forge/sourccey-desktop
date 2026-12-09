@@ -1,0 +1,224 @@
+//! Native application services shared by chat, MCP and authenticated API calls.
+use crate::{packages, services::setup::local_setup_service::LocalSetupService};
+use serde_json::{json, Value};
+use tauri::{Emitter, Manager};
+fn schema(
+    name: &str,
+    description: &str,
+    properties: Value,
+    required: &[&str],
+    read: bool,
+) -> Value {
+    json!({"name":name,"description":description,"inputSchema":{"type":"object","properties":properties,"required":required,"additionalProperties":false},"annotations":{"readOnlyHint":read,"destructiveHint":!read,"openWorldHint":false}})
+}
+pub fn tools() -> Vec<Value> {
+    vec![
+    schema("list_packages","Read the actual desktop package catalog, installed runtimes, downloaded policies and SLAM connection. Harness is planned; LeRobot supports installation; SLAM connects to an existing local service.",json!({}),&[],true),
+    schema("get_package_progress","Read runtime setup and policy download progress/errors. Starting an operation is not completion; poll this tool.",json!({}),&[],true),
+    schema("install_package","Install, repair, remove a managed runtime or add its AI engine. Only the LeRobot installer is currently available. Active robot operations must stop first. Returns started; poll get_package_progress.",json!({"package_id":{"type":"string","enum":["lerobot"]},"action":{"type":"string","enum":["install","repair","ai-engine","remove"]}}),&["package_id","action"],false),
+    schema("preview_package_model","Review a public policy repository. Returns a pinned revision, size, checksums and a download plan ID. Inspect before calling download_package_model.",json!({"package_id":{"type":"string","enum":["lerobot"]},"repo_id":{"type":"string","maxLength":200},"revision":{"type":"string","maxLength":128}}),&["package_id","repo_id"],false),
+    schema("download_package_model","Download a previously reviewed policy plan, never an arbitrary URL. Poll get_package_progress for verification and completion.",json!({"plan_id":{"type":"string","maxLength":100}}),&["plan_id"],false),
+    schema("cancel_package_download","Cancel the active policy download. Verified files remain available for resuming.",json!({}),&[],false),
+    schema("retry_package_download","Resume a failed/cancelled reviewed policy download.",json!({}),&[],false),
+    schema("remove_package_model","Remove a managed downloaded model by catalog ID. Refuses active robot operations.",json!({"model_id":{"type":"string","maxLength":200}}),&["model_id"],false),
+    schema("connect_slam_package","Connect the existing local SLAM service on its configured loopback port. Does not launch another hardware consumer.",json!({"port":{"type":"integer","minimum":1024,"maximum":65535}}),&["port"],false),
+    schema("disconnect_slam_package","Disconnect the desktop SLAM integration; preserve maps.",json!({}),&[],false),
+    schema("open_slam_map","Open the connected SLAM map on this desktop.",json!({}),&[],false),
+    schema("slam_api","Call the connected SLAM viewer's real map APIs. Supports status/context/map/survey/memory/objects/rooms/self_returns; frame, room_evidence, heading, rotation_map, move_status, view_evidence, sweep use parameters; locate/remember/route/observe/assess_move/propose_move/capture_view/reload_rooms/room_labels use data. Positions are service-reported map/scanner coordinates, never assume a fresh usable pose. Proposals do not prove execution. No arbitrary endpoint or hardware bypass.",json!({"operation":{"type":"string","enum":["status","context","map","survey","memory","objects","rooms","frame","room_evidence","heading","rotation_map","move_status","view_evidence","locate","remember","route","sweep","observe","assess_move","propose_move","capture_view","self_returns","reload_rooms","room_labels"]},"parameters":{"type":"object","maxProperties":8},"data":{"type":"object","maxProperties":20}}),&["operation"],false),
+    schema("get_ai_connections","List validated model connections, available models and the default selection. Never returns API keys or subscription credentials.",json!({}),&[],true),
+    schema("set_ai_default","Choose a connected provider and available model as the default for new conversations.",json!({"provider":{"type":"string","maxLength":40},"model":{"type":"string","maxLength":200}}),&["provider","model"],false),
+    schema("refresh_ai_models","Refresh a connected provider's validated catalog without generating text.",json!({"provider":{"type":"string","maxLength":40}}),&["provider"],false),
+    schema("disconnect_ai_provider","Disconnect a model provider from this app session. Does not revoke a vendor subscription.",json!({"provider":{"type":"string","maxLength":40}}),&["provider"],false),
+    schema("connect_local_model","Validate and connect an installed tool-capable Ollama model on this workspace computer. Never downloads a model automatically.",json!({}),&[],false),
+    schema("open_workspace_panel","Open LLM connections, Robots, Settings, Packages or Updates on the desktop. Use LLM connections when a customer needs to enter a provider key; never request stored secrets.",json!({"panel":{"type":"string","enum":["llms","robots","settings","packages","updates"]}}),&["panel"],false),
+    schema("desktop_update","Check or download a signed desktop update, or explicitly install and restart. Install requires a verified download and no active robot operations; it closes this app session. Polling downloads is reflected in the Updates panel.",json!({"action":{"type":"string","enum":["check","download","install"]}}),&["action"],false),
+]
+}
+pub fn is_tool(name: &str) -> bool {
+    tools().iter().any(|t| t["name"] == name)
+}
+pub fn is_read(name: &str) -> bool {
+    tools()
+        .iter()
+        .any(|t| t["name"] == name && t["annotations"]["readOnlyHint"] == true)
+}
+pub async fn execute(name: &str, args: &Value) -> Result<Value, String> {
+    let definition = tools()
+        .into_iter()
+        .find(|t| t["name"] == name)
+        .ok_or("Unknown application tool")?;
+    super::execution::validate_schema(&definition["inputSchema"], args)?;
+    let app = super::execution::app()?;
+    let string = |key: &str| args[key].as_str().unwrap_or_default().to_owned();
+    match name {
+        "list_packages" => packages::list_packages(app).await,
+        "get_package_progress" => Ok(
+            json!({"runtime":LocalSetupService::desktop_setup_progress(),"download":packages::models::package_download_status(app)?}),
+        ),
+        "install_package" => {
+            packages::install_package(app, string("package_id"), Some(string("action")))?;
+            Ok(json!({"status":"started","poll":"get_package_progress"}))
+        }
+        "preview_package_model" => serde_json::to_value(
+            packages::models::preview_package_model(
+                app,
+                string("package_id"),
+                string("repo_id"),
+                args["revision"].as_str().map(str::to_owned),
+            )
+            .await?,
+        )
+        .map_err(|e| e.to_string()),
+        "download_package_model" => {
+            packages::models::download_package_model(app, string("plan_id"))?;
+            Ok(json!({"status":"started","poll":"get_package_progress"}))
+        }
+        "cancel_package_download" => {
+            packages::models::cancel_package_download()?;
+            Ok(json!({"status":"cancellation_requested"}))
+        }
+        "retry_package_download" => {
+            packages::models::retry_package_download(app)?;
+            Ok(json!({"status":"started","poll":"get_package_progress"}))
+        }
+        "remove_package_model" => {
+            packages::models::remove_package_model(app, string("model_id")).await?;
+            Ok(json!({"status":"removed"}))
+        }
+        "connect_slam_package" => {
+            packages::slam::connect_slam_package(app, args["port"].as_u64().unwrap() as u16).await
+        }
+        "disconnect_slam_package" => {
+            packages::slam::disconnect_slam_package(app)?;
+            Ok(json!({"status":"disconnected"}))
+        }
+        "open_slam_map" => {
+            packages::slam::open_slam_package(app).await?;
+            Ok(json!({"status":"opened"}))
+        }
+        "open_workspace_panel" => {
+            let panel = string("panel");
+            app.emit("workspace-panel", &panel)
+                .map_err(|e| e.to_string())?;
+            Ok(json!({"status":"opened","panel":panel}))
+        }
+        "desktop_update" => {
+            let action = string("action");
+            if action == "install" {
+                // Return dispatch status before the authorized install closes the process.
+                tauri::async_runtime::spawn(async move {
+                    tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+                    if let Err(error) =
+                        crate::desktop_updates::desktop_updates(app.clone(), action).await
+                    {
+                        let _ = app.emit("workspace-tool-error", error);
+                    }
+                });
+                Ok(
+                    json!({"status":"install_requested","detail":"The app will restart if installation succeeds."}),
+                )
+            } else {
+                crate::desktop_updates::desktop_updates(app, action).await
+            }
+        }
+        "slam_api" => {
+            packages::slam::api_tool(&string("operation"), &args["parameters"], &args["data"]).await
+        }
+        "get_ai_connections"
+        | "set_ai_default"
+        | "refresh_ai_models"
+        | "disconnect_ai_provider"
+        | "connect_local_model" => {
+            let state = app
+                .try_state::<super::DesktopWorkspace>()
+                .ok_or("Native workspace is not ready")?;
+            let (action, body) = match name {
+                "get_ai_connections" => ("connection", None),
+                "set_ai_default" => (
+                    "default",
+                    Some(json!({"provider":string("provider"),"model":string("model")})),
+                ),
+                "refresh_ai_models" => ("refresh", Some(json!({"provider":string("provider")}))),
+                "disconnect_ai_provider" => {
+                    ("disconnect", Some(json!({"provider":string("provider")})))
+                }
+                _ => ("connect", Some(json!({"provider":"local"}))),
+            };
+            let (method, path) = super::request_route("ai", action, body.as_ref())?;
+            let mut request = state
+                .client
+                .request(method, format!("{}{}", state.origin, path))
+                .header("x-vulcan-session", state.ai_session.lock().await.clone())
+                .header("x-vulcan-workspace", &state.robot_token)
+                .bearer_auth(&state.robot_token);
+            if let Some(body) = body {
+                request = request.json(&body);
+            }
+            let response = request
+                .send()
+                .await
+                .map_err(|_| "AI settings request failed")?;
+            let ok = response.status().is_success();
+            let mut value: Value = response
+                .json()
+                .await
+                .map_err(|_| "Invalid AI settings response")?;
+            if let Some(id) = value["sessionId"].as_str() {
+                *state.ai_session.lock().await = id.to_owned();
+            }
+            if let Some(object) = value.as_object_mut() {
+                object.remove("sessionId");
+            }
+            if action == "disconnect" && value["connected"] == false {
+                state.ai_session.lock().await.clear();
+            }
+            if !ok {
+                return Err(value["error"]
+                    .as_str()
+                    .unwrap_or("AI settings request failed")
+                    .into());
+            }
+            Ok(value)
+        }
+        _ => Err("Unsupported application tool".into()),
+    }
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn catalog_has_no_duplicates_and_strict_execution_schemas() {
+        let tools = tools();
+        let names: std::collections::HashSet<_> =
+            tools.iter().map(|t| t["name"].as_str().unwrap()).collect();
+        assert_eq!(tools.len(), names.len());
+        for tool in &tools {
+            assert_eq!(tool["inputSchema"]["additionalProperties"], false);
+        }
+        assert!(!is_read("install_package"));
+        assert!(!is_read("desktop_update"));
+        assert!(is_read("list_packages"));
+    }
+    #[test]
+    fn tool_inputs_cannot_inject_shell_commands_or_arbitrary_installers() {
+        let install = tools()
+            .into_iter()
+            .find(|t| t["name"] == "install_package")
+            .unwrap();
+        assert!(super::super::execution::validate_schema(
+            &install["inputSchema"],
+            &json!({"package_id":"lerobot","action":"install"})
+        )
+        .is_ok());
+        assert!(super::super::execution::validate_schema(
+            &install["inputSchema"],
+            &json!({"package_id":"arbitrary","action":"install"})
+        )
+        .is_err());
+        assert!(super::super::execution::validate_schema(
+            &install["inputSchema"],
+            &json!({"package_id":"lerobot","action":"install","command":"shell"})
+        )
+        .is_err());
+    }
+}

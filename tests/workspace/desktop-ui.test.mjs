@@ -94,25 +94,45 @@ try {
     await execute(`const done=arguments[arguments.length-1];window.__TAURI_INTERNALS__.invoke('disconnect_slam_package').then(()=>done(true),e=>done(String(e)));`,[],true);
     console.log('PASS actual SLAM service connection and owner chat status tool, without movement');
   }
+  // Use the real external HTTP boundary from Node; the webview deliberately has no CORS access.
+  const credentials=await execute(`const done=arguments[arguments.length-1];
+    (async()=>{const invoke=window.__TAURI_INTERNALS__.invoke;return {info:await invoke('workspace_info'),full:await invoke('workspace_request',{area:'robots',action:'tokens',body:{}}),read:await invoke('workspace_request',{area:'robots',action:'tokens',body:{scope:'robots:read'}})};})().then(done,e=>done({error:String(e)}));`,[],true);
+  const headers={Authorization:'Bearer '+credentials.full.data.token};
+  const catalog=await (await fetch(credentials.info.origin+'/api/v1/tools',{headers})).json();
+  const call=async(name,token=credentials.full.data.token)=>fetch(credentials.info.origin+'/api/v1/tools/call',{method:'POST',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},body:JSON.stringify({name,arguments:{}})});
+  const packageResult=await (await call('list_packages')).json();
+  const aiResult=await (await call('get_ai_connections')).json();
+  const denied=await call('desktop_update',credentials.read.data.token);
+  const mcp=await (await fetch(credentials.info.origin+'/mcp',{method:'POST',headers:{...headers,'Content-Type':'application/json'},body:JSON.stringify({jsonrpc:'2.0',id:1,method:'tools/call',params:{name:'get_package_progress',arguments:{}}})})).json();
+  const toolApi={scope:credentials.full.data.scope,tools:catalog.tools.map(t=>t.name),packages:packageResult.packages.map(p=>p.id),secret:JSON.stringify(aiResult).includes('apiKey'),denied:denied.status,mcpError:mcp.result.isError};
+  assert.equal(toolApi.scope,'workspace:control');
+  for(const name of ['install_package','desktop_update','drive_robot','slam_api','get_robot_camera'])assert(toolApi.tools.includes(name),name);
+  assert.deepEqual(toolApi.packages.sort(),['harness','lerobot','slam']);
+  assert.equal(toolApi.secret,false);assert.equal(toolApi.denied,403);assert.equal(toolApi.mcpError,false);
+  console.log('PASS real native API/MCP tools, package services, redacted AI connections and read-only boundaries');
   console.log('PASS real package IPC, download boundaries, AI adapter, and authenticated robot WebSocket');
 
   await click('Open navigation');
+  await click('Settings');
+  await writeFile(join(tmpdir(),'sourccey-native-settings.png'),Buffer.from(await request(`/session/${session}/screenshot`,undefined,'GET'),'base64'));
   await click('Updates');
   await waitFor(`return document.querySelector('[aria-labelledby="updates-title"]').open;`);
   assert.equal(await execute(`return document.querySelector('[aria-labelledby="updates-title"]').innerText.includes('Check for updates');`),true);
   await click('Close updates');
-  await click('Open navigation');
   await click('Packages');
   await waitFor(`return document.querySelector('[aria-labelledby="packages-title"]').open && document.querySelectorAll('.package-card').length === 3;`);
   assert.equal(await execute(`return document.querySelector('[aria-labelledby="packages-title"]').innerText.includes('Open Sourccey Desktop');`), false);
+  await writeFile(join(tmpdir(),'sourccey-native-package-catalog.png'),Buffer.from(await request(`/session/${session}/screenshot`,undefined,'GET'),'base64'));
   await click('Manage LeRobot');
   await waitFor(`return !!document.querySelector('[aria-label="LeRobot models"]');`);
   await writeFile(join(tmpdir(),'sourccey-native-packages.png'),Buffer.from(await request(`/session/${session}/screenshot`,undefined,'GET'),'base64'));
   await click('Close packages');
-  await click('Add AI connection');
+  await click('Close settings');
+  await click('Open navigation');
+  await click('LLMs');
   await waitFor(`return document.querySelector('[aria-labelledby="ai-title"]').open;`);
-  assert.equal(await execute(`return document.querySelector('#ai-provider').value;`), 'openrouter');
-  assert.equal(await execute(`return document.querySelector('.provider-connect').disabled;`), true, 'OpenRouter needs a customer key');
+  assert.equal(await execute(`return document.querySelector('#ai-provider').value;`), 'local');
+  assert.equal(await execute(`return document.querySelector('.provider-connect').disabled;`), false, 'Local is the default provider');
   await execute(`const select=document.querySelector('#ai-provider'); select.value='claude'; select.dispatchEvent(new Event('change',{bubbles:true}));`);
   await waitFor(`return document.querySelector('[aria-labelledby="ai-title"]').innerText.includes('claude auth login');`);
   assert.equal(await execute(`return !!document.querySelector('#provider-api-key');`), false, 'Subscription flow does not request a key or token');
@@ -125,7 +145,6 @@ try {
   await waitFor(`return document.querySelector('[aria-labelledby="ai-title"]').innerText.includes('approved Sign in with ChatGPT');`);
   assert.equal(await execute(`return !!document.querySelector('.provider-connect');`), false);
   await click('Close AI connections');
-  await click('Close navigation');
   await click('Open robotics');
   await waitFor(`return !!document.querySelector('#robot-panel');`);
   assert.equal(await execute(`return document.querySelector('[aria-label="Move forward"]').disabled;`), true);

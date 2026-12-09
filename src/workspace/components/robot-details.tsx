@@ -1,8 +1,9 @@
 "use client";
+import { BackButton } from "./back-button";
 import Image from "next/image";
 import { useManualDrive } from "../hooks/use-manual-drive";
 import { useEffect, useRef, useState } from "react";
-import { Activity, ArrowDown, ArrowLeft, ArrowRight, ArrowUp, Bot, Box, Camera, ChevronDown, Eye, Gauge, Minus, Pause, Play, Plus, Radio, RotateCcw, RotateCw, Settings2, Square, Unplug, X } from "./icons";
+import { Activity, ArrowDown, ArrowLeft, ArrowRight, ArrowUp, Bot, Box, Camera, ChevronDown, Eye, Gauge, Minus, Pause, Play, Plus, Radio, RotateCcw, RotateCw, Settings2, Square, Unplug } from "./icons";
 import type { useRobotWorkspace } from "../hooks/use-robot-workspace";
 import { robotTool, type RobotEvent, type RobotConnection } from "../lib/robot-runtime";
 
@@ -130,6 +131,7 @@ function RobotPackages({ w, onPackages }: { w: Workspace; onPackages: () => void
       <summary aria-label="LeRobot package"><span className="robot-package-icon"><Box size={19}/></span><span className="robot-package-label"><strong>LeRobot</strong><small>Teleop, replay & AI policies</small></span><span className={`robot-package-badge ${installed ? "is-installed" : ""}`}>{installed ? "Installed" : "Optional"}</span><ChevronDown size={15} className="robot-package-chevron"/></summary>
       <div className="robot-package-content">{installed ? expanded && <LeRobotControls w={w}/> : <><p>LeRobot adds leader-arm teleoperation, dataset replay and AI policies. Drive and Status are built in.</p><button className="robot-subtle" onClick={manage}>Open packages<ArrowRight size={14}/></button></>}</div>
     </details>
+    {[{id:"harness",name:"Robot Harness",description:"Plan and coordinate robot tasks",status:"Coming soon"},{id:"slam",name:"Sourccey SLAM",description:"Mapping, localization & spatial memory",status:"Local service"}].map(pkg=><button key={pkg.id} className="robot-package-shortcut" onClick={manage} aria-label={`Open ${pkg.name} package`}><span className="robot-package-icon"><Box size={19}/></span><span><strong>{pkg.name}</strong><small>{pkg.description}</small></span><small>{pkg.status}</small><ArrowRight size={14}/></button>)}
   </section>;
 }
 export function RobotDetails({ w, onPackages }: { w: Workspace; onPackages: () => void }) {
@@ -166,7 +168,7 @@ export function RobotDetails({ w, onPackages }: { w: Workspace; onPackages: () =
   const hold=drive.hold, release=drive.release;
   useEffect(() => {
     if(!manual)return;
-    const keys:Record<string,string>={w:"forward",s:"backward",a:"left",d:"right",q:"turn_left",e:"turn_right",ArrowUp:"forward",ArrowDown:"backward",ArrowLeft:"left",ArrowRight:"right",PageUp:"up",PageDown:"down",z:"up",x:"down"};
+    const keys:Record<string,string>={w:"forward",s:"backward",a:"left",d:"right",z:"turn_left",x:"turn_right",ArrowUp:"forward",ArrowDown:"backward",ArrowLeft:"left",ArrowRight:"right",PageUp:"up",PageDown:"down",q:"up",e:"down"};
     const down=(event:KeyboardEvent)=>{
       if(event.repeat||event.ctrlKey||event.metaKey||event.altKey||(event.target as HTMLElement)?.closest('input,textarea,select,[contenteditable="true"],[role="tablist"]'))return;
       const direction=keys[event.key];
@@ -187,7 +189,7 @@ export function RobotDetails({ w, onPackages }: { w: Workspace; onPackages: () =
   return <>
     <button className="robot-panel-backdrop" aria-label="Close robotics backdrop" onClick={()=>w.setRightOpen(false)}/>
     <aside ref={panel} id="robot-panel" className="robot-panel" data-connected={!!w.selected} role="dialog" aria-modal="true" aria-labelledby="robot-panel-title">
-      <header className="robot-panel-header"><span className="robot-header-symbol"><Bot size={20}/></span><h2 id="robot-panel-title">{w.active?.name||"Robot"}</h2><button data-robot-close className="icon-button" aria-label="Close robotics" onClick={()=>w.setRightOpen(false)}><X size={19}/></button></header>
+      <header className="robot-panel-header panel-heading"><BackButton data-robot-close label="Close robotics" onClick={()=>w.setRightOpen(false)}/><span className="robot-header-symbol"><Bot size={20}/></span><h2 id="robot-panel-title">{w.active?.name||"Robot"}</h2></header>
       <div className="robot-panel-body">
         <div className="robot-link-status"><span><i className={runtime.fresh?"is-live":""}/>{runtime.fresh?"Connected":w.selected?"Waiting for observations":"No robot connected"}</span>{w.selected?<button onClick={w.disconnect}><Unplug size={14}/>Disconnect</button>:<button onClick={()=>{w.setDiscover(true);w.setRightOpen(false);}}>Discover robots<ArrowRight size={14}/></button>}</div>
         {runtime.error&&<p className="robot-error" role="alert">{runtime.error}</p>}
@@ -196,7 +198,7 @@ export function RobotDetails({ w, onPackages }: { w: Workspace; onPackages: () =
         {section==="drive"&&<section id="robot-drive-panel" role="tabpanel" aria-labelledby="robot-drive-tab">
           <div className="robot-driving-heading"><select aria-label="Driving camera" value={feed} onChange={e=>setFeed(e.target.value)}><option value="all">All feeds</option>{cameras.map(c=><option key={c.name} value={c.name}>{label(c.name)}</option>)}<option value="lidar">LiDAR</option></select><button className="robot-subtle" aria-pressed={preview} onClick={()=>setPreview(v=>!v)}>{preview?<Pause size={14}/>:<Play size={14}/>} {preview?"Pause":"Start view"}</button></div>
           {!preview?<div className="robot-driving-placeholder"><Camera size={30} strokeWidth={1}/><strong>Driver View</strong><p>Start for live cameras. Observations remain available in Status.</p></div>:!cameras.length&&!lidar?<div className="robot-driving-placeholder"><Camera size={28}/><p>No camera advertised in the latest observation.</p></div>:<div className="robot-camera-grid">{(feed==="all"||feed==="lidar")&&!!lidar&&<LidarView value={lidar} fresh={runtime.fresh}/>} {cameras.filter(c=>feed==="all"||c.name===feed).map(c=><CameraFeed key={`${w.selected}:${c.name}`} id={w.selected!} name={c.name} active={preview&&runtime.fresh&&c.imageAvailable}/>)}</div>}
-          <section className="robot-manual-controls"><header><div><h3>Drive controls <span className="robot-built-in">Built in</span></h3><p>Hold a direction or use WASD / arrows. Q/E rotate; Z/X move the lift.</p></div><button className="robot-stop" disabled={!w.selected} onClick={()=>void runtime.run("stop_robot")}><Square size={12} fill="currentColor"/>Stop</button></header>
+          <section className="robot-manual-controls"><header><div><h3>Drive controls <span className="robot-built-in">Built in</span></h3><p>Hold a direction or use WASD / arrows. Z/X rotate; Q/E move the lift.</p></div><button className="robot-stop" disabled={!w.selected} onClick={()=>void runtime.run("stop_robot")}><Square size={12} fill="currentColor"/>Stop</button></header>
             <div className="robot-manual-arming"><button className="robot-subtle" disabled={!available} aria-pressed={armed} onClick={() => setArmed(v => !v)}>{armed ? "Disable controls" : "Enable controls"}</button><label>Speed<select aria-label="Drive speed" value={speed} onChange={e => {drive.release(); setSpeed(Number(e.target.value));}}><option value="0.2">Slow</option><option value="0.4">Medium</option><option value="0.6">Fast</option></select></label><small>Hold to move · release to stop</small></div>
             <div className="robot-drive-layout"><div className="robot-direction-pad">{[["turn_left","Rotate left",RotateCcw],["forward","Forward",ArrowUp],["turn_right","Rotate right",RotateCw],["left","Left",ArrowLeft],["backward","Backward",ArrowDown],["right","Right",ArrowRight]].map(([direction,name,Icon])=>{const DirectionIcon=Icon as typeof ArrowUp;return <button key={direction as string} aria-label={`Move ${String(name).toLowerCase()}`} disabled={!manual || !baseReady} {...press(direction as string)}><DirectionIcon size={20}/><span>{name as string}</span></button>;})}</div><div className="robot-lift-pad"><button disabled={!manual || !liftReady} aria-label="Lift up" {...press("up")}><ArrowUp size={18}/>Lift</button><button disabled={!manual || !liftReady} aria-label="Lift down" {...press("down")}><ArrowDown size={18}/>Lower</button></div></div>
             {!manual&&<p className="robot-note">{!w.selected?"Connect a robot to drive.":runtime.snapshot?.activeOperation?"Stop the current operation to use Drive controls.":!runtime.fresh?"Waiting for live robot status before enabling movement.":!connection?.commandsEnabled?(connection?.hostControl?.actions_enabled !== true ? "Start accepting actions on the robot to enable driving." : "Another source owns control. Stop and start actions on the robot to hand over."):"Enable controls in this window, then hold a direction."}</p>}

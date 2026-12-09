@@ -118,6 +118,7 @@ try {
   assert(!startup.some(c => ['setup_check', 'setup_run', 'install_package', 'desktop_update_check'].includes(c)), 'No installation or update gate on startup');
   await page.screenshot({ path: '/tmp/sourccey-workspace.png' });
   await page.getByRole('button',{name:'Open navigation',exact:true}).click();
+  await page.getByRole('button',{name:'Settings',exact:true}).click();
   await page.getByRole('button',{name:'Updates',exact:true}).click();
   const updates=page.getByRole('dialog',{name:'Updates',exact:true});
   await updates.getByRole('button',{name:'Check for updates',exact:true}).click();
@@ -128,6 +129,7 @@ try {
   assert((await updates.getByRole('alert').innerText()).includes('Release manual controls before installing a desktop update.'));
   await page.screenshot({path:'/tmp/sourccey-updates.png'});
   await updates.getByRole('button',{name:'Close updates',exact:true}).click();
+  await page.getByRole('button',{name:'Close settings',exact:true}).click();
   console.log('PASS explicit update check, verified-ready download, and blocked install retry');
 
   await page.getByRole('button', { name: 'Discover robots', exact: true }).click();
@@ -171,6 +173,7 @@ try {
   await page.getByRole('heading',{name:'Packages',exact:true}).waitFor();
   assert.equal(await robot.isVisible(),false,'Package management closes the robot drawer');
   await page.getByRole('button',{name:'Close packages',exact:true}).click();
+  await page.getByRole('button',{name:'Close settings',exact:true}).click();
   await page.getByRole('button',{name:'Open robotics',exact:true}).click();
   await robot.getByRole('tab',{name:'Drive',exact:true}).click();
   await page.waitForFunction(()=>{const image=document.querySelector('img[alt="Front left robot camera"]');return image?.complete&&image.naturalWidth>0;});
@@ -184,6 +187,7 @@ try {
   console.log('PASS robot observations, cameras, actions/events, package gate, and stale-link controls');
   await page.getByRole('button',{name:'Open navigation',exact:true}).click();
 
+  await page.getByRole('button', { name: 'Settings', exact: true }).click();
   await page.getByRole('button', { name: 'Packages', exact: true }).click();
   const packages = page.getByRole('dialog');
   await packages.getByRole('heading', { name: 'Packages', exact: true }).waitFor();
@@ -231,7 +235,7 @@ try {
   console.log('PASS reviewed model downloads, cancel, retry, installed content, and explicit removal');
   await packages.getByRole('button', { name: 'Close packages' }).click();
   console.log('PASS package slots, failed installation, retry, and installed state');
-  await page.getByRole('button',{name:'Close navigation',exact:true}).click();
+  await page.getByRole('button',{name:'Close settings',exact:true}).click();
   await page.getByRole('button',{name:'Open robotics',exact:true}).click();
   await robot.locator('summary[aria-label="LeRobot package"]').click();
   await page.waitForFunction(()=>{const input=document.querySelector('[aria-label="Left leader port"]');return input&&!input.matches(':disabled');});
@@ -261,8 +265,9 @@ try {
   await robot.getByRole('button',{name:'Close robotics',exact:true}).click();
   console.log('PASS installed LeRobot teleop, replay, policy, and stop flows');
   await page.getByRole('button',{name:'Open navigation',exact:true}).click();
-  await page.getByRole('button', { name: 'Add AI connection' }).click();
-  assert.equal(await page.getByRole('combobox', { name: 'AI provider' }).inputValue(), 'openrouter');
+  await page.getByRole('button', { name: 'LLMs' }).click();
+  assert.equal(await page.getByRole('combobox', { name: 'AI provider' }).inputValue(), 'local');
+  await page.getByRole('combobox', { name: 'AI provider' }).selectOption('openrouter');
   assert.equal(await page.getByRole('button', { name: 'Connect OpenRouter', exact: true }).isEnabled(), false);
   await page.getByRole('textbox', { name: 'OpenRouter API key' }).fill('test-only-openrouter-key');
   assert.equal(await page.getByRole('button', { name: 'Connect OpenRouter', exact: true }).isEnabled(), true);

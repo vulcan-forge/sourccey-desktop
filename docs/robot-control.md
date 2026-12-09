@@ -14,7 +14,7 @@ base, lift and arm controls also require their reported readiness; arm steps nee
 normalized observed joints. Missing values remain unknown.
 
 In Drive, explicitly enable this window's controls, then hold a direction.
-WASD/arrows drive, Q/E rotate, Z/X or Page Up/Down move the lift. Keyboard shortcuts
+WASD/arrows drive, Z/X rotate, Q/E or Page Up/Down move the lift. Keyboard shortcuts
 ignore text inputs and tabs. Commands renew every 140ms with a 350ms local lease
 and a 300ms deadline relative to the observed robot clock. Pointer release,
 keyboard release, blur, hiding/closing the panel, stale observations or ownership

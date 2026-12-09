@@ -321,7 +321,7 @@ pub(super) async fn chat(
                     serde_json::from_str(call["arguments"].as_str().ok_or_else(invalid_response)?)
                         .map_err(|_| invalid_response())?;
                 let result = execute_tool(name, &args, workspace).await;
-                traces.push(json!({"name":name,"result":result}));
+                traces.push(json!({"name":name,"result":tool_metadata(&result)}));
                 input.push(
                     json!({"type":"function_call_output","call_id":id,"output":tool_metadata(&result).to_string()}),
                 );
@@ -376,7 +376,7 @@ pub(super) async fn chat(
             for call in calls {
                 let name = call["name"].as_str().ok_or_else(invalid_response)?;
                 let result = execute_tool(name, &call["args"], workspace).await;
-                traces.push(json!({"name":name,"result":result}));
+                traces.push(json!({"name":name,"result":tool_metadata(&result)}));
                 let mut response = json!({"name":name,"response":tool_metadata(&result)});
                 if let Some(id) = call.get("id") {
                     response["id"] = id.clone();

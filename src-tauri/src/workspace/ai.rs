@@ -58,6 +58,7 @@ impl Connections {
                 .into_iter()
                 .map(|tool| tool["name"].clone()),
         );
+        tool_names.extend(crate::workspace::app_tools::tools().into_iter().map(|tool|tool["name"].clone()));
         // Optional package tools are resolved freshly in the generation loop.
         json!({"connected":!connections.is_empty(),"provider":self.default_provider,"model":self.default_model,"connections":connections,"tools":tool_names})
     }
@@ -812,7 +813,7 @@ async fn generate_chat(
                     .unwrap_or(""),
             )
             .await;
-            traces.push(json!({"name":name,"result":result}));
+            traces.push(json!({"name":name,"result":tool_metadata(&result)}));
             messages.push(json!({"role":"tool","tool_name":name,"content":tool_metadata(&result).to_string()}));
             if let Some(image) = tool_image(&result) {
                 let supports_vision = state

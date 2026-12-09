@@ -1,5 +1,9 @@
 "use client";
-import { workspaceFetch, desktopInfo, socketEndpoint } from "@/workspace/lib/transport";
+import {
+  workspaceFetch,
+  desktopInfo,
+  socketEndpoint,
+} from "@/workspace/lib/transport";
 import { isTauri } from "@tauri-apps/api/core";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type {
@@ -33,7 +37,7 @@ export function useAIConnection() {
           : { "Content-Type": "application/json", "x-vulcan-request": "1" },
       body: body === undefined ? undefined : JSON.stringify(body),
       signal: AbortSignal.timeout(
-        action === "connect" ? 125000 : action === "cancel" ? 5000 : 22000,
+        action === "connect" ? 125000 : action === "cancel" ? 5000 : 22000
       ),
     });
     const data = await response.json();
@@ -56,7 +60,8 @@ export function useAIConnection() {
   }, [call, invalidate]);
   const connectProvider = async (provider: AIProviderId, apiKey?: string) => {
     if (
-      !isTauri() && provider !== "local" &&
+      !isTauri() &&
+      provider !== "local" &&
       location.protocol !== "https:" &&
       !["localhost", "127.0.0.1", "[::1]"].includes(location.hostname)
     ) {
@@ -103,7 +108,7 @@ export function useAIConnection() {
       return true;
     } catch (error) {
       setError(
-        error instanceof Error ? error.message : "Could not save default.",
+        error instanceof Error ? error.message : "Could not save default."
       );
       return false;
     } finally {
@@ -143,7 +148,7 @@ export function useAIConnection() {
   const send = async (
     messages: { role: "user" | "assistant"; content: string }[],
     selection: AISelection,
-    toolsEnabled = true,
+    toolsEnabled = true
   ): Promise<AIReply> => {
     const version = generation.current;
     const requestId = crypto.randomUUID();
@@ -186,8 +191,16 @@ export function useAIConnection() {
       }
     }
   };
+  const reload = async () => {
+    const response = await workspaceFetch("/api/ai/connection");
+    if (response.ok) {
+      const data = await response.json();
+      setConnection(data.connected ? data : null);
+    }
+  };
   return {
     connection,
+    reload,
     connections: connection?.connections || [],
     busy,
     pending,

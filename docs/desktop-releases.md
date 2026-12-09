@@ -76,7 +76,7 @@ GitHub-hosted runners cannot use this physical token.
 
 ## Update experience
 
-The sidebar's **Updates** dialog explicitly checks the desktop GitHub release
+The **Settings → Updates** dialog explicitly checks the desktop GitHub release
 feed, shows version/release notes, downloads with progress and verifies the Tauri
 signature before enabling **Install and restart**. Installation blocks new robot
 operations and refuses active LeRobot or manual controllers. No startup update

@@ -1,11 +1,12 @@
 "use client";
-import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
-import { invoke, isTauri } from "@tauri-apps/api/core";
-import { Box, Check, ChevronDown, Download, X } from "lucide-react";
+import { invoke,isTauri } from "@tauri-apps/api/core";
+import { Box,Check,ChevronDown,Download } from "lucide-react";
+import { useCallback,useEffect,useRef,useState,useSyncExternalStore } from "react";
 import catalog from "../../../packages/catalog.json";
+import type { DesktopPackage,ModelDownload } from "../lib/packages";
+import { BackButton } from "./back-button";
 import { PackageModels } from "./package-models";
 import { PackageSlam } from "./package-slam";
-import type { DesktopPackage, ModelDownload } from "../lib/packages";
 type Progress = { running: boolean; action?: string; status: string | null; startedAt?: number; percent: number; message?: string; error?: string; log?: string[] };
 const subscribeToRuntime = () => () => {};
 const serverRuntime = () => false;
@@ -59,7 +60,7 @@ export function Packages({ open, onClose }: { open: boolean; onClose: () => void
     catch (e) { setError(String(e)); setBusy(false); }
   };
   return <dialog aria-labelledby="packages-title" className="ai-dialog packages-dialog" ref={dialog} onCancel={onClose} onClick={e => { if (e.target === dialog.current) onClose(); }}>
-    <div className="ai-dialog-heading"><div><Box size={20} /><h2 id="packages-title">Packages</h2></div><button className="icon-button" aria-label="Close packages" onClick={onClose}><X size={18} /></button></div>
+    <div className="ai-dialog-heading panel-heading"><BackButton label="Close packages" onClick={onClose} /><div><Box size={20} /><h2 id="packages-title">Packages</h2></div></div>
     <div className="packages-content">
       <p>Your robot tools, in one place.</p>
       {!desktop && <p role="status">Open Sourccey Desktop to install packages and download models.</p>}

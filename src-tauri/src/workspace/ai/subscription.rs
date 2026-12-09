@@ -227,7 +227,7 @@ fn reply(output: &[u8], enabled: bool) -> ApiResult {
                         value["jpegBase64"] = image["source"]["data"].clone();
                     }
                 }
-                traces.push(json!({"name":name,"result":value}));
+                traces.push(json!({"name":name,"result":super::tool_metadata(&value)}));
             }
         }
         if event["type"] == "result" {

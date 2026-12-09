@@ -2,7 +2,8 @@
 
 A desktop workspace for discovering robots and chatting with an LLM. The opening
 screen matches the Sourccey web app: **Discover robots**, AI connections in the
-sidebar, and chat once a provider is connected. Navigation starts closed at every
+sidebar, and chat once a provider is connected. The sidebar contains **LLMs**, **Robots**,
+and **Settings** at the bottom. LLM setup starts with **Local**. Navigation starts closed at every
 window size; use the menu button to open it. The robot drawer starts closed too. No account, robot runtime download,
 or setup wizard is required to open the workspace.
 
@@ -123,13 +124,16 @@ camera frames, inspect actions/events, execute bounded movement/joint steps, sto
 and use the installed LeRobot operations. Package-dependent tools are advertised
 only while LeRobot is installed, and execution rechecks installation. Camera bytes
 travel as image parts for compatible models rather than as base64 text context;
-local models without vision receive an explicit limitation. Camera tool images are
-also visible in chat traces. Provider image input formats follow the
+local models without vision receive an explicit limitation. Camera frames are sent only on camera tool requests to the selected provider.
+Chat tool traces retain image metadata, without camera image bytes. Provider image input formats follow the
 [Ollama vision API](https://docs.ollama.com/capabilities/vision),
 [Grok image API](https://docs.x.ai/developers/model-capabilities/images/understanding),
 and [Gemini content API](https://ai.google.dev/api/generate-content).
 
-Read-only agent tokens retain read-only scope; they cannot execute owner tools.
+New agent tokens default to **Full tool access** (`workspace:control`). This covers
+robot execution and native package, model, SLAM, connection and update services.
+Explicit **Read only** (`robots:read`) tokens retain read-only scope. Full tool
+access cannot create/revoke credentials or pair devices.
 Robot IDs are resolved inside the authenticated workspace, and tools cannot supply
 an arbitrary execution endpoint, shell command, or executable. Robot connections can
 create scoped pairing codes and agent tokens; use the local API address shown in
@@ -137,9 +141,11 @@ that dialog. Pairings are currently held in memory. The optional bridge command 
 Vulcan web-app source checkout on the same desktop; the loopback relay is not
 exposed to other computers.
 
+See [App tools, API and MCP](docs/app-tools.md) for the complete integration contract.
+
 ## Packages
 
-Open **Packages** in the sidebar. The versioned catalog at
+Open **Settings → Packages**. The versioned catalog at
 [packages/catalog.json](packages/catalog.json) defines package slots and supported
 platforms:
 
@@ -206,7 +212,7 @@ preflight. Windows retains SafeNet EV signing. `bun tauri build` selects the sam
 flow. Frontend exports are reused only after input and output verification;
 compiler caches are retained. See [desktop releases](docs/desktop-releases.md)
 for tag automation, the Windows signing runner, signing secrets and update-feed
-migration. The sidebar's **Updates** dialog shows release notes and download
+migration. The **Settings → Updates** dialog shows release notes and download
 progress, verifies signatures and requires robot operations to stop before
 installation/restart. Generated output, Python environments, datasets, recordings,
 installers, and secrets must remain untracked.

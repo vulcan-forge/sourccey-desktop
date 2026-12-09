@@ -147,7 +147,7 @@ pub(super) async fn chat(
         for (id, name, args) in requests {
             executed.insert(id.clone());
             let result = execute_tool(&name, &args, workspace).await;
-            traces.push(json!({"name":name,"result":result}));
+            traces.push(json!({"name":name,"result":tool_metadata(&result)}));
             let mut metadata = tool_metadata(&result);
             if !vision && tool_image(&result).is_some() {
                 metadata["visionLimitation"] = json!(

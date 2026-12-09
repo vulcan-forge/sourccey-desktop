@@ -1,8 +1,9 @@
 "use client";
-import { workspaceFetch, desktopInfo, socketEndpoint } from "@/workspace/lib/transport";
+import { Copy,KeyRound,Link2,Plus,Unplug } from "@/workspace/components/icons";
+import { desktopInfo,workspaceFetch } from "@/workspace/lib/transport";
 import { isTauri } from "@tauri-apps/api/core";
-import { useEffect, useRef, useState, useSyncExternalStore } from "react";
-import { Copy, KeyRound, Link2, Plus, Unplug, X } from "@/workspace/components/icons";
+import { useEffect,useRef,useState,useSyncExternalStore } from "react";
+import { BackButton } from "./back-button";
 type Bridge = { id: string; name: string; online: boolean; robotCount: number };
 const subscribe = () => () => {};
 export function RobotConnections({
@@ -19,6 +20,7 @@ export function RobotConnections({
   const [error, setError] = useState("");
   const [code, setCode] = useState("");
   const [token, setToken] = useState("");
+  const [scope,setScope]=useState("workspace:control");
   const [copied, setCopied] = useState("");
   const [desktopOrigin, setDesktopOrigin] = useState("");
   useEffect(() => {
@@ -95,7 +97,7 @@ export function RobotConnections({
     setBusy(true);
     setError("");
     try {
-      const data = await call(action, body);
+      const data = await call(action, action === "tokens" ? {scope} : body);
       if (action === "pairing") setCode(data.code);
       if (action === "tokens") setToken(data.token);
       if (action === "revoke") setToken("");
@@ -131,19 +133,16 @@ export function RobotConnections({
         if (e.key === "Escape") e.stopPropagation();
       }}
     >
-      <div className="ai-dialog-heading">
+      <div className="ai-dialog-heading panel-heading"><BackButton
+          label="Close robot connections"
+          disabled={busy}
+          onClick={dismiss}
+         />
         <div>
           <Link2 size={19} />
           <h2 id="robot-connections-title">Robot connections</h2>
         </div>
-        <button
-          className="icon-button"
-          aria-label="Close robot connections"
-          disabled={busy}
-          onClick={dismiss}
-        >
-          <X size={19} />
-        </button>
+
       </div>
       <div className="ai-dialog-content">
         <h3>Local bridges</h3>
@@ -209,7 +208,7 @@ export function RobotConnections({
         <div className="connected-providers">
           <h3>Agent access</h3>
           <p className="provider-note">
-            Read-only API and MCP access to this workspace’s robots.
+            Integrated API and MCP tools for your LLMs. Full tool access is the default.
           </p>
           <label className="agent-endpoint">
             MCP endpoint<code>{origin}/mcp</code>
@@ -217,6 +216,7 @@ export function RobotConnections({
           <label className="agent-endpoint">
             Robot API<code>{origin}/api/v1</code>
           </label>
+          <label className="agent-access-label">Tool access<select aria-label="Agent tool access" value={scope} onChange={e=>setScope(e.target.value)}><option value="workspace:control">Full tool access</option><option value="robots:read">Read-only</option></select></label>
           <button
             className="local-check-button"
             disabled={busy || loadingSession}
@@ -259,7 +259,7 @@ export function RobotConnections({
           </button>
           <p className="provider-note">
             Pairings and tokens expire after up to 7 days or a server restart.
-            Keep tokens private. No movement tools are exposed.
+            Tokens use the selected access level and never grant permission to create other tokens.
           </p>
         </div>
         {error && (
