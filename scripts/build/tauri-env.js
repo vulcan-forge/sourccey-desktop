@@ -100,7 +100,7 @@ if (existsSync(envPath)) {
 
 const args = process.argv.slice(2);
 const requiresSigningKeys = args[0] === 'build';
-if (args[0] === 'dev' && !args.includes('--help') && !args.includes('-h') && !checkLinuxInotifyLimits()) {
+if (args[0] === 'dev' && !args.includes('--help') && !args.includes('-h') && !args.includes('--no-watch') && !checkLinuxInotifyLimits()) {
     process.exit(1);
 }
 const tauriCandidates =

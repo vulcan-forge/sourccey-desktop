@@ -20,6 +20,7 @@
         "tauri": "bun scripts/build/tauri-env.js",
         "tauri:release:check": "bun scripts/build/release.js --check",
         "test:workspace-ui": "node tests/workspace/browser-ui.test.mjs",
+        "test:desktop-ui": "node tests/workspace/desktop-ui.test.mjs",
         "test:robot-bridge": "bun scripts/test/robot-tests.js"
     },
     "dependencies": {

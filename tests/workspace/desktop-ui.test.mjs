@@ -1,0 +1,99 @@
+// Linux native smoke test. Compile with `bun tauri dev` first and start
+// TAURI_WEBVIEW_AUTOMATION=true WebKitWebDriver --host=127.0.0.1 --port=4447.
+// Uses real Tauri IPC. Never installs a package or sends movement commands.
+import assert from 'node:assert/strict';
+import { writeFile } from 'node:fs/promises';
+import { resolve, join } from 'node:path';
+import { tmpdir } from 'node:os';
+
+const driver = process.env.WEBDRIVER_URL || 'http://127.0.0.1:4447';
+const application = resolve(process.env.TAURI_APP_PATH || 'src-tauri/target/debug/VulcanStudio');
+let session;
+async function request(path, body, method = 'POST') {
+  const response = await fetch(`${driver}${path}`, {
+    method, headers: { 'Content-Type': 'application/json' },
+    ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+    signal: AbortSignal.timeout(60000),
+  });
+  const { value } = await response.json();
+  if (!response.ok || value?.error) throw new Error(value?.message || `WebDriver HTTP ${response.status}`);
+  return value;
+}
+const execute = (script, args = [], async = false) => request(`/session/${session}/execute/${async ? 'async' : 'sync'}`, { script, args });
+async function waitFor(script) {
+  const end = Date.now() + 15000;
+  while (Date.now() < end) {
+    if (await execute(script)) return;
+    await new Promise(resolve => setTimeout(resolve, 100));
+  }
+  throw new Error(`Native UI timed out: ${script}`);
+}
+async function click(name) {
+  const element = await execute(`return [...document.querySelectorAll('button')].find(button =>
+    (button.getAttribute('aria-label') === arguments[0] || button.innerText.trim() === arguments[0]) && button.getClientRects().length);`, [name]);
+  assert(element, `Visible button: ${name}`);
+  const id = element['element-6066-11e4-a52e-4f735466cecf'];
+  await request(`/session/${session}/element/${id}/click`, {});
+}
+const screenshot = process.env.SOURCCEY_NATIVE_SCREENSHOT || join(tmpdir(), 'sourccey-native-desktop.png');
+try {
+  const created = await request('/session', { capabilities: { alwaysMatch: {
+    'webkitgtk:browserOptions': { binary: application },
+  } } });
+  session = created.sessionId;
+  await waitFor(`return !!document.querySelector('[aria-label="Open navigation"]');`);
+  assert.equal(await execute('return window.isTauri;'), true);
+  assert.equal(await execute(`return !!document.querySelector('#workspace-navigation')?.getClientRects().length;`), false);
+  assert.equal(await execute(`return !!document.querySelector('#robot-panel');`), false);
+  assert.equal(await execute(`return document.querySelector('nextjs-portal')?.shadowRoot?.querySelector('[data-issues-open]')?.innerText || '';`), '', 'No startup or hydration issues');
+  await writeFile(screenshot, Buffer.from(await request(`/session/${session}/screenshot`, undefined, 'GET'), 'base64'));
+  console.log('PASS native startup, collapsed panels, and hydration');
+
+  const ipc = await execute(`const done = arguments[arguments.length - 1];
+    Promise.all([
+      window.__TAURI_INTERNALS__.invoke('list_packages'),
+      window.__TAURI_INTERNALS__.invoke('workspace_request', {area:'ai',action:'connection',body:null})
+    ]).then(([catalog, ai]) => done({packages:catalog.packages.map(p=>p.id),ai:ai.ok})).catch(e => done({error:String(e)}));`, [], true);
+  assert.deepEqual(ipc.packages.sort(), ['harness', 'lerobot', 'slam']);
+  assert.equal(ipc.ai, true, 'Native AI adapter responds');
+  const socket = await execute(`const done = arguments[arguments.length - 1];
+    window.__TAURI_INTERNALS__.invoke('workspace_info').then(info => {
+      const ws = new WebSocket(info.socketEndpoint);
+      let settled = false;
+      const finish = result => { if (settled) return; settled=true; clearTimeout(timer); ws.close(); done(result); };
+      const timer = setTimeout(() => finish(false), 5000);
+      ws.onopen = () => finish(true);
+      ws.onerror = () => finish(false);
+    }).catch(() => done(false));`, [], true);
+  assert.equal(socket, true, 'Authenticated robot WebSocket accepts the actual dev-server origin');
+  console.log('PASS real package IPC, AI adapter, and authenticated robot WebSocket');
+
+  await click('Open navigation');
+  await click('Packages');
+  await waitFor(`return document.querySelector('[aria-labelledby="packages-title"]').open && document.querySelectorAll('.package-card').length === 3;`);
+  assert.equal(await execute(`return document.querySelector('[aria-labelledby="packages-title"]').innerText.includes('Open Sourccey Desktop');`), false);
+  await click('Close packages');
+  await click('Add AI connection');
+  await waitFor(`return document.querySelector('[aria-labelledby="ai-title"]').open;`);
+  await click('Close AI connections');
+  await click('Close navigation');
+  await click('Open robotics');
+  await waitFor(`return !!document.querySelector('#robot-panel');`);
+  assert.equal(await execute(`return document.querySelector('[aria-label="Move forward"]').disabled;`), true);
+  await click('Status');
+  await click('Actions');
+  await click('Events');
+  await click('LeRobot');
+  assert.equal(await execute(`return [...document.querySelectorAll('button')].find(b=>b.innerText.trim()==='Start teleop')?.matches(':disabled');`), true);
+  await click('Close robotics');
+  console.log('PASS native dialogs, robot tabs, and disabled execution without a robot');
+
+  await click('Discover robots');
+  await waitFor(`return document.body.innerText.includes('No robots found') || !!document.querySelector('.discovery-results .connect-button');`);
+  assert.equal(await execute(`return !!document.querySelector('[role="alert"]')?.innerText;`), false, 'Discovery completes without a connection error');
+  assert.equal(await execute(`return document.querySelector('nextjs-portal')?.shadowRoot?.querySelector('[data-issues-open]')?.innerText || '';`), '', 'No native UI development issues');
+  console.log('PASS native LAN discovery');
+  console.log(`Native screenshot: ${screenshot}`);
+} finally {
+  if (session) await request(`/session/${session}`, undefined, 'DELETE');
+}

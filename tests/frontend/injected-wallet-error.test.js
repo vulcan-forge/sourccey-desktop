@@ -6,12 +6,12 @@ const script = readFileSync(new URL('../../public/dev-browser-compat.js', import
 const message = "undefined is not an object (evaluating 'window.ethereum.selectedAddress = undefined')";
 
 function check(overrides = {}) {
-    let handler: (event: any) => void = () => { throw new Error('Handler not installed'); };
+    let handler = () => { throw new Error('Handler not installed'); };
     let prevented = false;
     let stopped = false;
     const window = {
         location: new URL('https://preview.example/'),
-        addEventListener: (_name: string, callback: typeof handler) => { handler = callback; },
+        addEventListener: (_name, callback) => { handler = callback; },
     };
     runInNewContext(script, { window, URL, console: { debug() {} } });
     handler({

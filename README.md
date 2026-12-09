@@ -32,6 +32,14 @@ private integration. Add `--launch` to start the app after successful setup.
 installation require Tauri. The packaged app is a static frontend and native Rust
 executable; there is no Node.js server to install or launch.
 
+Use `bun tauri dev --no-watch` for a desktop smoke test on Linux hosts with low
+inotify limits. The UI still hot reloads; Rust changes require restarting Tauri.
+To reuse a frontend already running on another port, set its exact address:
+
+```sh
+bun tauri dev --no-watch --config '{"build":{"beforeDevCommand":"","devUrl":"http://127.0.0.1:3030"}}'
+```
+
 ## Connections and discovery
 
 The Rust process embeds the web app's AI adapters and robot registry. It starts a
@@ -132,6 +140,22 @@ process termination, and existing desktop services. The robot-bridge suite exerc
 a local simulated host, including observations, camera bytes, stale-link rejection,
 legacy compatibility, command expiry, joint steps, and stopping. Hardware-specific
 teleoperation and actual policy execution still need validation on a robot.
+
+On Linux, `bun run test:desktop-ui` checks the real compiled Tauri webview and
+native IPC, including hydration, package listing, AI connection status, the
+authenticated robot WebSocket, dialogs, and LAN discovery. First compile the app
+with `bun tauri dev` and keep its frontend server running, then start the matching
+`webkit2gtk-driver` test tool in a separate terminal:
+
+```sh
+TAURI_WEBVIEW_AUTOMATION=true WebKitWebDriver --host=127.0.0.1 --port=4447
+bun run test:desktop-ui
+```
+
+`WEBDRIVER_URL` and `TAURI_APP_PATH` override the driver address and compiled
+binary. This suite opens its own native window, saves a screenshot to the system
+temporary directory, and closes the test window. It does not install optional
+packages or send movement commands.
 
 For LeRobot recording development, `bun run test:recording` uses the optional
 runtime prepared with `--with-lerobot`. Recording adapters remain under

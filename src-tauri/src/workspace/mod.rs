@@ -35,8 +35,19 @@ fn robot_catalog(simulator: bool) -> Value {
 struct SocketQuery {
     token: String,
 }
+#[derive(Clone)]
+struct BrowserOrigin(Option<String>);
+
+impl BrowserOrigin {
+    fn allows(&self, origin: &str) -> bool {
+        matches!(origin, "tauri://localhost" | "http://tauri.localhost" | "https://tauri.localhost")
+            || self.0.as_deref() == Some(origin)
+    }
+}
+
 async fn upgrade(
     axum::extract::Query(query): axum::extract::Query<SocketQuery>,
+    axum::Extension(browser_origin): axum::Extension<BrowserOrigin>,
     headers: HeaderMap,
     ws: WebSocketUpgrade,
 ) -> Response {
@@ -44,14 +55,7 @@ async fn upgrade(
         .get("origin")
         .and_then(|v| v.to_str().ok())
         .unwrap_or("");
-    if !matches!(
-        origin,
-        "tauri://localhost"
-            | "http://tauri.localhost"
-            | "https://tauri.localhost"
-            | "http://localhost:3000"
-            | "http://127.0.0.1:3000"
-    ) {
+    if !browser_origin.allows(origin) {
         return (StatusCode::FORBIDDEN, "Origin not allowed").into_response();
     }
     let token = query.token;
@@ -161,11 +165,12 @@ pub struct DesktopWorkspace {
     client: reqwest::Client,
 }
 
-pub async fn start() -> Result<DesktopWorkspace, String> {
+pub async fn start(dev_origin: Option<String>) -> Result<DesktopWorkspace, String> {
     let router = Router::new()
         .route("/ws", get(upgrade))
         .nest("/ai", ai::router())
-        .merge(registry::router());
+        .merge(registry::router())
+        .layer(axum::Extension(BrowserOrigin(dev_origin)));
     let listener = tokio::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0))
         .await
         .map_err(|e| format!("Could not start the desktop workspace: {e}"))?;
@@ -301,6 +306,17 @@ async fn scan_lan(token: &str) -> Result<(), String> {
 mod desktop_tests {
     use super::*;
     #[test]
+    fn websocket_origin_matches_only_the_configured_dev_server_or_native_app() {
+        let preview = BrowserOrigin(Some("http://127.0.0.1:3030".into()));
+        assert!(preview.allows("http://127.0.0.1:3030"));
+        assert!(preview.allows("tauri://localhost"));
+        assert!(preview.allows("http://tauri.localhost"));
+        assert!(!preview.allows("http://127.0.0.1:3000"));
+        assert!(!preview.allows("https://untrusted.example"));
+        assert!(!preview.allows(""));
+        assert!(!BrowserOrigin(None).allows("http://127.0.0.1:3030"));
+    }
+    #[test]
     fn ipc_routes_cannot_escape_registered_operations() {
         assert!(request_route("ai", "chat", None).is_ok());
         assert!(request_route("robots", "unpair", Some(&json!({"id":"bridge-1"}))).is_ok());
@@ -311,7 +327,7 @@ mod desktop_tests {
 
     #[tokio::test]
     async fn embedded_workspace_creates_an_authenticated_isolated_session() {
-        let workspace = start().await.expect("start embedded workspace");
+        let workspace = start(None).await.expect("start embedded workspace");
         let session = workspace
             .client
             .get(format!("{}/registry/session", workspace.origin))

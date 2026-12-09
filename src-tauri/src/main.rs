@@ -467,7 +467,10 @@ fn main() {
             if let Ok(app_data_dir) = app.path().app_data_dir() {
                 DirectoryService::set_project_root_override(app_data_dir);
             }
-            let workspace = tauri::async_runtime::block_on(workspace::start())
+            let dev_origin = app.config().build.dev_url.as_ref()
+                .filter(|_| cfg!(debug_assertions))
+                .map(|url| url.origin().ascii_serialization());
+            let workspace = tauri::async_runtime::block_on(workspace::start(dev_origin))
                 .map_err(std::io::Error::other)?;
             app.manage(workspace);
             workspace::execution::initialize(app.handle().clone());

@@ -1,12 +1,16 @@
 "use client";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import { Box, Check, Download, X } from "lucide-react";
 import catalog from "../../../packages/catalog.json";
 
 type Package = (typeof catalog.packages)[number] & { status: "available" | "installed" | "planned"; error?: string };
 type Progress = { running: boolean; status: string | null; percent: number; message?: string; error?: string; log?: string[] };
+const subscribeToRuntime = () => () => {};
+const serverRuntime = () => false;
 export function Packages({ open, onClose }: { open: boolean; onClose: () => void }) {
+  // Match the static HTML first, then detect the native runtime after hydration.
+  const desktop = useSyncExternalStore(subscribeToRuntime, isTauri, serverRuntime);
   const dialog = useRef<HTMLDialogElement>(null);
   const previousStatus = useRef<string | null>(null);
   const [packages, setPackages] = useState<Package[]>(catalog.packages.map(p => ({ ...p, status: p.driver ? "available" : "planned" })));
@@ -57,11 +61,11 @@ export function Packages({ open, onClose }: { open: boolean; onClose: () => void
     <div className="ai-dialog-heading"><div><Box size={20} /><h2 id="packages-title">Packages</h2></div><button className="icon-button" aria-label="Close packages" onClick={onClose}><X size={18} /></button></div>
     <div className="packages-content">
       <p>Extend your workspace. Install only the tools you need.</p>
-      {!isTauri() && <p role="status">Open Sourccey Desktop to install packages.</p>}
+      {!desktop && <p role="status">Open Sourccey Desktop to install packages.</p>}
       {error && <p className="provider-error" role="alert">{error}</p>}
       {packages.map(p => <article className="package-card" key={p.id}>
         <div><h3>{p.name}</h3><p>{p.description}</p><small>{p.platforms.join(" · ")}</small>{p.error && <p role="alert">{p.error}</p>}</div>
-        {p.status === "planned" ? <span className="package-status">Coming soon</span> : p.status === "installed" ? <span className="package-status"><Check size={14} /> Installed</span> : <button className="discover-button" disabled={!isTauri() || busy || loading} onClick={() => void install(p.id)}><Download size={15} />{busy ? "Installing…" : "Install"}</button>}
+        {p.status === "planned" ? <span className="package-status">Coming soon</span> : p.status === "installed" ? <span className="package-status"><Check size={14} /> Installed</span> : <button className="discover-button" disabled={!desktop || busy || loading} onClick={() => void install(p.id)}><Download size={15} />{busy ? "Installing…" : "Install"}</button>}
       </article>)}
       {progress && (progress.running || progress.error || progress.status === "success") && <div className="package-progress" role="status" aria-live="polite">
         <p>{progress.error || progress.message || (progress.running ? "Preparing LeRobot…" : "Package installed")}</p>
