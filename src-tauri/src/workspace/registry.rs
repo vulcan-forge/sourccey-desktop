@@ -22,6 +22,7 @@ struct Access {
     bridge: Option<String>,
     admin: bool,
     created: Instant,
+    tool_budget: Option<std::sync::Arc<std::sync::atomic::AtomicUsize>>,
 }
 struct Bridge {
     id: String,
@@ -181,6 +182,32 @@ pub fn browser_robots(token: &str) -> Value {
 pub fn browser_allowed(token: &str) -> bool {
     access(token).is_ok_and(|a| a.admin)
 }
+
+// A native client receives a separate in-memory credential, revoked when its
+// request finishes or is cancelled. The desktop owner's token stays in Rust.
+pub(super) struct ToolSession {
+    pub token: String,
+}
+impl Drop for ToolSession {
+    fn drop(&mut self) { store().tokens.remove(&hash(&self.token)); }
+}
+pub(super) fn client_session(owner_token: &str) -> Result<ToolSession> {
+    let mut a = access(owner_token)?;
+    if !a.admin || a.bridge.is_some() { return Err(error(StatusCode::FORBIDDEN,"Desktop owner access required.")); }
+    let token = secret();
+    a.tool_budget = Some(std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(12)));
+    store().tokens.insert(hash(&token), a);
+    Ok(ToolSession { token })
+}
+
+fn mcp_tool_result(value: Value) -> Value {
+    let metadata = super::ai::tool_metadata(&value);
+    let mut content=vec![json!({"type":"text","text":metadata.to_string()})];
+    if let Some(data)=super::ai::tool_image(&value) {
+        content.push(json!({"type":"image","mimeType":"image/jpeg","data":data}));
+    }
+    json!({"content":content,"structuredContent":metadata,"isError":value.get("error").is_some()})
+}
 fn bridge_tools() -> Value {
     json!([
      {"name":"list_bridges","description":"List paired local bridges and whether their heartbeat is recent.","inputSchema":{"type":"object","properties":{},"additionalProperties":false}},
@@ -224,9 +251,17 @@ async fn robot_tool(h: HeaderMap, Json(body): Json<Value>) -> Result<Json<Value>
         .as_str()
         .ok_or_else(|| error(StatusCode::BAD_REQUEST, "Tool name is required"))?;
     let args = body.get("arguments").cloned().unwrap_or_else(|| json!({}));
-    Ok(Json(run_tool(&a, name, &args).await?))
+    Ok(Json(run_tool_with_transport(&a, name, &args, Some(bearer(&h))).await?))
 }
 async fn run_tool(a: &Access, name: &str, args: &Value) -> Result<Value> {
+    run_tool_with_transport(a,name,args,None).await
+}
+async fn run_tool_with_transport(a: &Access, name: &str, args: &Value, native_token: Option<&str>) -> Result<Value> {
+    if let Some(budget) = &a.tool_budget {
+        if budget.fetch_update(std::sync::atomic::Ordering::SeqCst,std::sync::atomic::Ordering::SeqCst,|n|n.checked_sub(1)).is_err() {
+            return Err(error(StatusCode::TOO_MANY_REQUESTS,"This client response reached its robot tool-call limit."));
+        }
+    }
     if !args.is_object() {
         return Err(error(
             StatusCode::BAD_REQUEST,
@@ -269,6 +304,9 @@ async fn run_tool(a: &Access, name: &str, args: &Value) -> Result<Value> {
     match name {
         "list_bridges" => Ok(bridges(a)),
         "discover_robots" => {
+            if a.admin {
+                if let Some(token)=native_token { let _=super::scan_lan(token).await; }
+            }
             let selected = if let Some(v) = args.get("bridge_id") {
                 Some(
                     v.as_str()
@@ -345,11 +383,8 @@ async fn run_tool(a: &Access, name: &str, args: &Value) -> Result<Value> {
     }
 }
 pub async fn browser_tool(token: &str, name: &str, args: &Value) -> Value {
-    if name == "discover_robots" && browser_allowed(token) {
-        let _ = super::scan_lan(token).await;
-    }
     match access(token) {
-        Ok(a) if a.admin => match run_tool(&a, name, args).await {
+        Ok(a) if a.admin => match run_tool_with_transport(&a, name, args, Some(token)).await {
             Ok(v) => v,
             Err((_, e)) => e.0,
         },
@@ -380,6 +415,7 @@ async fn new_workspace() -> Result<Json<Value>> {
             workspace: id,
             bridge: None,
             admin: true,
+            tool_budget: None,
             created: Instant::now(),
         },
     );
@@ -428,6 +464,7 @@ async fn agent_token(h: HeaderMap) -> Result<Json<Value>> {
             workspace: a.workspace,
             bridge: None,
             admin: false,
+            tool_budget: None,
             created: Instant::now(),
         },
     );
@@ -494,6 +531,7 @@ async fn pair(Json(v): Json<Value>) -> Result<Json<Value>> {
             workspace,
             bridge: Some(id.clone()),
             admin: false,
+            tool_budget: None,
             created: Instant::now(),
         },
     );
@@ -673,9 +711,9 @@ async fn mcp(h: HeaderMap, body: axum::body::Bytes) -> Response {
                 .get("arguments")
                 .cloned()
                 .unwrap_or_else(|| json!({}));
-            match run_tool(&a, name, &args).await {
+            match run_tool_with_transport(&a, name, &args, Some(bearer(&h))).await {
                 Ok(value) => {
-                    json!({"content":[{"type":"text","text":value.to_string()}],"structuredContent":value,"isError":false})
+                    mcp_tool_result(value)
                 }
                 Err((_, e)) => {
                     json!({"content":[{"type":"text","text":e.0.to_string()}],"isError":true})
@@ -728,6 +766,27 @@ pub fn router() -> Router {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn camera_mcp_results_use_image_blocks_instead_of_base64_text() {
+        let result=mcp_tool_result(json!({"camera":"front","jpegBase64":"YWJjZA=="}));
+        assert!(result["structuredContent"].get("jpegBase64").is_none());
+        assert!(!result["content"][0]["text"].as_str().unwrap().contains("YWJjZA=="));
+        assert_eq!(result["content"][1]["type"],"image");
+        assert_eq!(result["content"][1]["data"],"YWJjZA==");
+    }
+    #[tokio::test]
+    async fn native_client_credentials_are_bounded_and_revoked_on_drop() {
+        let root=new_workspace().await.unwrap().0["token"].as_str().unwrap().to_owned();
+        let lease=client_session(&root).unwrap();
+        let token=lease.token.clone();
+        let a=access(&token).unwrap();
+        for _ in 0..12 {let _=run_tool(&a,"get_robot_status",&json!({"robot_id":"missing"})).await;}
+        assert_eq!(run_tool(&a,"get_robot_status",&json!({"robot_id":"missing"})).await.unwrap_err().0,StatusCode::TOO_MANY_REQUESTS);
+        drop(lease);
+        assert!(access(&token).is_err());
+        assert!(access(&root).is_ok());
+        assert!(client_session("not-owner").is_err());
+    }
     fn auth(token: &str) -> HeaderMap {
         let mut h = HeaderMap::new();
         h.insert("authorization", format!("Bearer {token}").parse().unwrap());

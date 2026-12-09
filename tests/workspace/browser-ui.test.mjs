@@ -177,6 +177,16 @@ try {
   console.log('PASS installed LeRobot teleop, replay, policy, and stop flows');
   await page.getByRole('button',{name:'Open navigation',exact:true}).click();
   await page.getByRole('button', { name: 'Add AI connection' }).click();
+  assert.equal(await page.getByRole('combobox', { name: 'AI provider' }).inputValue(), 'openrouter');
+  assert.equal(await page.getByRole('button', { name: 'Connect OpenRouter', exact: true }).isEnabled(), false);
+  await page.getByRole('textbox', { name: 'OpenRouter API key' }).fill('test-only-openrouter-key');
+  assert.equal(await page.getByRole('button', { name: 'Connect OpenRouter', exact: true }).isEnabled(), true);
+  await page.getByRole('combobox', { name: 'AI provider' }).selectOption('claude');
+  await page.getByText('claude auth login', { exact: true }).waitFor();
+  assert.equal(await page.getByRole('textbox', { name: 'OpenRouter API key' }).count(), 0);
+  await page.getByRole('combobox', { name: 'AI provider' }).selectOption('chatgpt');
+  await page.getByText('ChatGPT plan access requires an approved Sign in with ChatGPT integration for this app. This connection is not available yet.', {exact:true}).waitFor();
+  assert.equal(await page.getByRole('button', { name: 'Connect ChatGPT', exact: true }).count(), 0);
   await page.getByRole('combobox', { name: 'AI provider' }).selectOption('local');
   await page.getByRole('button', { name: 'Connect Local', exact: true }).click();
   await page.getByRole('textbox', { name: 'Message your robot' }).fill('Hello');

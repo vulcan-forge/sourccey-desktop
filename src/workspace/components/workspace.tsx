@@ -79,7 +79,7 @@ export function Workspace() {
     setModelFilter(provider);
     setModelPickerOpen(true);
   };
-  const [aiProvider, setAiProvider] = useState<AIProviderId>("local");
+  const [aiProvider, setAiProvider] = useState<AIProviderId>("openrouter");
   const [toolsOpen, setToolsOpen] = useState(false);
   const bottom = useRef<HTMLDivElement>(null);
   const messageCount = w.chat?.messages.length;
@@ -100,7 +100,7 @@ export function Workspace() {
     return () => window.removeEventListener("keydown", escape);
   }, [setLeftOpen, setRightOpen]);
   const openAI = (
-    provider: AIProviderId = ai.connection?.provider || "local",
+    provider: AIProviderId = ai.connection?.provider || "openrouter",
   ) => {
     setAiProvider(provider);
     setAiOpen(true);
@@ -301,7 +301,7 @@ export function Workspace() {
             <button
               className="provider-button"
               aria-label="Add AI connection"
-              onClick={() => openAI("grok")}
+              onClick={() => openAI("openrouter")}
             >
               <Plus size={17} />
               <span>Add connection</span>

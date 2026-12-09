@@ -1,4 +1,4 @@
-export type AIProviderId = "chatgpt" | "claude" | "grok" | "gemini" | "local";
+export type AIProviderId = "openrouter" | "chatgpt" | "claude" | "grok" | "gemini" | "local";
 export type AISelection = { provider: AIProviderId; model: string };
 export type ConnectedProvider = AISelection & {
   models: { id: string; name: string }[];
@@ -15,13 +15,15 @@ export type AIReply = {
   tools: { name: string; result: unknown }[];
 };
 export const aiProviders = [
+  { id: "openrouter", name: "OpenRouter", detail: "Your OpenRouter API account", available: true },
+  { id: "local", name: "Local", detail: "Ollama runtime", available: true },
+  { id: "claude", name: "Claude Code", detail: "Existing official client sign-in", available: true },
   {
     id: "chatgpt",
     name: "ChatGPT",
     detail: "Partner integration",
     available: false,
   },
-  { id: "claude", name: "Claude", detail: "API integration", available: false },
   { id: "grok", name: "Grok", detail: "xAI API", available: true },
   {
     id: "gemini",
@@ -29,5 +31,4 @@ export const aiProviders = [
     detail: "Google Gemini API",
     available: true,
   },
-  { id: "local", name: "Local", detail: "Ollama runtime", available: true },
 ] as const;

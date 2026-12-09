@@ -48,12 +48,38 @@ process memory. The frontend uses Tauri IPC for API calls. WebSocket connections
 use an authenticated loopback endpoint. No cloud account or external relay is
 required to open the app.
 
-AI connections support local Ollama, Grok, and Gemini, matching the web app.
-ChatGPT and Claude slots remain unavailable as on the website. API keys stay in
+AI connections support OpenRouter, local Ollama, Grok, Gemini, and the installed
+official Claude Code client. OpenRouter uses the customer's API key and account
+billing. Its model list respects account preferences and includes text models
+that advertise tool support; camera images are forwarded only to models advertising
+image input. Connecting checks the model catalog without generating text. Keys stay in
 Rust memory and must be reconnected after restarting. Local Ollama must already
 be running with a compatible installed model; connecting never silently installs
 one. Chat works independently of a robot. Conversations currently last for the
 open app session.
+
+For a Claude subscription, install the official, unmodified
+[Claude Code client](https://code.claude.com/docs/en/setup), sign in with
+`claude auth login`, then choose **Claude Code** in AI connections. Sourccey
+checks `claude auth status` and uses that client's account-default model; plan
+limits and model access are enforced by the client. API-key and exported-token
+authentication are rejected for this connection. Sourccey never reads Claude
+credential files or handles its sign-in tokens. Disconnect removes the workspace
+connection and leaves the official client's sign-in intact.
+
+Claude Code runs with built-in filesystem/shell tools disabled, hooks disabled,
+only Vulcan's explicitly configured MCP server, and session persistence disabled.
+Robot access uses a per-response token, limited to 12 tool calls and revoked on
+completion or cancellation. The client is stopped on timeout/cancellation. Each
+response has an eight-turn and 350-second limit. No CLI is installed automatically.
+The integration follows the client's
+[published embedding and authentication conditions](https://code.claude.com/docs/en/legal-and-compliance).
+ChatGPT subscription access remains unavailable until an approved Sign in with
+ChatGPT integration is configured for this private app.
+
+No Sourccey audit recorder, chat database, or cloud transcript upload is enabled.
+Provider and official-client data handling remains subject to their own settings
+and policies.
 
 **Discover robots** scans the desktop LAN using the existing Sourccey discovery
 protocol and combines observations with paired bridges. No LeRobot installation

@@ -21,7 +21,7 @@ export function AIConnections({
   onClose,
   onConnected,
   onModels,
-  initialProvider = "local",
+  initialProvider = "openrouter",
 }: {
   ai: AI;
   open: boolean;
@@ -40,7 +40,7 @@ export function AIConnections({
     if (open) dialog.current?.showModal();
     else dialog.current?.close();
   }, [open]);
-  const hosted = selected === "grok" || selected === "gemini",
+  const hosted = selected === "grok" || selected === "gemini" || selected === "openrouter",
     provider = aiProviders.find((p) => p.id === selected)!,
     connected = ai.connections.some((c) => c.provider === selected);
   const locked = ai.busy || ai.pending;
@@ -182,7 +182,7 @@ export function AIConnections({
                       />
                       Refresh
                     </button>
-                    {c.provider !== "local" && (
+                    {["openrouter", "grok", "gemini"].includes(c.provider) && (
                       <button
                         disabled={locked}
                         aria-label={`Replace ${p.name} key`}
@@ -250,9 +250,8 @@ export function AIConnections({
           <div className="provider-unavailable">
             <span>Not configured</span>
             <p className="provider-note">
-              {provider.name} requires a supported account integration. A chat
-              subscription alone cannot connect this workspace. This adapter is
-              not configured yet.
+              ChatGPT plan access requires an approved Sign in with ChatGPT
+              integration for this app. This connection is not available yet.
             </p>
           </div>
         ) : connected && !replaceKey ? (
@@ -302,7 +301,9 @@ export function AIConnections({
                   <a
                     className="provider-link"
                     href={
-                      selected === "grok"
+                      selected === "openrouter"
+                        ? "https://openrouter.ai/settings/keys"
+                        : selected === "grok"
                         ? "https://console.x.ai/"
                         : "https://aistudio.google.com/api-keys"
                     }
@@ -318,6 +319,13 @@ export function AIConnections({
                   this session. Connecting does not generate text.
                 </p>
               </>
+            ) : selected === "claude" ? (
+              <div className="provider-note">
+                <p>Use the official Claude Code client installed on this desktop with your own Claude account. Sign in through that client first:</p>
+                <code>claude auth login</code>
+                <p>Sourccey checks the existing sign-in. Your plan limits apply. Disconnecting here leaves your Claude Code account signed in.</p>
+                <a className="provider-link" href="https://code.claude.com/docs/en/setup" target="_blank" rel="noreferrer">Install Claude Code <ExternalLink size={12} /></a>
+              </div>
             ) : (
               <p className="provider-note">
                 Use tool-capable models installed in Ollama on this

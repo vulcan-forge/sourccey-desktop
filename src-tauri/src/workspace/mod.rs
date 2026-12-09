@@ -166,21 +166,21 @@ pub struct DesktopWorkspace {
 }
 
 pub async fn start(dev_origin: Option<String>) -> Result<DesktopWorkspace, String> {
-    let router = Router::new()
-        .route("/ws", get(upgrade))
-        .nest("/ai", ai::router())
-        .merge(registry::router())
-        .layer(axum::Extension(BrowserOrigin(dev_origin)));
     let listener = tokio::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0))
         .await
         .map_err(|e| format!("Could not start the desktop workspace: {e}"))?;
     let port = listener.local_addr().map_err(|e| e.to_string())?.port();
+    let origin = format!("http://127.0.0.1:{port}");
+    let router = Router::new()
+        .route("/ws", get(upgrade))
+        .nest("/ai", ai::router(origin.clone()))
+        .merge(registry::router())
+        .layer(axum::Extension(BrowserOrigin(dev_origin)));
     tauri::async_runtime::spawn(async move {
         if let Err(error) = axum::serve(listener, router).await {
             eprintln!("Desktop workspace stopped: {error}");
         }
     });
-    let origin = format!("http://127.0.0.1:{port}");
     let client = reqwest::Client::builder()
         .redirect(reqwest::redirect::Policy::none())
         .timeout(Duration::from_secs(365))

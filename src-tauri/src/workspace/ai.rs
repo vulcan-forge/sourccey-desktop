@@ -1,6 +1,8 @@
 //! AI connections are independent of robot WebSocket sessions.
 //! Hosted adapters keep customer credentials in short-lived server sessions.
 mod cloud;
+mod openrouter;
+mod subscription;
 use axum::{
     extract::{DefaultBodyLimit, State},
     http::{HeaderMap, StatusCode},
@@ -66,6 +68,8 @@ struct AiState {
     base: String,
     grok_base: String,
     gemini_base: String,
+    openrouter_base: String,
+    workspace_origin: String,
     sessions: Arc<Mutex<HashMap<String, Connections>>>,
 }
 fn fail(status: StatusCode, message: &str) -> (StatusCode, Json<Value>) {
@@ -203,7 +207,7 @@ impl AiState {
         Ok(Json(result))
     }
 }
-pub fn router() -> Router {
+pub fn router(workspace_origin: String) -> Router {
     let base =
         std::env::var("VULCAN_OLLAMA_URL").unwrap_or_else(|_| "http://127.0.0.1:11434".into());
     let url = reqwest::Url::parse(&base).expect("Invalid local Ollama URL");
@@ -227,6 +231,8 @@ pub fn router() -> Router {
             "VULCAN_GEMINI_TEST_URL",
             "https://generativelanguage.googleapis.com",
         ),
+        openrouter_base: cloud::api_base("VULCAN_OPENROUTER_TEST_URL", "https://openrouter.ai"),
+        workspace_origin,
         sessions: Arc::new(Mutex::new(HashMap::new())),
     };
     Router::new()
@@ -245,7 +251,8 @@ pub fn router() -> Router {
 async fn providers() -> Json<Value> {
     Json(json!({"providers":[
         {"id":"chatgpt","name":"ChatGPT","available":false,"reason":"Requires an approved Sign in with ChatGPT integration. A standard ChatGPT login is not an API connection.","url":"https://openai.com/form/sign-in-with-chatgpt-interest/"},
-        {"id":"claude","name":"Claude","available":false,"reason":"Requires an Anthropic API or linked-billing adapter. Claude subscriptions are not connected by this app.","url":"https://support.claude.com/en/articles/18467148-use-your-claude-platform-account-in-a-third-party-app"},
+        {"id":"openrouter","name":"OpenRouter","available":true,"reason":"Connect your OpenRouter API key. Usage is billed to your OpenRouter account."},
+        {"id":"claude","name":"Claude Code","available":true,"reason":"Uses the installed official Claude Code client and its existing Claude subscription sign-in. Install it and run claude auth login first."},
         {"id":"grok","name":"Grok","available":true,"reason":"Connect your xAI API key and choose an available language model."},
         {"id":"gemini","name":"Gemini","available":true,"reason":"Connect your Gemini API key and choose an available text model."},
         {"id":"local","name":"Local","available":true,"reason":"Connect an installed tool-capable Ollama model on the computer hosting this workspace."}
@@ -294,11 +301,14 @@ async fn connect(
     headers: HeaderMap,
     Json(body): Json<Value>,
 ) -> ApiResult {
-    if matches!(body["provider"].as_str(), Some("grok" | "gemini")) {
+    if matches!(body["provider"].as_str(), Some("grok" | "gemini" | "openrouter")) {
         return cloud::connect(&state, &headers, &body).await;
     }
+    if body["provider"] == "claude" {
+        return subscription::connect(&state, &headers).await;
+    }
     match body["provider"].as_str() {
-        Some("chatgpt" | "claude") => {
+        Some("chatgpt") => {
             return Err(fail(
                 StatusCode::NOT_IMPLEMENTED,
                 "This provider needs an approved adapter before it can be connected. No account was linked.",
@@ -373,7 +383,11 @@ async fn connection(State(state): State<AiState>, headers: HeaderMap) -> Json<Va
                         .await
                         .map_err(|_| unavailable())
                 } else {
-                    cloud::refresh_session(&state, &mut session).await
+                    if provider == "claude" {
+                        subscription::check().await
+                    } else {
+                        cloud::refresh_session(&state, &mut session).await
+                    }
                 };
                 let verified = match result {
                     Ok(()) => {
@@ -455,7 +469,11 @@ async fn refresh(
             session.model = session.models[0]["id"].as_str().unwrap().into();
         }
     } else {
-        cloud::refresh_session(&state, &mut session).await?;
+        if provider == "claude" {
+            subscription::check().await?;
+        } else {
+            cloud::refresh_session(&state, &mut session).await?;
+        }
     }
     let mut sessions = state.sessions.lock().await;
     let current = sessions
@@ -568,7 +586,7 @@ async fn execute_tool(name: &str, args: &Value, workspace: &str) -> Value {
         }
     }
 }
-fn tool_metadata(result: &Value) -> Value {
+pub(super) fn tool_metadata(result: &Value) -> Value {
     let mut metadata = result.clone();
     if let Some(object) = metadata.as_object_mut() {
         if object.remove("jpegBase64").is_some() {
@@ -578,7 +596,7 @@ fn tool_metadata(result: &Value) -> Value {
     }
     metadata
 }
-fn tool_image(result: &Value) -> Option<&str> {
+pub(super) fn tool_image(result: &Value) -> Option<&str> {
     result["jpegBase64"].as_str().filter(|image| {
         !image.is_empty()
             && image.len() <= 1_400_000
@@ -722,6 +740,12 @@ async fn generate_chat(
             .as_bool()
             .ok_or_else(|| fail(StatusCode::BAD_REQUEST, "Invalid robot tools setting."))?,
     };
+    if session.provider == "claude" {
+        return subscription::chat(state, session, history, headers.get("x-vulcan-workspace").and_then(|v| v.to_str().ok()).unwrap_or(""), tools_enabled).await;
+    }
+    if session.provider == "openrouter" {
+        return openrouter::chat(state, session, history, headers.get("x-vulcan-workspace").and_then(|v| v.to_str().ok()).unwrap_or(""), tools_enabled).await;
+    }
     if session.provider != "local" {
         return cloud::chat(
             state,

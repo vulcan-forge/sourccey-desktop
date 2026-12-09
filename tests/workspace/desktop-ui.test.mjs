@@ -75,6 +75,19 @@ try {
   await click('Close packages');
   await click('Add AI connection');
   await waitFor(`return document.querySelector('[aria-labelledby="ai-title"]').open;`);
+  assert.equal(await execute(`return document.querySelector('#ai-provider').value;`), 'openrouter');
+  assert.equal(await execute(`return document.querySelector('.provider-connect').disabled;`), true, 'OpenRouter needs a customer key');
+  await execute(`const select=document.querySelector('#ai-provider'); select.value='claude'; select.dispatchEvent(new Event('change',{bubbles:true}));`);
+  await waitFor(`return document.querySelector('[aria-labelledby="ai-title"]').innerText.includes('claude auth login');`);
+  assert.equal(await execute(`return !!document.querySelector('#provider-api-key');`), false, 'Subscription flow does not request a key or token');
+  if (process.env.EXPECT_MISSING_CLAUDE === '1') {
+    await click('Connect Claude Code');
+    await waitFor(`return document.querySelector('[aria-labelledby="ai-title"] [role="alert"]')?.innerText.includes('Install the official Claude Code client');`);
+  }
+  await writeFile(join(tmpdir(), 'sourccey-ai-connections.png'), Buffer.from(await request(`/session/${session}/screenshot`, undefined, 'GET'), 'base64'));
+  await execute(`const select=document.querySelector('#ai-provider'); select.value='chatgpt'; select.dispatchEvent(new Event('change',{bubbles:true}));`);
+  await waitFor(`return document.querySelector('[aria-labelledby="ai-title"]').innerText.includes('approved Sign in with ChatGPT');`);
+  assert.equal(await execute(`return !!document.querySelector('.provider-connect');`), false);
   await click('Close AI connections');
   await click('Close navigation');
   await click('Open robotics');
