@@ -126,7 +126,7 @@ export const RobotListPage = () => {
                             <h2 className="text-base font-semibold text-white">LAN Teleop Connection</h2>
                             <p className="mt-1 text-sm text-slate-300">
                                 Discover a robot on your network or add it directly with its LAN address, then open Manage Robot to calibrate
-                                and teleoperate it. Kiosk keeps the cloud pairing flow, but desktop stays LAN-first.
+                                and teleoperate it.
                             </p>
                             <div className="mt-4 flex flex-wrap items-end justify-between gap-3">
                                 <button

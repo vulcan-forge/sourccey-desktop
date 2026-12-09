@@ -2,23 +2,17 @@
 
 import { AreKeysEqual, localStoragePersistor, queryClient } from '@/hooks/default';
 import type { DehydrateOptions, QueryKey } from '@tanstack/react-query';
-import { ReactQueryDevtools } from '@tanstack/react-query-devtools';
 import { PersistQueryClientProvider } from '@tanstack/react-query-persist-client';
 import React from 'react';
 import { RobotStatusProvider } from '@/context/robot-status-context';
-import { VirtualKeyboardProvider } from '@/context/virtual-keyboard-context';
 import { primeDesktopEnvironmentSettings } from '@/environments/environment';
-import { ACCESS_POINT_PASSWORD_KEY, ACCESS_POINT_SSID_KEY } from '@/hooks/WIFI/access-point.hook';
-import { SAVED_WIFI_SSIDS_KEY } from '@/hooks/WIFI/wifi.hook';
 import { SELECTED_ROBOT_KEY } from '@/hooks/Robot/selected-robot.hook';
 import { SELECTED_MODEL_KEY } from '@/hooks/AI/selected-model.hook';
 import { DESKTOP_EXTRAS_KEY } from '@/hooks/System/setup-desktop-extras.hook';
 import { AUTH_SESSION_KEY } from '@/hooks/Auth/auth-session.hook';
 import { setupProcessShutdownListeners } from '@/utils/logs/control-logs/control-logs';
 
-// SSH password status is now persisted via file system (not React Query)
 const persistQueries: QueryKey[] = [
-    SAVED_WIFI_SSIDS_KEY,
     SELECTED_ROBOT_KEY,
     SELECTED_MODEL_KEY,
     DESKTOP_EXTRAS_KEY,
@@ -39,7 +33,7 @@ const persistOptions = {
 };
 
 const REACT_QUERY_STORAGE_KEY = 'REACT_QUERY_OFFLINE_CACHE';
-const sensitiveQueryKeys: QueryKey[] = [ACCESS_POINT_PASSWORD_KEY, ACCESS_POINT_SSID_KEY];
+const sensitiveQueryKeys: QueryKey[] = [['access-point', 'password'], ['access-point', 'ssid']];
 
 const scrubSensitivePersistedQueries = () => {
     if (typeof window === 'undefined') return;
@@ -74,18 +68,15 @@ export default function Provider({ children }: { children: React.ReactNode }) {
         for (const key of sensitiveQueryKeys) {
             queryClient.removeQueries({ queryKey: key, exact: true });
         }
-        void primeDesktopEnvironmentSettings();
+        void primeDesktopEnvironmentSettings().catch(error => {
+            console.warn("Desktop environment settings could not be loaded:", error);
+        });
         void setupProcessShutdownListeners();
     }, []);
 
     return (
         <PersistQueryClientProvider client={queryClient} persistOptions={persistOptions}>
-            <RobotStatusProvider>
-                <VirtualKeyboardProvider>
-                    {children}
-                    <ReactQueryDevtools initialIsOpen={true} />
-                </VirtualKeyboardProvider>
-            </RobotStatusProvider>
+            <RobotStatusProvider>{children}</RobotStatusProvider>
         </PersistQueryClientProvider>
     );
 }

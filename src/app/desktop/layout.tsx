@@ -1,54 +1,9 @@
-'use client';
-
-import { AppBootScreen } from '@/components/Elements/AppBootScreen';
-import { SideNavbar as DesktopSideNavbar } from '@/components/Layouts/Navbar/Layout/Desktop/SideNavbar';
-import { DesktopTopNavbar } from '@/components/Layouts/Navbar/Layout/Desktop/TopNavbar';
-import { initFrontendLogger } from '@/utils/logs/frontend-logger';
-import { useEffect } from 'react';
-import { usePathname, useRouter } from 'next/navigation';
-import { useAppMode } from '@/hooks/Components/useAppMode.hook';
-import { safeNavigate } from '@/utils/navigation';
-import { getAppModeRedirectPath } from '@/utils/app-mode-route';
-
-export default function AppLayout({ children }: { children: React.ReactNode }) {
-    const pathname = usePathname();
-    const router = useRouter();
-    const { isKioskMode, isLoading: isLoadingAppMode } = useAppMode();
-
-    useEffect(() => {
-        initFrontendLogger();
-    }, []);
-
-    useEffect(() => {
-        if (!isLoadingAppMode && isKioskMode) {
-            const redirectPath = getAppModeRedirectPath(pathname, true) ?? '/kiosk/';
-            safeNavigate(router, redirectPath);
-        }
-    }, [isLoadingAppMode, isKioskMode, pathname, router]);
-
-    if (isLoadingAppMode) {
-        return <AppBootScreen message="Preparing desktop controls..." />;
-    }
-
-    if (!isLoadingAppMode && isKioskMode) {
-        return <AppBootScreen message="Switching to kiosk mode..." />;
-    }
-
-    if (pathname?.startsWith('/desktop/setup') || pathname?.startsWith('/desktop/onboarding')) {
-        return (
-            <>
-                <div className={`bg-slate-850 flex h-screen flex-col overflow-hidden`}>{children}</div>
-            </>
-        );
-    }
-
-    return (
-        <div className={`bg-slate-850 flex h-screen flex-col overflow-hidden`}>
-            <DesktopTopNavbar />
-            <div className="flex min-h-0 flex-1 overflow-hidden">
-                <DesktopSideNavbar />
-                <div className="min-h-0 w-full flex-1 overflow-auto">{children}</div>
-            </div>
-        </div>
-    );
+"use client";
+import { usePathname } from "next/navigation";
+import { SideNavbar } from "@/components/Layouts/Navbar/Layout/Desktop/SideNavbar";
+import { DesktopTopNavbar } from "@/components/Layouts/Navbar/Layout/Desktop/TopNavbar";
+export default function DesktopLayout({ children }: { children: React.ReactNode }) {
+ const path = usePathname().replace(/\/+$/, "");
+ if (["/desktop", "/desktop/home"].includes(path)) return children;
+ return <div className="flex h-screen flex-col overflow-hidden"><DesktopTopNavbar /><div className="flex min-h-0 flex-1"><SideNavbar /><main className="min-w-0 flex-1 overflow-auto">{children}</main></div></div>;
 }

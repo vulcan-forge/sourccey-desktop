@@ -1,0 +1,972 @@
+//! Workspace-scoped robot registry. Mutating tools require the desktop owner token.
+use axum::{
+    extract::{DefaultBodyLimit, Path},
+    http::{HeaderMap, StatusCode},
+    response::{IntoResponse, Response},
+    routing::{delete, get, post},
+    Json, Router,
+};
+use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
+use std::{
+    collections::HashMap,
+    sync::{Mutex, OnceLock},
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
+};
+const TTL: Duration = Duration::from_secs(7 * 86400);
+const ONLINE: Duration = Duration::from_secs(20);
+type Result<T> = std::result::Result<T, (StatusCode, Json<Value>)>;
+#[derive(Clone)]
+struct Access {
+    workspace: String,
+    bridge: Option<String>,
+    admin: bool,
+    created: Instant,
+    tool_budget: Option<std::sync::Arc<std::sync::atomic::AtomicUsize>>,
+}
+struct Bridge {
+    id: String,
+    name: String,
+    last_seen: Option<Instant>,
+    observed_at: Option<u64>,
+    robots: Vec<Value>,
+    logs: Vec<Value>,
+    generation: u64,
+    completed: u64,
+}
+struct Workspace {
+    created: Instant,
+    bridges: HashMap<String, Bridge>,
+}
+struct Pairing {
+    workspace: String,
+    created: Instant,
+}
+#[derive(Default)]
+struct Store {
+    workspaces: HashMap<String, Workspace>,
+    tokens: HashMap<String, Access>,
+    pairings: HashMap<String, Pairing>,
+}
+static STORE: OnceLock<Mutex<Store>> = OnceLock::new();
+fn store() -> std::sync::MutexGuard<'static, Store> {
+    STORE
+        .get_or_init(|| Mutex::new(Store::default()))
+        .lock()
+        .unwrap()
+}
+fn error(code: StatusCode, message: &str) -> (StatusCode, Json<Value>) {
+    (code, Json(json!({"error":message})))
+}
+fn hash(s: &str) -> String {
+    format!("{:x}", Sha256::digest(s.as_bytes()))
+}
+fn secret() -> String {
+    format!(
+        "{}{}",
+        uuid::Uuid::new_v4().simple(),
+        uuid::Uuid::new_v4().simple()
+    )
+}
+fn now() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_secs()
+}
+fn cleanup(s: &mut Store) {
+    s.workspaces.retain(|_, w| w.created.elapsed() < TTL);
+    s.tokens
+        .retain(|_, a| a.created.elapsed() < TTL && s.workspaces.contains_key(&a.workspace));
+    s.pairings.retain(|_, p| {
+        p.created.elapsed() < Duration::from_secs(600) && s.workspaces.contains_key(&p.workspace)
+    });
+}
+fn access(token: &str) -> Result<Access> {
+    let mut s = store();
+    cleanup(&mut s);
+    s.tokens.get(&hash(token)).cloned().ok_or_else(|| {
+        error(
+            StatusCode::UNAUTHORIZED,
+            "Connect a robot workspace or provide a valid access token.",
+        )
+    })
+}
+fn bearer(h: &HeaderMap) -> &str {
+    h.get("authorization")
+        .and_then(|h| h.to_str().ok())
+        .and_then(|s| s.strip_prefix("Bearer "))
+        .unwrap_or("")
+}
+fn owner(h: &HeaderMap) -> Result<Access> {
+    let a = access(bearer(h))?;
+    if !a.admin {
+        return Err(error(
+            StatusCode::FORBIDDEN,
+            "Workspace owner access required.",
+        ));
+    }
+    Ok(a)
+}
+fn reader(h: &HeaderMap) -> Result<Access> {
+    let a = access(bearer(h))?;
+    if a.bridge.is_some() {
+        return Err(error(
+            StatusCode::FORBIDDEN,
+            "Bridge credentials cannot read other devices.",
+        ));
+    }
+    Ok(a)
+}
+fn bridge_access(h: &HeaderMap) -> Result<Access> {
+    let a = access(bearer(h))?;
+    if a.bridge.is_none() {
+        return Err(error(StatusCode::FORBIDDEN, "Bridge credentials required."));
+    }
+    Ok(a)
+}
+fn valid_id(id: &str) -> bool {
+    !id.is_empty()
+        && id.len() <= 128
+        && id
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"-_.".contains(&b))
+}
+fn label(v: &Value, key: &str, max: usize) -> Result<String> {
+    let s = v[key]
+        .as_str()
+        .filter(|s| !s.trim().is_empty() && s.len() <= max && !s.chars().any(char::is_control))
+        .ok_or_else(|| error(StatusCode::BAD_REQUEST, "Invalid name or device metadata."))?;
+    Ok(s.trim().into())
+}
+fn online(b: &Bridge) -> bool {
+    b.last_seen.is_some_and(|t| t.elapsed() < ONLINE)
+}
+fn summary(b: &Bridge) -> Value {
+    json!({"id":b.id,"name":b.name,"online":online(b),"observedAt":b.observed_at,"robotCount":if online(b){b.robots.len()}else{0},"scanGeneration":b.generation,"completedGeneration":b.completed})
+}
+fn bridges(a: &Access) -> Value {
+    let s = store();
+    let list = s
+        .workspaces
+        .get(&a.workspace)
+        .map(|w| {
+            let mut v: Vec<_> = w.bridges.values().map(summary).collect();
+            v.sort_by(|a, b| a["id"].as_str().cmp(&b["id"].as_str()));
+            v
+        })
+        .unwrap_or_default();
+    json!({"bridges":list})
+}
+fn robot_list(a: &Access, bridge: Option<&str>) -> Value {
+    let s = store();
+    let mut list = vec![];
+    if let Some(w) = s.workspaces.get(&a.workspace) {
+        for b in w
+            .bridges
+            .values()
+            .filter(|b| online(b) && bridge.is_none_or(|id| b.id == id))
+        {
+            list.extend(b.robots.clone());
+        }
+    }
+    json!({"robots":list,"simulator":false})
+}
+pub fn browser_robots(token: &str) -> Value {
+    access(token)
+        .ok()
+        .filter(|a| a.admin)
+        .map(|a| robot_list(&a, None)["robots"].clone())
+        .unwrap_or_else(|| json!([]))
+}
+pub fn browser_allowed(token: &str) -> bool {
+    access(token).is_ok_and(|a| a.admin)
+}
+
+// A native client receives a separate in-memory credential, revoked when its
+// request finishes or is cancelled. The desktop owner's token stays in Rust.
+pub(super) struct ToolSession {
+    pub token: String,
+}
+impl Drop for ToolSession {
+    fn drop(&mut self) { store().tokens.remove(&hash(&self.token)); }
+}
+pub(super) fn client_session(owner_token: &str) -> Result<ToolSession> {
+    let mut a = access(owner_token)?;
+    if !a.admin || a.bridge.is_some() { return Err(error(StatusCode::FORBIDDEN,"Desktop owner access required.")); }
+    let token = secret();
+    a.tool_budget = Some(std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(12)));
+    store().tokens.insert(hash(&token), a);
+    Ok(ToolSession { token })
+}
+
+fn mcp_tool_result(value: Value) -> Value {
+    let metadata = super::ai::tool_metadata(&value);
+    let mut content=vec![json!({"type":"text","text":metadata.to_string()})];
+    if let Some(data)=super::ai::tool_image(&value) {
+        content.push(json!({"type":"image","mimeType":"image/jpeg","data":data}));
+    }
+    json!({"content":content,"structuredContent":metadata,"isError":value.get("error").is_some()})
+}
+fn bridge_tools() -> Value {
+    json!([
+     {"name":"list_bridges","description":"List paired local bridges and whether their heartbeat is recent.","inputSchema":{"type":"object","properties":{},"additionalProperties":false}},
+     {"name":"discover_robots","description":"Request fresh discovery on paired online bridges. Results identify pending scans and never invent robots.","inputSchema":{"type":"object","properties":{"bridge_id":{"type":"string"}},"additionalProperties":false}},
+     {"name":"get_robot_status","description":"Read a robot's reported telemetry and bridge freshness. Does not move hardware.","inputSchema":{"type":"object","properties":{"robot_id":{"type":"string"}},"required":["robot_id"],"additionalProperties":false}},
+     {"name":"get_robot_logs","description":"Read bounded bridge discovery diagnostics for a robot, excluding credentials and host log files.","inputSchema":{"type":"object","properties":{"robot_id":{"type":"string"}},"required":["robot_id"],"additionalProperties":false}}
+    ])
+}
+pub fn tools() -> Value {
+    let mut definitions = bridge_tools().as_array().cloned().unwrap_or_default();
+    definitions.extend(
+        super::execution::tools(false)
+            .into_iter()
+            .filter(|t| t["annotations"]["readOnlyHint"] == true),
+    );
+    json!(definitions)
+}
+pub async fn owner_tools() -> Value {
+    let mut definitions = bridge_tools().as_array().cloned().unwrap_or_default();
+    definitions.extend(super::execution::tools(
+        super::execution::lerobot_installed().await,
+    ));
+    json!(definitions)
+}
+fn robot_for_access(a: &Access, id: &str) -> Result<Value> {
+    let s = store();
+    s.workspaces
+        .get(&a.workspace)
+        .and_then(|w| {
+            w.bridges
+                .values()
+                .flat_map(|b| b.robots.iter())
+                .find(|r| r["id"] == id)
+        })
+        .cloned()
+        .ok_or_else(|| error(StatusCode::NOT_FOUND, "Robot not found in this workspace."))
+}
+async fn robot_tool(h: HeaderMap, Json(body): Json<Value>) -> Result<Json<Value>> {
+    let a = owner(&h)?;
+    let name = body["name"]
+        .as_str()
+        .ok_or_else(|| error(StatusCode::BAD_REQUEST, "Tool name is required"))?;
+    let args = body.get("arguments").cloned().unwrap_or_else(|| json!({}));
+    Ok(Json(run_tool_with_transport(&a, name, &args, Some(bearer(&h))).await?))
+}
+async fn run_tool(a: &Access, name: &str, args: &Value) -> Result<Value> {
+    run_tool_with_transport(a,name,args,None).await
+}
+async fn run_tool_with_transport(a: &Access, name: &str, args: &Value, native_token: Option<&str>) -> Result<Value> {
+    if let Some(budget) = &a.tool_budget {
+        if budget.fetch_update(std::sync::atomic::Ordering::SeqCst,std::sync::atomic::Ordering::SeqCst,|n|n.checked_sub(1)).is_err() {
+            return Err(error(StatusCode::TOO_MANY_REQUESTS,"This client response reached its robot tool-call limit."));
+        }
+    }
+    if !args.is_object() {
+        return Err(error(
+            StatusCode::BAD_REQUEST,
+            "Tool arguments must be an object.",
+        ));
+    }
+    if super::execution::is_tool(name) {
+        if !a.admin
+            && (super::execution::is_mutating(name) || super::execution::requires_lerobot(name))
+        {
+            return Err(error(StatusCode::FORBIDDEN,"Robot execution requires the desktop owner's session. This agent token is read-only."));
+        }
+        let id = args["robot_id"]
+            .as_str()
+            .ok_or_else(|| error(StatusCode::BAD_REQUEST, "robot_id is required"))?;
+        let robot = robot_for_access(a, id)?;
+        return super::execution::execute(&robot, name, args)
+            .await
+            .map_err(|message| error(StatusCode::BAD_REQUEST, &message));
+    }
+    let allowed: &[&str] = match name {
+        "list_bridges" => &[],
+        "discover_robots" => &["bridge_id"],
+        "get_robot_status" | "get_robot_logs" => &["robot_id"],
+        _ => {
+            return Err(error(
+                StatusCode::BAD_REQUEST,
+                "Unknown or forbidden robot tool.",
+            ));
+        }
+    };
+    if args
+        .as_object()
+        .unwrap()
+        .keys()
+        .any(|k| !allowed.contains(&k.as_str()))
+    {
+        return Err(error(StatusCode::BAD_REQUEST, "Unexpected tool argument."));
+    }
+    match name {
+        "list_bridges" => Ok(bridges(a)),
+        "discover_robots" => {
+            if a.admin {
+                if let Some(token)=native_token { let _=super::scan_lan(token).await; }
+            }
+            let selected = if let Some(v) = args.get("bridge_id") {
+                Some(
+                    v.as_str()
+                        .ok_or_else(|| error(StatusCode::BAD_REQUEST, "Invalid bridge ID."))?,
+                )
+            } else {
+                None
+            };
+            let requested: Vec<(String, u64)> = {
+                let mut s = store();
+                let w = s
+                    .workspaces
+                    .get_mut(&a.workspace)
+                    .ok_or_else(|| error(StatusCode::UNAUTHORIZED, "Workspace expired."))?;
+                if selected.is_some_and(|id| !w.bridges.contains_key(id)) {
+                    return Err(error(StatusCode::NOT_FOUND, "Bridge not found."));
+                }
+                w.bridges
+                    .values_mut()
+                    .filter(|b| {
+                        b.id != "desktop-lan" && online(b) && selected.is_none_or(|id| b.id == id)
+                    })
+                    .map(|b| {
+                        b.generation += 1;
+                        (b.id.clone(), b.generation)
+                    })
+                    .collect()
+            };
+            for _ in 0..40 {
+                let complete = {
+                    let s = store();
+                    s.workspaces.get(&a.workspace).is_none_or(|w| {
+                        requested.iter().all(|(id, g)| {
+                            w.bridges
+                                .get(id)
+                                .is_none_or(|b| !online(b) || b.completed >= *g)
+                        })
+                    })
+                };
+                if complete {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(200)).await;
+            }
+            let mut result = robot_list(a, selected);
+            result["bridges"] = bridges(a)["bridges"].clone();
+            result["scan"] = json!({"status":if requested.is_empty(){"no_online_bridges"}else{let s=store();if s.workspaces.get(&a.workspace).is_some_and(|w|requested.iter().all(|(id,g)|w.bridges.get(id).is_some_and(|b|b.completed>=*g))){"complete"}else{"pending"}}});
+            Ok(result)
+        }
+        "get_robot_status" | "get_robot_logs" => {
+            let id = args["robot_id"]
+                .as_str()
+                .ok_or_else(|| error(StatusCode::BAD_REQUEST, "robot_id is required."))?;
+            let s = store();
+            let w = s
+                .workspaces
+                .get(&a.workspace)
+                .ok_or_else(|| error(StatusCode::UNAUTHORIZED, "Workspace expired."))?;
+            for b in w.bridges.values() {
+                if let Some(r) = b.robots.iter().find(|r| r["id"] == id) {
+                    return Ok(if name == "get_robot_logs" {
+                        json!({"robotId":id,"bridgeId":b.id,"logs":b.logs})
+                    } else {
+                        json!({"robot":r,"bridgeId":b.id,"online":online(b),"observedAt":b.observed_at,"simulator":false})
+                    });
+                }
+            }
+            Err(error(
+                StatusCode::NOT_FOUND,
+                "Robot not found in this workspace.",
+            ))
+        }
+        _ => unreachable!(),
+    }
+}
+pub async fn browser_tool(token: &str, name: &str, args: &Value) -> Value {
+    match access(token) {
+        Ok(a) if a.admin => match run_tool_with_transport(&a, name, args, Some(token)).await {
+            Ok(v) => v,
+            Err((_, e)) => e.0,
+        },
+        _ => json!({"error":"Pair a local bridge in Robot connections first."}),
+    }
+}
+async fn new_workspace() -> Result<Json<Value>> {
+    let mut s = store();
+    cleanup(&mut s);
+    if s.workspaces.len() >= 256 {
+        return Err(error(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "Workspace capacity reached.",
+        ));
+    }
+    let id = uuid::Uuid::new_v4().to_string();
+    let token = secret();
+    s.workspaces.insert(
+        id.clone(),
+        Workspace {
+            created: Instant::now(),
+            bridges: HashMap::new(),
+        },
+    );
+    s.tokens.insert(
+        hash(&token),
+        Access {
+            workspace: id,
+            bridge: None,
+            admin: true,
+            tool_budget: None,
+            created: Instant::now(),
+        },
+    );
+    Ok(Json(json!({"token":token,"expiresIn":TTL.as_secs()})))
+}
+async fn session(h: HeaderMap) -> Result<Json<Value>> {
+    let a = owner(&h)?;
+    let mut v = bridges(&a);
+    v["workspaceId"] = json!(a.workspace);
+    v["expiresIn"] = json!(TTL.as_secs().saturating_sub(a.created.elapsed().as_secs()));
+    Ok(Json(v))
+}
+async fn pair_code(h: HeaderMap) -> Result<Json<Value>> {
+    let a = owner(&h)?;
+    let code = uuid::Uuid::new_v4().simple().to_string();
+    let mut s = store();
+    s.pairings.retain(|_, p| p.workspace != a.workspace);
+    s.pairings.insert(
+        hash(&code),
+        Pairing {
+            workspace: a.workspace,
+            created: Instant::now(),
+        },
+    );
+    Ok(Json(json!({"code":code,"expiresIn":600})))
+}
+async fn agent_token(h: HeaderMap) -> Result<Json<Value>> {
+    let a = owner(&h)?;
+    let token = secret();
+    let id = uuid::Uuid::new_v4().to_string();
+    let mut s = store();
+    if s.tokens
+        .values()
+        .filter(|t| t.workspace == a.workspace && !t.admin && t.bridge.is_none())
+        .count()
+        >= 16
+    {
+        return Err(error(
+            StatusCode::CONFLICT,
+            "Agent token limit reached. Revoke tokens first.",
+        ));
+    }
+    s.tokens.insert(
+        hash(&token),
+        Access {
+            workspace: a.workspace,
+            bridge: None,
+            admin: false,
+            tool_budget: None,
+            created: Instant::now(),
+        },
+    );
+    Ok(Json(
+        json!({"token":token,"id":id,"scope":"robots:read","expiresIn":TTL.as_secs()}),
+    ))
+}
+async fn revoke_agents(h: HeaderMap) -> Result<Json<Value>> {
+    let a = owner(&h)?;
+    store()
+        .tokens
+        .retain(|_, t| t.workspace != a.workspace || t.admin || t.bridge.is_some());
+    Ok(Json(json!({"revoked":true})))
+}
+async fn unpair(h: HeaderMap, Path(id): Path<String>) -> Result<Json<Value>> {
+    let a = owner(&h)?;
+    let mut s = store();
+    let w = s
+        .workspaces
+        .get_mut(&a.workspace)
+        .ok_or_else(|| error(StatusCode::UNAUTHORIZED, "Workspace expired."))?;
+    if w.bridges.remove(&id).is_none() {
+        return Err(error(StatusCode::NOT_FOUND, "Bridge not found."));
+    }
+    s.tokens
+        .retain(|_, t| t.workspace != a.workspace || t.bridge.as_deref() != Some(&id));
+    Ok(Json(json!({"unpaired":true})))
+}
+async fn pair(Json(v): Json<Value>) -> Result<Json<Value>> {
+    let name = label(&v, "name", 80)?;
+    let code = v["code"].as_str().unwrap_or("");
+    let mut s = store();
+    cleanup(&mut s);
+    let p = s.pairings.get(&hash(code)).ok_or_else(|| {
+        error(
+            StatusCode::UNAUTHORIZED,
+            "Pairing code is invalid or expired.",
+        )
+    })?;
+    let workspace = p.workspace.clone();
+    let w = s.workspaces.get_mut(&workspace).unwrap();
+    if w.bridges.len() >= 16 {
+        return Err(error(StatusCode::CONFLICT, "Bridge limit reached."));
+    }
+    let id = uuid::Uuid::new_v4().to_string();
+    w.bridges.insert(
+        id.clone(),
+        Bridge {
+            id: id.clone(),
+            name,
+            last_seen: None,
+            observed_at: None,
+            robots: vec![],
+            logs: vec![],
+            generation: 1,
+            completed: 0,
+        },
+    );
+    s.pairings.remove(&hash(code));
+    let token = secret();
+    s.tokens.insert(
+        hash(&token),
+        Access {
+            workspace,
+            bridge: Some(id.clone()),
+            admin: false,
+            tool_budget: None,
+            created: Instant::now(),
+        },
+    );
+    Ok(Json(
+        json!({"bridgeId":id,"token":token,"expiresIn":TTL.as_secs()}),
+    ))
+}
+async fn task(h: HeaderMap) -> Result<Json<Value>> {
+    let a = bridge_access(&h)?;
+    let s = store();
+    let b = s
+        .workspaces
+        .get(&a.workspace)
+        .and_then(|w| w.bridges.get(a.bridge.as_ref().unwrap()))
+        .ok_or_else(|| error(StatusCode::UNAUTHORIZED, "Bridge was revoked."))?;
+    Ok(Json(
+        json!({"bridgeId":b.id,"scanGeneration":b.generation,"pollIntervalMs":2000}),
+    ))
+}
+async fn report(h: HeaderMap, Json(v): Json<Value>) -> Result<Json<Value>> {
+    let a = bridge_access(&h)?;
+    let list = v["robots"]
+        .as_array()
+        .filter(|v| v.len() <= 32)
+        .ok_or_else(|| error(StatusCode::BAD_REQUEST, "Report at most 32 robots."))?;
+    let bridge = a.bridge.as_ref().unwrap();
+    let mut robots = vec![];
+    for r in list {
+        let local = r["id"]
+            .as_str()
+            .filter(|id| valid_id(id))
+            .ok_or_else(|| error(StatusCode::BAD_REQUEST, "Invalid local robot ID."))?;
+        let name = label(r, "name", 80)?;
+        let model = label(r, "model", 120)?;
+        let mut robot = json!({"id":format!("{bridge}:{local}"),"localId":local,"bridgeId":bridge,"name":name,"model":model,"readOnly":true});
+        for (key, min, max) in [
+            ("battery", 0., 100.),
+            ("latency", 0., 60000.),
+            ("temperature", -100., 300.),
+            ("signal", 0., 100.),
+        ] {
+            let value = &r[key];
+            if !value.is_null() && !value.as_f64().is_some_and(|n| n >= min && n <= max) {
+                return Err(error(StatusCode::BAD_REQUEST, "Invalid telemetry value."));
+            }
+            robot[key] = value.clone();
+        }
+        robots.push(robot);
+    }
+    let logs = v["logs"]
+        .as_array()
+        .filter(|v| v.len() <= 30)
+        .map(|v| {
+            v.iter()
+                .map(|e| {
+                    let message = e["message"]
+                        .as_str()
+                        .unwrap_or("")
+                        .chars()
+                        .take(300)
+                        .collect::<String>();
+                    json!({"at":now(),"message":message})
+                })
+                .collect::<Vec<_>>()
+        })
+        .unwrap_or_default();
+    let generation = v["completedGeneration"].as_u64().unwrap_or(0);
+    let mut s = store();
+    let b = s
+        .workspaces
+        .get_mut(&a.workspace)
+        .and_then(|w| w.bridges.get_mut(bridge))
+        .ok_or_else(|| error(StatusCode::UNAUTHORIZED, "Bridge was revoked."))?;
+    if generation > b.generation {
+        return Err(error(StatusCode::BAD_REQUEST, "Unknown scan generation."));
+    }
+    b.last_seen = Some(Instant::now());
+    b.observed_at = Some(now());
+    b.robots = robots;
+    b.logs = logs;
+    b.completed = b.completed.max(generation);
+    Ok(Json(summary(b)))
+}
+async fn list_bridges(h: HeaderMap) -> Result<Json<Value>> {
+    Ok(Json(bridges(&reader(&h)?)))
+}
+async fn list_robots(h: HeaderMap) -> Result<Json<Value>> {
+    Ok(Json(robot_list(&reader(&h)?, None)))
+}
+async fn discover(h: HeaderMap, Path(id): Path<String>) -> Result<Json<Value>> {
+    Ok(Json(
+        run_tool(&reader(&h)?, "discover_robots", &json!({"bridge_id":id})).await?,
+    ))
+}
+async fn status(h: HeaderMap, Path(id): Path<String>) -> Result<Json<Value>> {
+    Ok(Json(
+        run_tool(&reader(&h)?, "get_robot_status", &json!({"robot_id":id})).await?,
+    ))
+}
+async fn logs(h: HeaderMap, Path(id): Path<String>) -> Result<Json<Value>> {
+    Ok(Json(
+        run_tool(&reader(&h)?, "get_robot_logs", &json!({"robot_id":id})).await?,
+    ))
+}
+async fn mcp(h: HeaderMap, body: axum::body::Bytes) -> Response {
+    let v: Value = match serde_json::from_slice(&body) {
+        Ok(v) => v,
+        Err(_) => return (
+            StatusCode::BAD_REQUEST,
+            Json(
+                json!({"jsonrpc":"2.0","id":null,"error":{"code":-32700,"message":"Parse error"}}),
+            ),
+        )
+            .into_response(),
+    };
+    let a = match reader(&h) {
+        Ok(a) => a,
+        Err(e) => return e.into_response(),
+    };
+    if let Some(origin) = h.get("origin") {
+        let expected = std::env::var("VULCAN_MCP_ORIGIN")
+            .or_else(|_| std::env::var("VULCAN_WEB_ORIGIN"))
+            .unwrap_or_else(|_| "http://localhost:3000".into());
+        if origin.to_str().ok() != Some(expected.as_str()) {
+            return error(StatusCode::FORBIDDEN, "Origin not allowed.").into_response();
+        }
+    }
+    let id = v.get("id").cloned().unwrap_or(Value::Null);
+    let rpc_error = |code: i32, message: &str| {
+        Json(json!({"jsonrpc":"2.0","id":id,"error":{"code":code,"message":message}}))
+            .into_response()
+    };
+    if !v.is_object()
+        || v["jsonrpc"] != "2.0"
+        || !v["method"].is_string()
+        || (!id.is_null() && !id.is_string() && !id.is_i64() && !id.is_u64())
+    {
+        return rpc_error(-32600, "Invalid Request");
+    }
+    if id.is_null() {
+        return StatusCode::ACCEPTED.into_response();
+    }
+    if h.get("mcp-protocol-version")
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(|v| !["2025-11-25", "2025-06-18", "2025-03-26"].contains(&v))
+    {
+        return error(StatusCode::BAD_REQUEST, "Unsupported MCP protocol version.").into_response();
+    }
+    let result = match v["method"].as_str().unwrap() {
+        "initialize"
+            if !v["params"]["protocolVersion"].is_string()
+                || !v["params"]["clientInfo"]["name"].is_string() =>
+        {
+            return rpc_error(-32602, "Invalid initialization parameters");
+        }
+        "initialize" => {
+            json!({"protocolVersion":"2025-11-25","capabilities":{"tools":{}},"serverInfo":{"name":"vulcan-robotics","version":env!("CARGO_PKG_VERSION")},"instructions":"Robot observations and bounded execution tools. Execution requires an owner session, fresh observations, advertised capabilities, and installed packages where applicable."})
+        }
+        "ping" => json!({}),
+        "tools/list" => {
+            let mut definitions = if a.admin {
+                owner_tools().await
+            } else {
+                tools()
+            };
+            for t in definitions.as_array_mut().unwrap() {
+                if t.get("annotations").is_none() {
+                    t["annotations"] =
+                        json!({"readOnlyHint":true,"destructiveHint":false,"openWorldHint":false});
+                }
+            }
+            json!({"tools":definitions})
+        }
+        "tools/call" => {
+            let name = v["params"]["name"].as_str().unwrap_or("");
+            let args = v["params"]
+                .get("arguments")
+                .cloned()
+                .unwrap_or_else(|| json!({}));
+            match run_tool_with_transport(&a, name, &args, Some(bearer(&h))).await {
+                Ok(value) => {
+                    mcp_tool_result(value)
+                }
+                Err((_, e)) => {
+                    json!({"content":[{"type":"text","text":e.0.to_string()}],"isError":true})
+                }
+            }
+        }
+        _ => return rpc_error(-32601, "Method not found"),
+    };
+    (
+        [("cache-control", "no-store")],
+        Json(json!({"jsonrpc":"2.0","id":id,"result":result})),
+    )
+        .into_response()
+}
+pub fn router() -> Router {
+    Router::new()
+        .route("/registry/workspaces", post(new_workspace))
+        .route("/registry/session", get(session))
+        .route("/registry/tool", post(robot_tool))
+        .route("/registry/pairing", post(pair_code))
+        .route("/registry/tokens", post(agent_token).delete(revoke_agents))
+        .route("/registry/bridges/{id}", delete(unpair))
+        .route("/api/v1/bridges", get(list_bridges))
+        .route("/api/v1/bridges/{id}/discover", post(discover))
+        .route("/api/v1/robots", get(list_robots))
+        .route("/api/v1/robots/{id}", get(status))
+        .route("/api/v1/robots/{id}/logs", get(logs))
+        .route("/api/v1/bridge/pair", post(pair))
+        .route("/api/v1/bridge/task", get(task))
+        .route("/api/v1/bridge/report", post(report))
+        .route("/mcp", post(mcp))
+        .layer(DefaultBodyLimit::max(65536))
+        .layer(axum::middleware::map_response(
+            |mut response: Response| async move {
+                response.headers_mut().insert(
+                    "cache-control",
+                    axum::http::HeaderValue::from_static("no-store"),
+                );
+                if response.status() == StatusCode::UNAUTHORIZED {
+                    response.headers_mut().insert(
+                        "www-authenticate",
+                        axum::http::HeaderValue::from_static("Bearer realm=\"vulcan-robots\""),
+                    );
+                }
+                response
+            },
+        ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn camera_mcp_results_use_image_blocks_instead_of_base64_text() {
+        let result=mcp_tool_result(json!({"camera":"front","jpegBase64":"YWJjZA=="}));
+        assert!(result["structuredContent"].get("jpegBase64").is_none());
+        assert!(!result["content"][0]["text"].as_str().unwrap().contains("YWJjZA=="));
+        assert_eq!(result["content"][1]["type"],"image");
+        assert_eq!(result["content"][1]["data"],"YWJjZA==");
+    }
+    #[tokio::test]
+    async fn native_client_credentials_are_bounded_and_revoked_on_drop() {
+        let root=new_workspace().await.unwrap().0["token"].as_str().unwrap().to_owned();
+        let lease=client_session(&root).unwrap();
+        let token=lease.token.clone();
+        let a=access(&token).unwrap();
+        for _ in 0..12 {let _=run_tool(&a,"get_robot_status",&json!({"robot_id":"missing"})).await;}
+        assert_eq!(run_tool(&a,"get_robot_status",&json!({"robot_id":"missing"})).await.unwrap_err().0,StatusCode::TOO_MANY_REQUESTS);
+        drop(lease);
+        assert!(access(&token).is_err());
+        assert!(access(&root).is_ok());
+        assert!(client_session("not-owner").is_err());
+    }
+    fn auth(token: &str) -> HeaderMap {
+        let mut h = HeaderMap::new();
+        h.insert("authorization", format!("Bearer {token}").parse().unwrap());
+        h
+    }
+    #[tokio::test]
+    async fn expired_bridges_and_pairings_never_appear_online() {
+        let root = new_workspace().await.unwrap().0["token"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        let owner = access(&root).unwrap();
+        let code = pair_code(auth(&root)).await.unwrap().0["code"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        let paired = pair(Json(json!({"code":code,"name":"Offline test bridge"})))
+            .await
+            .unwrap()
+            .0;
+        let token = paired["token"].as_str().unwrap();
+        let bridge = paired["bridgeId"].as_str().unwrap();
+        let _ = report(auth(token),Json(json!({"completedGeneration":1,"robots":[{"id":"one","name":"One","model":"Test","battery":null}]}))).await.unwrap();
+        assert_eq!(
+            robot_list(&owner, None)["robots"].as_array().unwrap().len(),
+            1
+        );
+        {
+            let mut s = store();
+            s.workspaces
+                .get_mut(&owner.workspace)
+                .unwrap()
+                .bridges
+                .get_mut(bridge)
+                .unwrap()
+                .last_seen = Some(Instant::now() - ONLINE - Duration::from_secs(1));
+        }
+        assert_eq!(robot_list(&owner, None)["robots"], json!([]));
+        let status = run_tool(
+            &owner,
+            "get_robot_status",
+            &json!({"robot_id":format!("{bridge}:one")}),
+        )
+        .await
+        .unwrap();
+        assert_eq!(status["online"], false);
+        let code = pair_code(auth(&root)).await.unwrap().0["code"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        {
+            let mut s = store();
+            s.pairings.get_mut(&hash(&code)).unwrap().created =
+                Instant::now() - Duration::from_secs(601);
+        }
+        assert!(pair(Json(json!({"code":code,"name":"Expired"})))
+            .await
+            .is_err());
+        {
+            let mut s = store();
+            s.workspaces.get_mut(&owner.workspace).unwrap().created =
+                Instant::now() - TTL - Duration::from_secs(1);
+        }
+        assert!(!browser_allowed(&root));
+        assert!(access(token).is_err());
+    }
+}
+
+/// Observations from the desktop's UDP discovery client. No robot host runs here.
+pub fn update_desktop_lan(token: &str, robots: Vec<Value>) {
+    let Ok(access) = access(token) else {
+        return;
+    };
+    let mut s = store();
+    if let Some(workspace) = s.workspaces.get_mut(&access.workspace) {
+        workspace.bridges.insert(
+            "desktop-lan".into(),
+            Bridge {
+                id: "desktop-lan".into(),
+                name: "This desktop · LAN".into(),
+                last_seen: Some(Instant::now()),
+                observed_at: Some(now()),
+                robots,
+                logs: vec![],
+                generation: 0,
+                completed: 0,
+            },
+        );
+    }
+}
+
+/// Only a fresh native packet can refresh the built-in LAN bridge's liveness.
+pub fn update_native_observation(id: &str, connection: &Value) {
+    let fresh = connection["status"] == "connected"
+        && connection["observationAgeSeconds"]
+            .as_f64()
+            .is_some_and(|age| age < 1.0);
+    let mut s = store();
+    for workspace in s.workspaces.values_mut() {
+        if let Some(bridge) = workspace.bridges.get_mut("desktop-lan") {
+            if let Some(robot) = bridge.robots.iter_mut().find(|r| r["id"] == id) {
+                robot["connection"] = connection.clone();
+                if fresh {
+                    bridge.last_seen = Some(Instant::now());
+                    bridge.observed_at = Some(now());
+                    let telemetry = &connection["observation"]["telemetry"];
+                    if let Some(battery) = telemetry["battery"]["state_of_charge"].as_f64() {
+                        robot["battery"] = json!(battery);
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod execution_tests {
+    use super::*;
+    #[tokio::test]
+    async fn execution_is_scoped_to_the_owner_and_the_workspace_robot() {
+        let created = new_workspace().await.unwrap().0;
+        let token = created["token"].as_str().unwrap();
+        let id = format!("test-{}", uuid::Uuid::new_v4());
+        update_desktop_lan(
+            token,
+            vec![
+                json!({"id":id,"name":"Test robot","model":"Sourccey","ipAddress":"192.168.1.20","bridgeId":"desktop-lan","battery":null,"latency":null,"temperature":null,"signal":null}),
+            ],
+        );
+        let owner = access(token).unwrap();
+        let reader = Access {
+            admin: false,
+            ..owner.clone()
+        };
+        let rejected = run_tool(
+            &reader,
+            "drive_robot",
+            &json!({"robot_id":id,"direction":"forward"}),
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(rejected.0, StatusCode::FORBIDDEN);
+        let other = new_workspace().await.unwrap().0;
+        let outsider = access(other["token"].as_str().unwrap()).unwrap();
+        assert_eq!(
+            run_tool(&outsider, "get_robot_observations", &json!({"robot_id":id}))
+                .await
+                .unwrap_err()
+                .0,
+            StatusCode::NOT_FOUND
+        );
+        let observations = run_tool(&reader, "get_robot_observations", &json!({"robot_id":id}))
+            .await
+            .unwrap();
+        assert_eq!(observations["lerobotInstalled"], false);
+        assert_eq!(observations["reportedRobot"]["name"], "Test robot");
+        assert!(run_tool(
+            &owner,
+            "start_lerobot_policy",
+            &json!({"robot_id":id,"model_path":"test/model","task":"fold"})
+        )
+        .await
+        .unwrap_err()
+        .1
+         .0["error"]
+            .as_str()
+            .unwrap()
+            .contains("Install the LeRobot"));
+        let actions = run_tool(&reader, "get_robot_actions", &json!({"robot_id":id}))
+            .await
+            .unwrap();
+        assert!(actions["actions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|a| a["status"] == "failed"));
+        assert!(tools()
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|t| t["name"] != "drive_robot"));
+    }
+}

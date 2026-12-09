@@ -1,6 +1,6 @@
 'use client';
 
-import { TemperatureModal } from '@/components/Elements/Modals/KioskRobotModals/TemperatureModal';
+import { TemperatureModal } from '@/components/Elements/Modals/RobotTelemetryModals/TemperatureModal';
 import type { ThermalData } from '@/hooks/System/system-info.hook';
 import { useState } from 'react';
 import { FaThermometerHalf } from 'react-icons/fa';

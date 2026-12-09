@@ -274,25 +274,6 @@ impl LocalSetupService {
         "https://api.github.com/repos/vulcan-forge/lerobot-vulcan/tags?per_page=100";
     const LEROBOT_TAG_CACHE_TTL: Duration = Duration::from_secs(300);
     const UV_VENV_PYTHON_VERSION: &str = "3.12";
-    #[allow(dead_code)]
-    pub fn maybe_start(app_handle: AppHandle, kiosk: bool) {
-        if kiosk || BuildService::is_dev_mode() {
-            return;
-        }
-
-        std::thread::spawn(move || {
-            if let Err(e) = Self::ensure_installed(&app_handle, None, true, None) {
-                eprintln!("[setup] {}", e);
-                app_handle
-                    .dialog()
-                    .message(format!("Sourccey setup failed.\n\n{}", e))
-                    .title("Setup Failed")
-                    .kind(MessageDialogKind::Error)
-                    .show(|_| {});
-            }
-        });
-    }
-
     pub fn check_status(app_handle: &AppHandle) -> Result<SetupStatus, String> {
         let app_data_dir = app_handle
             .path()

@@ -1,4 +1,3 @@
-use crate::services::directory::path_constants;
 use crate::services::environment::build_service::BuildService;
 use lazy_static::lazy_static;
 use std::path::PathBuf;
@@ -84,12 +83,6 @@ impl DirectoryService {
                     return Ok(env_path);
                 }
             }
-        }
-
-        let default_root = path_constants::get_project_root();
-        tried.push(default_root.to_string_lossy().to_string());
-        if Self::is_valid_project_root(&default_root) {
-            return Ok(default_root);
         }
 
         Err(format!(

@@ -23,7 +23,42 @@ pub fn init_managed_processes() -> ManagedRemoteProcesses {
     Arc::new(Mutex::new(HashMap::new()))
 }
 
+/// Stop is synchronous and checked before the operation can release its controller slot.
+pub fn stop_managed_process(
+    app: &AppHandle,
+    db: DatabaseConnection,
+    processes: &ManagedRemoteProcesses,
+    nickname: &str,
+) -> Result<(), String> {
+    let process = {
+        processes
+            .lock()
+            .map_err(|_| "Robot process state is unavailable")?
+            .remove(nickname)
+    };
+    if let Some((child, shutdown, log_id)) = process {
+        let pid = child.pid();
+        if let Err(error) =
+            crate::services::process::process_service::ProcessService::kill_process_tree(app, pid)
+        {
+            processes
+                .lock()
+                .map_err(|_| "Robot process state is unavailable")?
+                .insert(nickname.into(), (child, shutdown, log_id));
+            return Err(error);
+        }
+        shutdown.store(true, std::sync::atomic::Ordering::Relaxed);
+        crate::services::process::process_service::ProcessService::on_process_shutdown(
+            app, pid, db, log_id,
+        );
+    }
+    Ok(())
+}
+
 pub fn resolve_uv_runtime(app_handle: &AppHandle) -> Result<RemoteCommandRuntime, String> {
+    if !LocalSetupService::check_status(app_handle)?.installed {
+        return Err("Install the LeRobot package before starting robot operations.".into());
+    }
     let lerobot_dir = DirectoryService::get_lerobot_vulcan_dir()?;
     if !lerobot_dir.exists() {
         return Err(format!(

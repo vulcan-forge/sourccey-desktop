@@ -1,11 +1,36 @@
-use crate::modules::control::controllers::kiosk_control::kiosk_host_controller::ThermalData;
-use crate::modules::status::services::battery::battery_service::BatteryData;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::io::ErrorKind;
 use std::net::{IpAddr, Ipv4Addr, UdpSocket};
 use std::process::Command;
 use std::time::{Duration, Instant};
+
+#[derive(Debug, Clone, Deserialize, Serialize, PartialEq)]
+pub struct ThermalData {
+    pub temperature_celsius: Option<f64>,
+    pub status: String,
+    pub fan_speed_rpm: Option<u32>,
+    pub fan_running: Option<bool>,
+    pub cooling_state: Option<u32>,
+    pub cooling_max_state: Option<u32>,
+    pub source: Option<String>,
+}
+
+#[derive(Debug, Serialize, Deserialize, Default, Clone, PartialEq)]
+pub struct BatteryData {
+    pub voltage: f64,
+    #[serde(default)]
+    pub current_a: f64,
+    #[serde(default)]
+    pub remaining_capacity_ah: f64,
+    #[serde(default)]
+    pub max_capacity_ah: f64,
+    pub state_of_charge: i32,
+    #[serde(default)]
+    pub max_error: i32,
+    #[serde(default)]
+    pub error: Option<String>,
+}
 
 const DISCOVERY_MAGIC: &str = "SOURCCEY_DISCOVER_V1";
 const DISCOVERY_PORT: u16 = 42111;
@@ -177,10 +202,7 @@ fn get_broadcast_targets(local_ip: Ipv4Addr) -> Vec<IpAddr> {
     // A controller may keep Ethernet as its default internet route while joined
     // to the robot hotspot. Probe that link directly instead of broadcasting only
     // on the default interface's subnet.
-    let hotspot_ip: Ipv4Addr =
-        crate::modules::settings::services::access_point::linux_access_point::HOTSPOT_ADDRESS
-            .parse()
-            .expect("valid hotspot address");
+    let hotspot_ip: Ipv4Addr = "192.168.4.1".parse().expect("valid hotspot address");
     for target in [hotspot_ip, Ipv4Addr::new(192, 168, 4, 255)] {
         if !targets.contains(&IpAddr::V4(target)) {
             targets.push(IpAddr::V4(target));

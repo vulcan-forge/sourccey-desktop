@@ -1,6 +1,6 @@
 'use client';
 
-import { BatteryModal } from '@/components/Elements/Modals/KioskRobotModals/BatteryModal';
+import { BatteryModal } from '@/components/Elements/Modals/RobotTelemetryModals/BatteryModal';
 import {
     calculateBatteryPercent,
     getBatteryChargeState,

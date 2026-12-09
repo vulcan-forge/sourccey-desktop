@@ -22,6 +22,7 @@ desktop = []
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
+axum = { version = "0.8", features = ["ws"] }
 tauri = { version = "2", features = [] }
 tauri-plugin-opener = "2"
 tauri-plugin-dialog = "2"
@@ -46,7 +47,7 @@ arrow = "51"
 # Updated SeaORM dependencies to v1.1
 sea-orm = { version = "1.1", features = ["sqlx-sqlite", "runtime-tokio-rustls", "macros", "with-uuid", "with-chrono"] }
 tokio = { version = "1", features = ["full"] }
-uuid = { version = "1.7", features = ["v7", "serde"] }
+uuid = { version = "1.7", features = ["v4", "v7", "serde"] }
 chrono = { version = "=0.4.34", features = ["serde"] }
 rust_decimal = { version = "1.35", features = ["serde"] }
 

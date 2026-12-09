@@ -3,7 +3,7 @@
 Git Setup Utilities for Sourccey Desktop
 
 This module handles git submodule initialization and updates with progress tracking.
-Used by both desktop and kiosk setup scripts.
+Used by desktop setup scripts.
 """
 
 import os

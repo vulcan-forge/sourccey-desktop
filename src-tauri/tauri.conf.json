@@ -14,7 +14,12 @@
         "windows": [
             {
                 "title": "Vulcan Studio",
-                "backgroundColor": [15, 23, 42, 255],
+                "backgroundColor": [
+                    10,
+                    16,
+                    24,
+                    255
+                ],
                 "decorations": true,
                 "fullscreen": false,
                 "resizable": true,
@@ -34,7 +39,13 @@
         "active": true,
         "targets": "all",
         "createUpdaterArtifacts": true,
-        "icon": ["icons/32x32.png", "icons/128x128.png", "icons/128x128@2x.png", "icons/icon.icns", "icons/icon.ico"],
+        "icon": [
+            "icons/32x32.png",
+            "icons/128x128.png",
+            "icons/128x128@2x.png",
+            "icons/icon.icns",
+            "icons/icon.ico"
+        ],
         "resources": {
             "resources/uv/uv.exe": "resources/uv/uv.exe",
             "resources/uv/README.txt": "resources/uv/README.txt",
@@ -45,9 +56,6 @@
             "../scripts/vr_recording/teleoperator.py": "scripts/vr_recording/teleoperator.py",
             "../scripts/vr_recording/vulcan_vr.proto": "scripts/vr_recording/vulcan_vr.proto",
             "../scripts/vr_recording/vulcan_vr_pb2.py": "scripts/vr_recording/vulcan_vr_pb2.py"
-        },
-        "linux": {
-            "deb": { "depends": ["network-manager", "dnsmasq-base"] }
         },
         "windows": {
             "nsis": {
@@ -61,7 +69,9 @@
         },
         "updater": {
             "active": true,
-            "endpoints": ["https://sourccey.nyc3.cdn.digitaloceanspaces.com/updater/latest.json"],
+            "endpoints": [
+                "https://sourccey.nyc3.cdn.digitaloceanspaces.com/updater/latest.json"
+            ],
             "dialog": true,
             "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEJFNUFGRjMzNzA0MTc1MQpSV1JSRndRMzg2L2xDMEtDVEVLOXBPNXhrS3BrcFpHYW5QOGdJNzFRdjRvMlpmNUIwRkJrenM5RAo="
         }

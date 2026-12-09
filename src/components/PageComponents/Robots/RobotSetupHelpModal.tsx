@@ -35,7 +35,7 @@ export const RobotSetupHelpModal = ({ isOpen, onClose }: RobotSetupHelpModalProp
     <GeneralModal isOpen={isOpen} onClose={onClose} title="How Desktop Robot Setup Works" size="md">
         <div className="max-h-[70vh] overflow-y-auto pr-2">
             <div className="rounded-xl border border-slate-700/70 bg-slate-900/60 p-4 text-sm text-slate-300">
-                Desktop robot setup is LAN-only right now. Cloud pairing still lives on the kiosk, so this desktop connects directly to
+                Desktop robot setup is LAN-only right now. This desktop connects directly to
                 robots already on your local network.
             </div>
 

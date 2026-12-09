@@ -91,7 +91,7 @@ def test_init_registers_new_submodules_even_when_lerobot_is_initialized(monkeypa
     assert commands == [["git", "submodule", "init"]]
 
 
-def test_kiosk_selection_applies_to_all_submodule_commands(tmp_path):
+def test_module_selection_applies_to_all_submodule_commands(tmp_path):
     manager = GitSetupManager(
         tmp_path, _noop, _noop, _noop, _noop,
         submodule_paths=["modules/lerobot-vulcan"],

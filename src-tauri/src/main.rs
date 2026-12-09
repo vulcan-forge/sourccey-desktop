@@ -6,9 +6,6 @@
 mod database;
 use database::connection::DatabaseManager;
 use serde::Serialize;
-use services::setup::kiosk_update_service::{
-    KioskUpdateProgress, KioskUpdateService, KioskUpdateStatus,
-};
 use services::setup::local_setup_service::{
     DesktopExtrasStatus, DesktopSetupProgress, LerobotUpdateStatus, LocalSetupService, SetupStatus,
 };
@@ -25,6 +22,8 @@ use utils::pagination::{PaginatedResponse, PaginationParameters};
 
 // Import modules
 mod modules;
+mod packages;
+mod workspace;
 use modules::log::controllers::command_log_controller::{
     add_command_log, delete_all_command_logs, delete_command_log, get_command_log,
     get_command_logs_paginated, update_command_log,
@@ -52,19 +51,6 @@ use modules::control::controllers::configuration::calibration_controller::{
 use modules::control::controllers::configuration::configuration_controller::{
     read_config, read_remote_config, write_config, write_remote_config,
 };
-use modules::control::controllers::kiosk_control::kiosk_host_controller::{
-    get_kiosk_hardware_connections, get_pi_username, get_ssh_password_changed_status,
-    get_system_info, init_kiosk_host, is_kiosk_host_active, set_pi_password,
-    set_ssh_password_changed_status, start_kiosk_host, stop_kiosk_host,
-};
-use modules::control::controllers::kiosk_control::manual_drive_controller::{
-    init_kiosk_manual_drive, set_kiosk_manual_drive_keys, start_kiosk_manual_drive,
-    stop_kiosk_manual_drive,
-};
-use modules::control::controllers::kiosk_control::pairing_controller::{
-    get_kiosk_cloud_pairing_info, get_kiosk_cloud_pairing_status, init_kiosk_pairing,
-};
-use modules::control::controllers::kiosk_control::torque_controller::untorque_kiosk_robot_arms;
 use modules::control::controllers::remote_control::remote_inference_controller::{
     init_remote_inference, start_remote_inference, stop_remote_inference,
 };
@@ -81,10 +67,6 @@ use modules::control::controllers::remote_control::remote_rollout_controller::{
 use modules::control::controllers::remote_control::remote_teleop_controller::{
     init_remote_teleop, set_remote_teleop_keys, start_remote_teleop, stop_remote_teleop,
 };
-use modules::control::services::kiosk_control::discovery_responder_service::KioskDiscoveryResponderService;
-use modules::control::services::kiosk_control::pairing_service::{
-    KioskPairingService, KioskPairingState,
-};
 #[cfg(feature = "desktop")]
 use modules::dataset_sync::controllers::upload_controller::{
     discover_upload_datasets, get_dataset_sync_identity, get_upload_jobs, queue_dataset_metadata,
@@ -92,28 +74,15 @@ use modules::dataset_sync::controllers::upload_controller::{
 };
 #[cfg(feature = "desktop")]
 use modules::dataset_sync::services::upload_service::UploadService;
-use modules::settings::controllers::access_point::access_point_controller::{
-    get_access_point_credentials, get_access_point_status, is_access_point_active,
-    save_access_point_credentials, set_access_point,
-};
 use modules::settings::controllers::desktop_auth_controller::desktop_login_via_studio;
 use modules::settings::controllers::desktop_catalog_controller::desktop_get_robot_catalog;
 use modules::settings::controllers::desktop_environment::desktop_environment_controller::{
     get_desktop_environment_settings, save_desktop_environment_settings,
 };
-use modules::settings::controllers::kiosk_environment::kiosk_environment_controller::{
-    get_kiosk_environment_settings, save_kiosk_environment_settings,
-};
 use modules::settings::controllers::privacy_controller::{
     get_privacy_preferences, save_privacy_preferences,
 };
-use modules::settings::controllers::wifi::wifi_controller::{
-    connect_to_wifi, disconnect_from_wifi, get_current_wifi_connection, scan_wifi_networks,
-    connect_ethernet, get_network_status,
-    set_wifi,
-};
 use modules::settings::services::desktop_environment::desktop_environment_service::DesktopEnvironmentService;
-use modules::status::controllers::battery::battery_controller::get_battery_data;
 
 use tauri_plugin_process::init;
 
@@ -343,34 +312,6 @@ async fn debug_check_updates(app: tauri::AppHandle) -> Result<String, String> {
     }
 }
 
-#[derive(Clone)]
-struct AppMode(pub bool); // true = kiosk
-
-fn is_kiosk_env_value(value: &str) -> bool {
-    let normalized = value.trim().to_ascii_lowercase();
-    matches!(normalized.as_str(), "1" | "true" | "yes" | "kiosk")
-}
-
-fn is_kiosk_from_env() -> bool {
-    std::env::var("SOURCCEY_APP_MODE")
-        .map(|value| is_kiosk_env_value(&value))
-        .unwrap_or(false)
-}
-
-fn is_kiosk_from_args() -> bool {
-    is_kiosk_from_env() || std::env::args().any(|a| a == "--kiosk")
-}
-
-#[cfg(feature = "desktop")]
-fn should_start_dataset_sync(kiosk: bool) -> bool {
-    !kiosk
-}
-
-#[tauri::command]
-fn get_app_mode(state: tauri::State<AppMode>) -> bool {
-    state.0
-}
-
 fn resolve_log_dir(app: &tauri::AppHandle) -> Result<std::path::PathBuf, String> {
     let base_dir = app
         .path()
@@ -488,17 +429,6 @@ async fn check_lerobot_update(app: tauri::AppHandle) -> Result<LerobotUpdateStat
 }
 
 #[tauri::command]
-fn kiosk_setup_repair(app: tauri::AppHandle) -> Result<(), String> {
-    KioskUpdateService::begin("modules")?;
-    let app_handle = app.clone();
-    tauri::async_runtime::spawn_blocking(move || {
-        let result = KioskUpdateService::repair_lerobot(&app_handle);
-        KioskUpdateService::finish(&result);
-    });
-    Ok(())
-}
-
-#[tauri::command]
 fn desktop_setup_start(
     app: tauri::AppHandle,
     action: String,
@@ -525,37 +455,7 @@ fn desktop_setup_progress() -> DesktopSetupProgress {
     LocalSetupService::desktop_setup_progress()
 }
 
-#[tauri::command]
-fn kiosk_setup_update(app: tauri::AppHandle) -> Result<(), String> {
-    KioskUpdateService::begin("app")?;
-    let app_handle = app.clone();
-    tauri::async_runtime::spawn_blocking(move || {
-        let result = KioskUpdateService::update_kiosk(&app_handle);
-        KioskUpdateService::finish(&result);
-    });
-    Ok(())
-}
-
-#[tauri::command]
-fn kiosk_update_progress() -> KioskUpdateProgress {
-    KioskUpdateService::progress()
-}
-
-#[tauri::command]
-async fn kiosk_update_check(app: tauri::AppHandle) -> Result<KioskUpdateStatus, String> {
-    let app_handle = app.clone();
-    tauri::async_runtime::spawn_blocking(move || KioskUpdateService::check_updates(&app_handle))
-        .await
-        .map_err(|e| format!("Kiosk update check failed: {}", e))?
-}
-
 fn main() {
-    // Default desktop; --kiosk enables kiosk mode
-    let kiosk = is_kiosk_from_args();
-    let kiosk_host_state = init_kiosk_host();
-    let kiosk_host_state_for_setup = kiosk_host_state.clone();
-    println!("kiosk_detected={}", kiosk);
-
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_fs::init())
@@ -564,100 +464,29 @@ fn main() {
         .plugin(tauri_plugin_shell::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .setup(move |app| {
-            // Prefer fixed repo path for kiosk to avoid env vars on low-resource devices.
-            if kiosk {
-                DirectoryService::set_project_root_override(
-                    services::directory::path_constants::get_project_root(),
-                );
-            } else if let Ok(app_data_dir) = app.path().app_data_dir() {
+            if let Ok(app_data_dir) = app.path().app_data_dir() {
                 DirectoryService::set_project_root_override(app_data_dir);
             }
+            let dev_origin = app.config().build.dev_url.as_ref()
+                .filter(|_| cfg!(debug_assertions))
+                .map(|url| url.origin().ascii_serialization());
+            let workspace = tauri::async_runtime::block_on(workspace::start(dev_origin))
+                .map_err(std::io::Error::other)?;
+            app.manage(workspace);
+            workspace::execution::initialize(app.handle().clone());
             // Database initialization
             let app_handle = app.handle();
             tauri::async_runtime::block_on(async {
                 match DatabaseManager::new(&app_handle).await {
                     Ok(db_manager) => {
                         println!("Database initialized successfully");
-                        #[cfg(feature = "desktop")]
-                        let dataset_sync_connection = db_manager.get_connection().clone();
                         app_handle.manage(db_manager);
-                        println!("Database manager added to app state");
-                        #[cfg(feature = "desktop")]
-                        if should_start_dataset_sync(kiosk) {
-                            tauri::async_runtime::spawn(async move {
-                                if let Err(error) = UploadService::register_on_startup(
-                                    &dataset_sync_connection,
-                                )
-                                .await
-                                {
-                                    eprintln!("Dataset sync startup registration deferred: {error}");
-                                }
-
-                                match UploadService::retry_metadata_on_startup(
-                                    &dataset_sync_connection,
-                                )
-                                .await
-                                {
-                                    Ok(report) if report.attempted > 0 => println!(
-                                        "Dataset metadata startup retry: attempted={}, completed={}, failed={}",
-                                        report.attempted, report.completed, report.failed
-                                    ),
-                                    Ok(_) => {}
-                                    Err(error) => {
-                                        eprintln!("Dataset metadata startup retry deferred: {error}")
-                                    }
-                                }
-                            });
-                        }
                     }
                     Err(e) => eprintln!("Failed to initialize database: {}", e),
                 }
             });
 
-            // Apply window policy based on kiosk flag
-            if let Some(win) = app.get_webview_window("main") {
-                if kiosk {
-                    let _ = win.set_fullscreen(true);
-                    let _ = win.set_decorations(false);
-                    let _ = win.set_resizable(false);
-                    let _ = win.set_cursor_visible(false);
-                    // Force kiosk cold-start to home route so we don't reopen on setup/update screens.
-                    let _ = win.eval(
-                        "if (window.location.pathname !== '/kiosk/' && window.location.pathname !== '/kiosk') { window.location.replace('/kiosk/'); }",
-                    );
-                } else {
-                    let _ = win.set_fullscreen(false);
-                    let _ = win.set_decorations(true);
-                    let _ = win.set_resizable(true);
-                    let _ = win.set_cursor_visible(true);
-                    // Optional dev defaults:
-                    // use tauri::window::{LogicalSize, Size};
-                    // let _ = win.set_size(Size::Logical(LogicalSize{ width:1280.0, height:800.0 }));
-                    // let _ = win.center();
-                }
-            }
-
-            app.manage(AppMode(kiosk));
-
-            // Start process monitor in kiosk mode (after app is initialized)
-            if kiosk {
-                KioskPairingService::register_kiosk_runtime(app.handle().clone());
-                if let Err(error) =
-                    KioskDiscoveryResponderService::start(kiosk_host_state_for_setup.clone())
-                {
-                    eprintln!("Failed to start kiosk discovery responder: {}", error);
-                }
-            }
-
             Ok(())
-        })
-        // Only block close in kiosk mode
-        .on_window_event(move |_, event| {
-            if kiosk {
-                if let tauri::WindowEvent::CloseRequested { api, .. } = event {
-                    api.prevent_close();
-                }
-            }
         })
         // Initialize all services
         .manage(init_remote_teleop())
@@ -665,20 +494,20 @@ fn main() {
         .manage(init_remote_replay())
         .manage(init_remote_rollout())
         .manage(init_remote_inference())
-        .manage(kiosk_host_state)
-        .manage(init_kiosk_manual_drive())
-        .manage(init_kiosk_pairing())
         .invoke_handler(tauri::generate_handler![
             //----------------------------------------------------------//
             // Log API
             //----------------------------------------------------------//
+            workspace::workspace_request,
+            workspace::workspace_info,
+            packages::list_packages,
+            packages::install_package,
             get_command_log,
             add_command_log,
             update_command_log,
             delete_command_log,
             delete_all_command_logs,
             get_command_logs_paginated,
-
             //----------------------------------------------------------//
             // Robot API
             //----------------------------------------------------------//
@@ -686,7 +515,6 @@ fn main() {
             get_all_robots,
             upsert_robot_template,
             discover_lan_robots,
-
             //----------------------------------------------------------//
             // Owned Robot API
             //----------------------------------------------------------//
@@ -696,7 +524,6 @@ fn main() {
             add_owned_robot,
             update_owned_robot_nickname,
             delete_owned_robot,
-
             //----------------------------------------------------------//
             // Control Functionality
             //----------------------------------------------------------//
@@ -704,11 +531,9 @@ fn main() {
             // Configuration
             read_config,
             write_config,
-
             // Remote Configuration
             read_remote_config,
             write_remote_config,
-
             // Calibration
             read_calibration,
             write_calibration,
@@ -717,7 +542,6 @@ fn main() {
             desktop_get_teleop_calibration_status,
             desktop_list_serial_ports,
             desktop_auto_calibrate_teleoperator,
-
             // Remote Control Functions
             start_remote_teleop,
             stop_remote_teleop,
@@ -735,9 +559,7 @@ fn main() {
             stop_remote_rollout,
             start_remote_inference,
             stop_remote_inference,
-
-            // App Mode
-            get_app_mode,
+            // Desktop diagnostics and package setup
             get_log_dir,
             get_lerobot_vulcan_dir,
             write_frontend_log,
@@ -753,60 +575,17 @@ fn main() {
             setup_desktop_extras_run,
             check_lerobot_update,
             desktop_update_check,
-            kiosk_setup_repair,
-            kiosk_setup_update,
-            kiosk_update_check,
-            kiosk_update_progress,
-
-            // Kiosk Host Functions
-            start_kiosk_host,
-            stop_kiosk_host,
-            is_kiosk_host_active,
-            start_kiosk_manual_drive,
-            set_kiosk_manual_drive_keys,
-            stop_kiosk_manual_drive,
-            untorque_kiosk_robot_arms,
-            get_system_info,
-            get_kiosk_hardware_connections,
-            get_pi_username,
-            set_pi_password,
-            get_ssh_password_changed_status,
-            set_ssh_password_changed_status,
-
-            // Cloud pairing
-            get_kiosk_cloud_pairing_info,
-            get_kiosk_cloud_pairing_status,
-
-            // WiFi API
-            scan_wifi_networks,
-            get_network_status,
-            connect_ethernet,
-            connect_to_wifi,
-            get_current_wifi_connection,
-            disconnect_from_wifi,
-            set_wifi,
-            set_access_point,
-            is_access_point_active,
-            get_access_point_status,
-            get_access_point_credentials,
-            save_access_point_credentials,
+            // Desktop cloud integration
             desktop_login_via_studio,
             desktop_get_robot_catalog,
             get_desktop_environment_settings,
             save_desktop_environment_settings,
-            get_kiosk_environment_settings,
-            save_kiosk_environment_settings,
             get_privacy_preferences,
             save_privacy_preferences,
-
-            // Battery API
-            get_battery_data,
-
             // Store and cart functions removed
 
             // Debug API
             debug_check_updates,
-
             // AI Model API
             add_ai_model,
             get_ai_model,
@@ -818,7 +597,6 @@ fn main() {
             get_ai_model_download_status,
             cancel_ai_model_download,
             get_ai_model_cache_path,
-
             // LeRobot Dataset Sync API
             #[cfg(feature = "desktop")]
             discover_upload_datasets,
@@ -831,8 +609,13 @@ fn main() {
             #[cfg(feature = "desktop")]
             transmit_queued_metadata,
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running tauri application");
+        .build(tauri::generate_context!())
+        .expect("error while building tauri application")
+        .run(|_, event| {
+            if matches!(event, tauri::RunEvent::Exit) {
+                tauri::async_runtime::block_on(workspace::execution::shutdown());
+            }
+        });
 }
 
 #[cfg(test)]

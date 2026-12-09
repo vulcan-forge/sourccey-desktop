@@ -1,0 +1,219 @@
+// Run after bun run build. Tests the static bundle with mocked native IPC, never real keys or packages.
+import { chromium } from 'playwright-core';
+import assert from 'node:assert/strict';
+import { createServer } from 'node:http';
+import { readFile } from 'node:fs/promises';
+import { extname, join } from 'node:path';
+import { existsSync } from 'node:fs';
+const types = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.png': 'image/png', '.svg': 'image/svg+xml' };
+const server = createServer(async (request, response) => {
+  const pathname = decodeURIComponent(new URL(request.url, 'http://localhost').pathname);
+  try {
+    const file = join(process.cwd(), 'out', pathname.endsWith('/') ? `${pathname}index.html` : pathname);
+    response.setHeader('Content-Type', types[extname(file)] || 'application/octet-stream');
+    response.end(await readFile(file));
+  } catch { response.writeHead(404); response.end('Not found'); }
+});
+await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+const executablePath = process.env.CHROME_PATH || chromium.executablePath();
+const browser = await chromium.launch({ ...(existsSync(executablePath) ? { executablePath } : { channel: process.platform === 'win32' ? 'msedge' : 'chrome' }), headless: true });
+const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
+page.setDefaultTimeout(10000);
+const errors = [];
+page.on('pageerror', e => errors.push(e.message));
+await page.addInitScript(({ frame }) => {
+  const state = window.__workspaceTest = { calls: [], connected: false, installed: false, installAttempts: 0, hasRobot: false, stale: false, active: null, actions: [], events: [] };
+  const connection = () => ({ connected: true, provider: 'local', model: 'local-test', connections: [{ provider: 'local', model: 'local-test', models: [{ id: 'local-test', name: 'Local test model' }] }], tools: [] });
+  window.isTauri = true;
+  window.__TAURI_INTERNALS__ = {
+    transformCallback: () => 1, unregisterCallback: () => {},
+    invoke: async (command, args = {}) => {
+      state.calls.push({ command, args });
+      if (command === 'workspace_info') return { origin: 'http://127.0.0.1:9999', endpoint: 'ws://127.0.0.1:9999/ws', socketEndpoint: 'ws://127.0.0.1:9999/ws?token=test' };
+      if (command === 'workspace_request') {
+        if (args.area === 'robots') {
+          if (args.action !== 'tool') return { ok: true, data: { bridges: [] } };
+          const { name, arguments: input } = args.body;
+          if (name === 'get_robot_observations') return { ok:true, data: { robotId:'lan-test', lerobotInstalled:state.installed, executionTransport:true, activeOperation:state.active, actions:state.actions, events:state.events, connection: {
+            ipAddress:'192.168.1.20', status:state.stale?'stale':'connected', commandsEnabled:!state.stale, commandPort:5555, observationPort:5556, protocolVersion:1, observationsReceived:144, observationAgeSeconds:state.stale?4:0.03,
+            observation:{state:{'left_shoulder_pan.pos':12.5,'left_gripper.pos':22,'right_shoulder_pan.pos':-3,'z.pos':20,'x.vel':0,'y.vel':0,'theta.vel':0},cameras:[{name:'front_left',imageAvailable:true,jpegBytes:200}],telemetry:{battery:{state_of_charge:75,voltage:12.6},imu:{temperature_c:24},lidar:{healthy:true,scan:{points:[[90,2,100],[180,1,90]]}}},packetBytes:2048}
+          } } };
+          if (name === 'get_robot_camera') return {ok:true,data:{jpegBase64:frame,observedAt:Date.now()/1000,camera:input.camera}};
+          if (name === 'list_lerobot_datasets') return {ok:true,data:[{name:'Fold towel',repo_id:'vulcan-studio/towel',path:'/tmp/test-dataset',total_episodes:3}]};
+          if (name === 'list_lerobot_models') return {ok:true,data:[{id:'policy',name:'Towel policy',model_path:'/tmp/test-model'}]};
+          if (name.startsWith('start_lerobot') && !state.installed) return {ok:false,data:{error:'Install the LeRobot package before using this tool.'}};
+          if (name === 'start_lerobot_teleop') state.active='teleop';
+          if (name === 'start_lerobot_replay') state.active='replay';
+          if (name === 'start_lerobot_policy') state.active='policy';
+          if (name === 'stop_robot') state.active=null;
+          const event={id:String(state.events.length),at:Date.now(),operation:name,status:'accepted',detail:input};
+          state.actions.push(event);state.events.push(event);
+          return {ok:true,data:{status:name==='stop_robot'?'stop_sent':'sent',robotId:'lan-test'}};
+        }
+        if (args.action === 'connect') { state.connected = true; return { ok: true, data: connection() }; }
+        if (args.action === 'disconnect') { state.connected = false; return { ok: true, data: { connected: false } }; }
+        if (args.action === 'chat') return { ok: true, data: { message: 'Hello from the test model.', tools: [] } };
+        return { ok: true, data: state.connected ? connection() : { connected: false, connections: [] } };
+      }
+      if (command === 'list_packages') return { schemaVersion: 1, packages: [
+        { id: 'lerobot', name: 'LeRobot', description: 'Calibration and teleoperation.', platforms: ['linux', 'macos', 'windows'], driver: 'lerobot', status: state.installed ? 'installed' : 'available' },
+        { id: 'harness', name: 'Sourccey Harness', description: 'Harness tools.', platforms: ['linux', 'macos', 'windows'], driver: null, status: 'planned' },
+        { id: 'slam', name: 'SLAM tools', description: 'Mapping tools.', platforms: ['linux', 'macos', 'windows'], driver: null, status: 'planned' },
+      ] };
+      if (command === 'install_package') {
+        state.installAttempts++;
+        if (state.installAttempts === 1) throw new Error('Test installer is offline. Retry.');
+        state.installed = true;
+        return;
+      }
+      if (command === 'desktop_setup_progress') return { running: false, status: state.installed ? 'success' : null, percent: state.installed ? 100 : 0, log: [] };
+      if (command.startsWith('plugin:event|')) return 1;
+      if (command === 'get_desktop_environment_settings') throw new Error('No custom settings');
+      return null;
+    },
+  };
+  class MockSocket extends EventTarget {
+    static OPEN = 1;
+    readyState = 1;
+    constructor() { super(); setTimeout(() => this.onopen?.(), 0); }
+    send(raw) {
+      const data = JSON.parse(raw);
+      const robot={id:'lan-test',name:'Sourccey',model:'Mobile manipulator',battery:75,latency:12,temperature:24,signal:90,readOnly:false,bridgeId:'desktop-lan',ipAddress:'192.168.1.20',commandPort:5555,observationPort:5556};
+      if (data.type === 'discover') setTimeout(() => this.onmessage?.({ data: JSON.stringify({ type: 'discovered', robots: state.hasRobot?[robot]:[] }) }), 0);
+      if (data.type === 'connect') { setTimeout(() => this.onmessage?.({ data:JSON.stringify({type:'connected',robotId:'lan-test'}) }),0); this.timer=setInterval(()=>this.onmessage?.({data:JSON.stringify({type:'telemetry',robot})}),1000); }
+      if (data.type === 'disconnect') setTimeout(()=>this.onmessage?.({data:JSON.stringify({type:'disconnected',robotId:'lan-test'})}),0);
+    }
+    close() { this.readyState = 3; clearInterval(this.timer); }
+  }
+  window.WebSocket = MockSocket;
+}, {frame:(await readFile(new URL("./fixtures/camera.jpg",import.meta.url))).toString("base64")});
+try {
+  await page.goto(`http://127.0.0.1:${server.address().port}/`);
+  await page.getByRole('button', { name: 'Discover robots', exact: true }).waitFor();
+  assert.equal(await page.getByRole('textbox', { name: 'Message your robot' }).count(), 0);
+  await page.waitForFunction(()=>document.querySelectorAll('#workspace-navigation').length===1);
+  assert.equal(await page.locator('#workspace-navigation').isVisible(), false);
+  await page.getByRole('button',{name:'Open navigation',exact:true}).click();
+  assert.equal(await page.locator('#workspace-navigation').isVisible(),true);
+  await page.getByRole('button',{name:'Close navigation',exact:true}).click();
+  assert.equal(await page.locator('#workspace-navigation').isVisible(),false);
+  const startup = await page.evaluate(() => window.__workspaceTest.calls.map(c => c.command));
+  assert(!startup.some(c => ['setup_check', 'setup_run', 'install_package', 'desktop_update_check'].includes(c)), 'No installation or update gate on startup');
+  await page.screenshot({ path: '/tmp/sourccey-workspace.png' });
+  await page.getByRole('button', { name: 'Discover robots', exact: true }).click();
+  await page.getByRole('heading', { name: 'No robots found' }).waitFor();
+  await page.getByRole('button', { name: 'Search again' }).click();
+  await page.getByRole('heading', { name: 'No robots found' }).waitFor();
+  console.log('PASS first launch and empty discovery with retry');
+  await page.evaluate(()=>{window.__workspaceTest.hasRobot=true;});
+  await page.getByRole('button',{name:'Search again'}).click();
+  await page.getByRole('button',{name:'Connect',exact:true}).click();
+  await page.getByRole('button',{name:'Open robotics',exact:true}).click();
+  const robot=page.getByRole('dialog',{name:'Sourccey',exact:true});
+  await robot.getByRole('button',{name:'Move forward',exact:true}).waitFor();
+  await page.waitForFunction(()=>!document.querySelector('[aria-label="Move forward"]').disabled);
+  await robot.getByRole('button',{name:'Start view',exact:true}).click();
+  await robot.getByAltText('Front left robot camera').waitFor();
+  await robot.getByRole('button',{name:'Move forward',exact:true}).click();
+  await page.waitForFunction(()=>window.__workspaceTest.calls.some(c=>c.args?.body?.name==='drive_robot'));
+  assert.equal(await page.evaluate(()=>window.__workspaceTest.installed),false);
+  assert.equal(await robot.getByRole('tab',{name:'LeRobot',exact:true}).count(),0);
+  assert.equal(await robot.getByRole('tablist',{name:'Robot workspace'}).getByRole('tab').count(),2);
+  await robot.getByRole('button',{name:'Lift up',exact:true}).click();
+  await robot.locator('.robot-servo-controls > summary').click();
+  await robot.getByRole('button',{name:'Increase shoulder_pan',exact:true}).click();
+  await page.waitForFunction(()=>window.__workspaceTest.calls.some(c=>c.args?.body?.name==='step_robot_joint'));
+  assert.equal(await page.evaluate(()=>window.__workspaceTest.calls.some(c=>c.command==='install_package')),false,'Built-in driving never requests LeRobot installation');
+  await robot.getByRole('tab',{name:'Status',exact:true}).click();
+  await robot.getByRole('tab',{name:'Observations',exact:true}).waitFor();
+  await robot.getByText('12.50',{exact:true}).waitFor();
+  await robot.getByRole('tab',{name:'Actions',exact:true}).click();
+  await robot.getByText('Drive robot',{exact:true}).first().waitFor();
+  await robot.getByText('Step robot joint',{exact:true}).waitFor();
+  await robot.getByRole('tab',{name:'Events',exact:true}).click();
+  await robot.getByText('Drive robot',{exact:true}).first().waitFor();
+  await robot.locator('summary[aria-label="LeRobot package"]').click();
+  assert.equal(await robot.getByRole('button',{name:'Start teleop',exact:true}).count(),0);
+  await robot.getByText('LeRobot adds leader-arm teleoperation, dataset replay and AI policies. Drive and Status are built in.',{exact:true}).waitFor();
+  await page.screenshot({path:'/tmp/sourccey-robot-package-required.png'});
+  await robot.getByRole('button',{name:'Open packages',exact:true}).click();
+  await page.getByRole('heading',{name:'Packages',exact:true}).waitFor();
+  assert.equal(await robot.isVisible(),false,'Package management closes the robot drawer');
+  await page.getByRole('button',{name:'Close packages',exact:true}).click();
+  await page.getByRole('button',{name:'Open robotics',exact:true}).click();
+  await robot.getByRole('tab',{name:'Drive',exact:true}).click();
+  await page.waitForFunction(()=>{const image=document.querySelector('img[alt="Front left robot camera"]');return image?.complete&&image.naturalWidth>0;});
+  await page.screenshot({path:'/tmp/sourccey-robot-panel.png'});
+  await page.evaluate(()=>{window.__workspaceTest.stale=true;});
+  await page.waitForFunction(()=>document.querySelector('[aria-label="Move forward"]').disabled);
+  assert.equal(await robot.getByRole('button',{name:'Stop robot',exact:true}).isEnabled(),true);
+  await robot.getByRole('button',{name:'Stop robot',exact:true}).click();
+  await page.evaluate(()=>{window.__workspaceTest.stale=false;});
+  await robot.getByRole('button',{name:'Close robotics',exact:true}).click();
+  console.log('PASS robot observations, cameras, actions/events, package gate, and stale-link controls');
+  await page.getByRole('button',{name:'Open navigation',exact:true}).click();
+
+  await page.getByRole('button', { name: 'Packages', exact: true }).click();
+  const packages = page.getByRole('dialog');
+  await packages.getByRole('heading', { name: 'Packages', exact: true }).waitFor();
+  assert.equal(await packages.getByText('Coming soon', { exact: true }).count(), 2);
+  await packages.getByRole('button', { name: 'Install', exact: true }).click();
+  await packages.getByRole('alert').filter({ hasText: 'Test installer is offline' }).waitFor();
+  await packages.getByRole('button', { name: 'Install', exact: true }).click();
+  await packages.getByText('Installed', { exact: true }).waitFor();
+  await page.screenshot({ path: '/tmp/sourccey-packages.png' });
+  await packages.getByRole('button', { name: 'Close packages' }).click();
+  console.log('PASS package slots, failed installation, retry, and installed state');
+  await page.getByRole('button',{name:'Close navigation',exact:true}).click();
+  await page.getByRole('button',{name:'Open robotics',exact:true}).click();
+  await robot.locator('summary[aria-label="LeRobot package"]').click();
+  await page.waitForFunction(()=>{const input=document.querySelector('[aria-label="Left leader port"]');return input&&!input.matches(':disabled');});
+  await robot.getByRole('textbox',{name:'Left leader port'}).fill('/dev/ttyACM0');
+  await robot.getByRole('textbox',{name:'Right leader port'}).fill('/dev/ttyACM1');
+  await robot.getByRole('button',{name:'Start teleop',exact:true}).click();
+  await robot.getByRole('button',{name:'Teleop key w',exact:true}).waitFor();
+  await robot.getByRole('button',{name:'Teleop key w',exact:true}).hover();
+  await page.mouse.down(); await page.mouse.up();
+  const releases = await page.evaluate(()=>window.__workspaceTest.calls.filter(c=>c.args?.body?.name==='set_lerobot_teleop_keys'&&c.args.body.arguments.keys.length===0).length);
+  await robot.locator('summary[aria-label="LeRobot package"]').click();
+  await page.waitForFunction(count=>window.__workspaceTest.calls.filter(c=>c.args?.body?.name==='set_lerobot_teleop_keys'&&c.args.body.arguments.keys.length===0).length>count,releases);
+  await robot.locator('summary[aria-label="LeRobot package"]').click();
+  await robot.getByRole('button',{name:'Stop robot',exact:true}).click();
+  await page.waitForFunction(()=>window.__workspaceTest.active===null);
+  await robot.getByRole('button',{name:'Replay',exact:true}).click();
+  await robot.getByRole('textbox',{name:'Dataset repository'}).fill('vulcan-studio/towel');
+  await robot.getByRole('button',{name:'Start replay',exact:true}).click();
+  await page.waitForFunction(()=>window.__workspaceTest.active==='replay');
+  await robot.getByRole('button',{name:'Stop robot',exact:true}).click();
+  await robot.getByRole('button',{name:'AI policy',exact:true}).click();
+  await robot.getByLabel('Policy path',{exact:true}).fill('/tmp/policy');
+  await robot.getByRole('textbox',{name:'Policy task',exact:true}).fill('Fold the towel');
+  await robot.getByRole('button',{name:'Start AI policy',exact:true}).click();
+  await page.waitForFunction(()=>window.__workspaceTest.active==='policy');
+  await robot.getByRole('button',{name:'Stop robot',exact:true}).click();
+  await robot.getByRole('button',{name:'Close robotics',exact:true}).click();
+  console.log('PASS installed LeRobot teleop, replay, policy, and stop flows');
+  await page.getByRole('button',{name:'Open navigation',exact:true}).click();
+  await page.getByRole('button', { name: 'Add AI connection' }).click();
+  assert.equal(await page.getByRole('combobox', { name: 'AI provider' }).inputValue(), 'openrouter');
+  assert.equal(await page.getByRole('button', { name: 'Connect OpenRouter', exact: true }).isEnabled(), false);
+  await page.getByRole('textbox', { name: 'OpenRouter API key' }).fill('test-only-openrouter-key');
+  assert.equal(await page.getByRole('button', { name: 'Connect OpenRouter', exact: true }).isEnabled(), true);
+  await page.getByRole('combobox', { name: 'AI provider' }).selectOption('claude');
+  await page.getByText('claude auth login', { exact: true }).waitFor();
+  assert.equal(await page.getByRole('textbox', { name: 'OpenRouter API key' }).count(), 0);
+  await page.getByRole('combobox', { name: 'AI provider' }).selectOption('chatgpt');
+  await page.getByText('ChatGPT plan access requires an approved Sign in with ChatGPT integration for this app. This connection is not available yet.', {exact:true}).waitFor();
+  assert.equal(await page.getByRole('button', { name: 'Connect ChatGPT', exact: true }).count(), 0);
+  await page.getByRole('combobox', { name: 'AI provider' }).selectOption('local');
+  await page.getByRole('button', { name: 'Connect Local', exact: true }).click();
+  await page.getByRole('textbox', { name: 'Message your robot' }).fill('Hello');
+  await page.getByRole('button', { name: 'Send message' }).click();
+  await page.getByText('Hello from the test model.', { exact: true }).waitFor();
+  assert(await page.evaluate(() => window.__workspaceTest.calls.some(c => c.command === 'workspace_request' && c.args.action === 'chat')));
+  assert.deepEqual(errors, [], 'No browser runtime errors');
+  console.log('PASS native provider connection and chat');
+  await page.setViewportSize({ width: 840, height: 650 });
+  assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  console.log('PASS compact desktop layout');
+} catch(error) { console.error('Browser errors:',errors); await page.screenshot({path:'/tmp/sourccey-robot-test-failure.png'}); throw error; } finally { await browser.close(); await new Promise(resolve => server.close(resolve)); }
