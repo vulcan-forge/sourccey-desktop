@@ -29,6 +29,7 @@ impl RemoteInferenceService {
         state: &RemoteInferenceProcess,
         mut config: RemoteInferenceConfig,
     ) -> Result<String, String> {
+        config.model_path = crate::packages::resolve_model(&app_handle, config.model_path).await?;
         Self::validate_config(&config)?;
 
         {

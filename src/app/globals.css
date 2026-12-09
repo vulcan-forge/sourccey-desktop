@@ -2855,3 +2855,68 @@ body {
 .robot-lidar-view header span { display: inline-flex; align-items: center; gap: 7px; }.robot-lidar-view small { color:var(--muted);font-size:10px; }
 .robot-lidar-view svg { width:100%; min-height:0; flex:1; }.robot-lidar-grid { fill:none;stroke:#ffffff12;stroke-width:.5; }.robot-lidar-view text { fill:var(--muted);font-size:5px; }.robot-lidar-return { fill:var(--orange-soft); }.robot-lidar-origin { fill:#e5edf7; }
 .robot-sensor-state { grid-column:1/-1; border-top:1px solid var(--line); padding-top:16px; }.robot-sensor-state dl { display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:0 20px;margin:0; }.robot-sensor-state dl>div { display:flex;justify-content:space-between;gap:10px;padding:8px 0;border-bottom:1px solid #ffffff07;font-size:12px; }
+
+/* Package runtimes and optional content share one desktop manager. */
+.packages-dialog { width: min(760px, calc(100vw - 24px)); max-height: calc(100dvh - 40px); }
+.packages-content { min-height: 0; overflow-y: auto; }
+.package-entry + .package-entry { border-top: 1px solid var(--line); }
+.package-entry .package-card { border-top: 0; }
+.package-manage { display: flex; align-items: center; justify-content: space-between; gap: 10px; width: 100%; padding: 0 0 18px; font-size: 13px; color: var(--orange); text-align: left; }
+.package-manage[aria-expanded="true"] svg { transform: rotate(180deg); }
+.package-detail { padding: 16px; margin-bottom: 20px; border: 1px solid var(--line); border-radius: 14px; background: #ffffff03; }
+.package-section-heading { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 10px; }
+.package-section-heading h4,.package-download-review h4 { margin: 0; font-size: 14px; }
+.package-section-heading > span,.package-model-form label > span { color: var(--muted); font-size: 12px; }
+.package-note { margin: 8px 0 14px; color: var(--secondary); line-height: 1.5; font-size: 12px; }
+.package-actions { display: flex; flex-wrap: wrap; gap: 10px; }
+.package-secondary,.package-remove-confirm button { display: inline-flex; justify-content: center; align-items: center; gap: 7px; border: 1px solid var(--line); border-radius: 9px; padding: 9px 12px; font-size: 12px; color: var(--text); background: #ffffff04; }
+.package-secondary:disabled,.package-model button:disabled { opacity: .45; cursor: not-allowed; }
+.package-ai-engine { display: flex; align-items: center; gap: 16px; padding: 20px 0; margin-top: 18px; border-top: 1px solid var(--line); }
+.package-ai-engine > div { flex: 1; }
+.package-ai-engine strong { font-size: 13px; }
+.package-ai-engine .package-note { margin-bottom: 0; }
+.package-models { border-top: 1px solid var(--line); padding-top: 20px; }
+.package-model { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; padding: 14px 0; border-bottom: 1px solid var(--line); }
+.package-model > div:first-child { flex: 1; min-width: 0; }
+.package-model strong { display: block; font-size: 13px; overflow-wrap: anywhere; }
+.package-model small,.package-model-state { display: block; margin-top: 7px; color: var(--muted); font-size: 11px; line-height: 1.5; }
+.package-model-state { color: var(--secondary); }
+.package-model-state.is-error { color: #fda4af; }
+.package-model-form { display: grid; grid-template-columns: minmax(0, 1fr) 170px; align-items: end; gap: 12px; margin: 18px 0 10px; }
+.package-model-form label { font-size: 12px; }
+.package-model-form input { display: block; width: 100%; margin-top: 8px; padding: 11px 12px; border: 1px solid var(--line); border-radius: 9px; background: #0c131d; color: var(--text); }
+.package-model-form button { grid-column: 1 / -1; justify-self: start; }
+.package-download-review { padding: 16px; margin-top: 16px; border: 1px solid #fb923c30; background: #fb923c06; border-radius: 12px; }
+.package-download-review h4 { overflow-wrap: anywhere; }
+.package-download-review dl { font-size: 12px; margin: 16px 0; }
+.package-download-review dl > div { display: flex; justify-content: space-between; gap: 12px; margin: 10px 0; }
+.package-download-review dt { color: var(--secondary); }
+.package-download-review dd { margin: 0; text-align: right; overflow-wrap: anywhere; }
+.package-download-review summary { font-size: 12px; cursor: pointer; }
+.package-download-review pre { font-size: 11px; max-height: 180px; overflow: auto; }
+.package-download-review .discover-button { padding: 10px 14px; font-size: 12px; }
+.package-download-status { margin-top: 18px; padding-top: 16px; border-top: 1px solid var(--line); font-size: 12px; }
+.package-download-status > strong,.package-download-status > span { display: block; margin-bottom: 8px; overflow-wrap: anywhere; }
+.package-download-status progress { width: 100%; accent-color: var(--orange); }
+.package-download-status p { color: var(--secondary); line-height: 1.5; }
+.package-current-file { display: block; color: var(--muted); overflow-wrap: anywhere; margin: 8px 0 14px; }
+.package-remove-confirm { width: 100%; padding: 12px; border: 1px solid #fda4af30; border-radius: 9px; font-size: 12px; }
+.package-remove-confirm button { margin: 8px 8px 0 0; }
+@media (max-width: 600px) {
+  .packages-content { padding: 18px; }
+  .package-card { gap: 10px; }
+  .package-detail { padding: 12px; }
+  .package-model-form { grid-template-columns: minmax(0, 1fr); }
+  .package-ai-engine { flex-wrap: wrap; }
+}
+.packages-dialog[open] { display: flex; flex-direction: column; overflow: hidden; height: min(820px, calc(100dvh - 40px)); }
+.packages-dialog > .ai-dialog-heading { flex-shrink: 0; }
+.packages-dialog > .packages-content { flex: 1; }
+.packages-content > .package-progress { position: sticky; top: -24px; z-index: 2; padding: 14px; margin-bottom: 16px; border: 1px solid var(--line); border-radius: 10px; background: #18232f; }
+@media (max-width: 600px) { .packages-content > .package-progress { top: -18px; } }
+.package-slam-form { display: flex; align-items: end; flex-wrap: wrap; gap: 12px; margin: 18px 0; }
+.package-slam-form label { font-size: 12px; }
+.package-slam-form input { display: block; width: 150px; margin-top: 8px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 9px; background: #0c131d; color: var(--text); }
+.package-start-help { margin-top: 18px; font-size: 12px; color: var(--secondary); }
+.package-start-help summary { cursor: pointer; }
+.package-start-help pre { overflow-x: auto; padding: 12px; border-radius: 8px; background: #0c131d; font-size: 11px; }

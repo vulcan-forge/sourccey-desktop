@@ -33,6 +33,22 @@ struct History {
 }
 static HISTORY: OnceLock<Mutex<HashMap<String, History>>> = OnceLock::new();
 static OPERATION: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+static PACKAGE_MAINTENANCE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+pub struct PackageMaintenance;
+impl Drop for PackageMaintenance {
+    fn drop(&mut self) { PACKAGE_MAINTENANCE.store(false, std::sync::atomic::Ordering::SeqCst); }
+}
+/// Serializes runtime maintenance with controller starts. Stop remains available.
+pub fn package_maintenance() -> Result<PackageMaintenance, String> {
+    let _guard = OPERATION.try_lock().map_err(|_| "A robot command is in progress. Try again.")?;
+    if history().values().any(|h| h.active.is_some()) {
+        return Err("Stop active robot operations before changing installed packages or models.".into());
+    }
+    if PACKAGE_MAINTENANCE.swap(true, std::sync::atomic::Ordering::SeqCst) {
+        return Err("A package operation is already in progress.".into());
+    }
+    Ok(PackageMaintenance)
+}
 fn history() -> std::sync::MutexGuard<'static, HashMap<String, History>> {
     HISTORY
         .get_or_init(|| Mutex::new(HashMap::new()))
@@ -260,7 +276,7 @@ pub fn tools(lerobot: bool) -> Vec<Value> {
     if lerobot {
         tools.extend([
         schema("list_lerobot_datasets","List installed local replay datasets and their episode counts.",json!({}),&[]),
-        schema("list_lerobot_models","List cached LeRobot policy models.",json!({}),&[]),
+        schema("list_lerobot_models","List downloaded package policies and cached local models. Package policies include pinned revisions and declared observation/action features; downloading is not proof of robot compatibility.",json!({}),&[]),
         schema("start_lerobot_teleop","Start installed LeRobot teleoperation with explicitly selected leader serial ports. Requires the standard Sourccey 5555/5556 transport.",json!({"left_arm_port":{"type":"string"},"right_arm_port":{"type":"string"},"fps":{"type":"integer","minimum":1,"maximum":120}}),&["left_arm_port","right_arm_port"]),
         schema("set_lerobot_teleop_keys","Set or release the keyboard input for an active LeRobot teleop session. Empty keys releases all input.",json!({"keys":{"type":"array","items":{"type":"string"},"maxItems":8}}),&["keys"]),
         schema("start_lerobot_replay","Replay one local dataset episode through installed LeRobot. Requires standard Sourccey ports.",json!({"repo_id":{"type":"string"},"root":{"type":"string"},"episode":{"type":"integer","minimum":0},"fps":{"type":"integer","minimum":1,"maximum":120}}),&["repo_id","episode"]),
@@ -516,7 +532,10 @@ async fn execute_inner(robot: &Value, name: &str, args: &Value) -> Result<Value,
             )
             .await
             .map_err(|e| e.to_string())?;
-        return serde_json::to_value(models.data).map_err(|e| e.to_string());
+        let mut result = crate::packages::installed_models(&app)?;
+        result.retain(|m| m["status"] == "downloaded");
+        result.extend(models.data.into_iter().filter_map(|m| serde_json::to_value(m).ok()));
+        return Ok(json!(result));
     }
     let connection = live(robot).await?;
     if connection["status"] != "connected"
@@ -538,6 +557,10 @@ async fn execute_inner(robot: &Value, name: &str, args: &Value) -> Result<Value,
         return Err("The robot host must advertise protocol 1 command expiry and stop support before LeRobot execution.".into());
     }
     let _operation = OPERATION.lock().await;
+    if PACKAGE_MAINTENANCE.load(std::sync::atomic::Ordering::SeqCst)
+        || LocalSetupService::desktop_setup_progress().running {
+        return Err("Wait for package maintenance to finish before starting robot commands.".into());
+    }
     if name == "set_lerobot_teleop_keys" {
         if history().get(id).and_then(|h| h.active.as_deref()) != Some("teleop") {
             return Err("Start LeRobot teleop first".into());

@@ -227,6 +227,7 @@ pub fn tools() -> Value {
 }
 pub async fn owner_tools() -> Value {
     let mut definitions = bridge_tools().as_array().cloned().unwrap_or_default();
+    if let Some(tool) = crate::packages::slam::tool() { definitions.push(tool); }
     definitions.extend(super::execution::tools(
         super::execution::lerobot_installed().await,
     ));
@@ -267,6 +268,10 @@ async fn run_tool_with_transport(a: &Access, name: &str, args: &Value, native_to
             StatusCode::BAD_REQUEST,
             "Tool arguments must be an object.",
         ));
+    }
+    if name == "get_slam_status" {
+        if !a.admin { return Err(error(StatusCode::FORBIDDEN,"SLAM status requires the desktop owner's session.")); }
+        return crate::packages::slam::read_tool(args).await.map_err(|e|error(StatusCode::BAD_REQUEST,&e));
     }
     if super::execution::is_tool(name) {
         if !a.admin
@@ -921,6 +926,7 @@ mod execution_tests {
             admin: false,
             ..owner.clone()
         };
+        assert_eq!(run_tool(&reader, "get_slam_status", &json!({})).await.unwrap_err().0, StatusCode::FORBIDDEN);
         let rejected = run_tool(
             &reader,
             "drive_robot",

@@ -30,7 +30,11 @@ async function waitFor(script) {
 }
 async function click(name) {
   const element = await execute(`return [...document.querySelectorAll('button, summary')].find(button =>
-    (button.getAttribute('aria-label') === arguments[0] || button.innerText.trim() === arguments[0]) && button.getClientRects().length);`, [name]);
+    (button.getAttribute('aria-label') === arguments[0] || button.innerText.replace(/\\s+/g,' ').trim() === arguments[0]) && button.getClientRects().length);`, [name]);
+  if (!element) {
+    console.error(await execute(`return [...document.querySelectorAll('dialog[open] button')].map(b=>({text:b.innerText,rects:b.getClientRects().length}));`));
+    await writeFile(join(tmpdir(),'sourccey-native-package-failure.png'),Buffer.from(await request(`/session/${session}/screenshot`,undefined,'GET'),'base64'));
+  }
   assert(element, `Visible button: ${name}`);
   const id = element['element-6066-11e4-a52e-4f735466cecf'];
   await request(`/session/${session}/element/${id}/click`, {});
@@ -66,12 +70,39 @@ try {
       ws.onerror = () => finish(false);
     }).catch(() => done(false));`, [], true);
   assert.equal(socket, true, 'Authenticated robot WebSocket accepts the actual dev-server origin');
-  console.log('PASS real package IPC, AI adapter, and authenticated robot WebSocket');
+  const packages = await execute(`const done=arguments[arguments.length-1];
+    Promise.all([
+      window.__TAURI_INTERNALS__.invoke('package_download_status'),
+      window.__TAURI_INTERNALS__.invoke('preview_package_model',{packageId:'lerobot',repoId:'../escape',revision:null}).then(()=>false,()=>true),
+      window.__TAURI_INTERNALS__.invoke('download_package_model',{planId:'unreviewed'}).then(()=>false,()=>true),
+      window.__TAURI_INTERNALS__.invoke('install_package',{id:'slam',action:'install'}).then(()=>false,()=>true)
+    ]).then(([status,badRepo,unreviewed,planned])=>done({running:status.running,badRepo,unreviewed,planned})).catch(e=>done({error:String(e)}));`,[],true);
+  assert.equal(packages.running,false); assert.equal(packages.badRepo,true); assert.equal(packages.unreviewed,true); assert.equal(packages.planned,true);
+  if (process.env.SOURCCEY_TEST_MODEL_PREVIEW === '1') {
+    const preview=await execute(`const done=arguments[arguments.length-1];
+      window.__TAURI_INTERNALS__.invoke('preview_package_model',{packageId:'lerobot',repoId:'lerobot/smolvla_base',revision:null})
+        .then(p=>done({revision:p.revision,type:p.policyType,bytes:p.totalBytes,files:p.files.length})).catch(e=>done({error:String(e)}));`,[],true);
+    assert.match(preview.revision,/^[a-f0-9]{40}$/); assert.equal(preview.type,'smolvla'); assert(preview.bytes>0); assert(preview.files>0);
+    console.log('PASS live public model review via native Rust, without downloading weights');
+  }
+  if (process.env.SLAM_TEST_PORT) {
+    const spatial = await execute(`const done=arguments[arguments.length-1];
+      window.__TAURI_INTERNALS__.invoke('connect_slam_package',{port:arguments[0]})
+      .then(()=>window.__TAURI_INTERNALS__.invoke('workspace_request',{area:'robots',action:'tool',body:{name:'get_slam_status',arguments:{}}}))
+      .then(result=>done(result)).catch(e=>done({error:String(e)}));`,[Number(process.env.SLAM_TEST_PORT)],true);
+    assert.equal(spatial.ok,true);assert.equal(spatial.data.tracking,'waiting');assert.equal(spatial.data.usablePose,null);
+    await execute(`const done=arguments[arguments.length-1];window.__TAURI_INTERNALS__.invoke('disconnect_slam_package').then(()=>done(true),e=>done(String(e)));`,[],true);
+    console.log('PASS actual SLAM service connection and owner chat status tool, without movement');
+  }
+  console.log('PASS real package IPC, download boundaries, AI adapter, and authenticated robot WebSocket');
 
   await click('Open navigation');
   await click('Packages');
   await waitFor(`return document.querySelector('[aria-labelledby="packages-title"]').open && document.querySelectorAll('.package-card').length === 3;`);
   assert.equal(await execute(`return document.querySelector('[aria-labelledby="packages-title"]').innerText.includes('Open Sourccey Desktop');`), false);
+  await click('Manage LeRobot');
+  await waitFor(`return !!document.querySelector('[aria-label="LeRobot models"]');`);
+  await writeFile(join(tmpdir(),'sourccey-native-packages.png'),Buffer.from(await request(`/session/${session}/screenshot`,undefined,'GET'),'base64'));
   await click('Close packages');
   await click('Add AI connection');
   await waitFor(`return document.querySelector('[aria-labelledby="ai-title"]').open;`);

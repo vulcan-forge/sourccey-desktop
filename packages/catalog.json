@@ -1,29 +1,56 @@
 {
-  "schemaVersion": 1,
+  "schemaVersion": 2,
   "packages": [
     {
       "id": "lerobot",
       "name": "LeRobot",
-      "description": "Calibration, teleoperation, dataset recording, and policy runtimes.",
-      "platforms": ["linux", "macos", "windows"],
+      "description": "Teleoperation, recording, replay, and AI policies.",
+      "platforms": [
+        "linux",
+        "macos",
+        "windows"
+      ],
       "driver": "lerobot",
-      "module": "lerobot-vulcan"
+      "module": "lerobot-vulcan",
+      "contentTypes": [
+        "policy"
+      ],
+      "requiresApp": "0.1.4",
+      "installTarget": "desktop",
+      "integration": "runtime"
     },
     {
       "id": "harness",
-      "name": "Sourccey Harness",
-      "description": "A home for our agent harness, task execution, and evaluation tools.",
-      "platforms": ["linux", "macos", "windows"],
+      "name": "Robot Harness",
+      "description": "Plan and coordinate robot tasks.",
+      "platforms": [
+        "linux",
+        "macos",
+        "windows"
+      ],
       "driver": null,
-      "module": null
+      "module": null,
+      "contentTypes": [],
+      "requiresApp": "0.1.4",
+      "installTarget": "desktop",
+      "integration": "planned"
     },
     {
       "id": "slam",
-      "name": "SLAM tools",
-      "description": "A home for mapping, localization, and navigation tools.",
-      "platforms": ["linux", "macos", "windows"],
+      "name": "Sourccey SLAM",
+      "description": "Mapping, localization, and spatial memory.",
+      "platforms": [
+        "linux",
+        "macos",
+        "windows"
+      ],
       "driver": null,
-      "module": null
+      "module": "sourccey-slam",
+      "contentTypes": [],
+      "requiresApp": "0.1.4",
+      "installTarget": "desktop",
+      "integration": "local-service",
+      "repository": "https://github.com/vulcan-forge/sourccey-slam"
     }
   ]
 }

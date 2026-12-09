@@ -139,9 +139,14 @@ Open **Packages** in the sidebar. The versioned catalog at
 platforms:
 
 - **LeRobot:** explicit installation using the desktop runtime installer, with
-  progress, diagnostics, error reporting, and retry. Existing modules are detected.
-- **Sourccey Harness:** reserved slot; installer integration is pending.
-- **SLAM tools:** reserved slot; installer integration is pending.
+  progress, diagnostics, repair/removal, and local release versions. Add the AI
+  engine separately, then review and download public Hugging Face policy models
+  with pinned revisions, integrity checks, cancellation, and resumable retries.
+  Downloaded models appear in the policy picker and chat tools; they never start
+  execution automatically. Existing modules are detected.
+- **Robot Harness:** planned task coordination package, marked Coming soon.
+- **Sourccey SLAM:** connect its existing local service, open the map viewer, and
+  let owner chat read tracking and map status. The SLAM runtime is managed separately.
 
 See [packages/README.md](packages/README.md) for the extension contract. Unimplemented
 packages cannot be installed. Closing the package dialog does not interrupt an

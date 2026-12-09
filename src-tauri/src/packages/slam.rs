@@ -1,0 +1,206 @@
+//! Connect to an existing local Sourccey SLAM service. Never starts a robot or ingest consumer.
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+use std::{path::PathBuf, sync::Mutex, time::Duration};
+use tauri::{AppHandle, Manager};
+use tauri_plugin_opener::OpenerExt;
+static PORT: Mutex<Option<u16>> = Mutex::new(None);
+#[derive(Serialize, Deserialize)]
+struct Connection {
+    port: u16,
+}
+fn path(app: &AppHandle) -> Result<PathBuf, String> {
+    Ok(app
+        .path()
+        .app_data_dir()
+        .map_err(|e| e.to_string())?
+        .join("packages/slam.json"))
+}
+pub fn initialize(app: AppHandle) {
+    let port = path(&app)
+        .ok()
+        .and_then(|p| std::fs::read(p).ok())
+        .and_then(|b| serde_json::from_slice::<Connection>(&b).ok())
+        .filter(|c| c.port >= 1024)
+        .map(|c| c.port);
+    *PORT.lock().unwrap_or_else(|e| e.into_inner()) = port;
+}
+fn configured() -> Option<u16> {
+    *PORT.lock().unwrap_or_else(|e| e.into_inner())
+}
+pub fn tool() -> Option<Value> {
+    configured().map(|_| json!({"name":"get_slam_status","description":"Read the desktop owner's connected Sourccey SLAM service: tracking, input freshness, sensor health and last map pose. Usable pose is null when tracking is lost or input is stale. Coordinates are metres/radians in the map frame. This tool cannot move hardware or change a map.","inputSchema":{"type":"object","properties":{},"additionalProperties":false},"annotations":{"readOnlyHint":true,"destructiveHint":false,"openWorldHint":false}}))
+}
+fn validate(mut value: Value) -> Result<Value, String> {
+    if !value["tracking"].is_string()
+        || !value["revision"].is_u64()
+        || !value["scan"].is_array()
+        || !value
+            .get("pose")
+            .is_some_and(|p| p.is_null() || p.is_object())
+        || !matches!(value["age_basis"].as_str(), Some("acquisition" | "receipt"))
+    {
+        return Err("This port is not serving a compatible Sourccey SLAM API.".into());
+    }
+    let usable = value["tracking"] == "tracking"
+        && value["age_s"]
+            .as_f64()
+            .is_some_and(|n| n.is_finite() && (0.0..2.0).contains(&n));
+    value["usablePose"] = if usable {
+        value["pose"].clone()
+    } else {
+        Value::Null
+    };
+    value["coordinateFrame"] = json!("map");
+    value["receivedAt"] = json!(chrono::Utc::now().timestamp_millis());
+    // The status tool doesn't need scan points, source paths, image history or motion proposals.
+    let mut summary = serde_json::Map::new();
+    for key in [
+        "tracking",
+        "revision",
+        "age_s",
+        "receipt_age_s",
+        "age_basis",
+        "input_hz",
+        "pose",
+        "usablePose",
+        "coordinateFrame",
+        "receivedAt",
+        "health",
+        "coverage",
+        "stereo_configured",
+    ] {
+        if let Some(v) = value.get(key) {
+            summary.insert(key.into(), v.clone());
+        }
+    }
+    Ok(Value::Object(summary))
+}
+async fn query(port: u16) -> Result<Value, String> {
+    if port < 1024 {
+        return Err("Use a local SLAM port between 1024 and 65535.".into());
+    }
+    let client = reqwest::Client::builder()
+        .no_proxy()
+        .redirect(reqwest::redirect::Policy::none())
+        .timeout(Duration::from_secs(3))
+        .build()
+        .map_err(|e| e.to_string())?;
+    let mut response=client.get(format!("http://127.0.0.1:{port}/api/status")).send().await.map_err(|_|format!("Sourccey SLAM is not available on port {port}. Start its local service and try again."))?;
+    if !response.status().is_success() {
+        return Err(format!(
+            "SLAM returned HTTP {}.",
+            response.status().as_u16()
+        ));
+    }
+    let mut bytes = vec![];
+    while let Some(chunk) = response
+        .chunk()
+        .await
+        .map_err(|_| "Could not read SLAM status.")?
+    {
+        if bytes.len() + chunk.len() > 2 * 1024 * 1024 {
+            return Err("SLAM status exceeded the supported size.".into());
+        }
+        bytes.extend_from_slice(&chunk);
+    }
+    validate(serde_json::from_slice(&bytes).map_err(|_| "SLAM returned invalid status data.")?)
+}
+pub async fn status() -> Value {
+    let Some(port) = configured() else {
+        return json!({"status":"available","connected":false,"port":7410});
+    };
+    match query(port).await {
+        Ok(summary) => json!({"status":"connected","connected":true,"port":port,"summary":summary}),
+        Err(error) => json!({"status":"offline","connected":false,"port":port,"error":error}),
+    }
+}
+pub async fn read_tool(args: &Value) -> Result<Value, String> {
+    if !args.as_object().is_some_and(|m| m.is_empty()) {
+        return Err("get_slam_status accepts no arguments.".into());
+    }
+    query(configured().ok_or("Connect the Sourccey SLAM package first.")?).await
+}
+#[tauri::command]
+pub async fn connect_slam_package(app: AppHandle, port: u16) -> Result<Value, String> {
+    let summary = query(port).await?;
+    let target = path(&app)?;
+    std::fs::create_dir_all(target.parent().ok_or("Invalid SLAM settings directory")?)
+        .map_err(|e| e.to_string())?;
+    std::fs::write(
+        target,
+        serde_json::to_vec(&Connection { port }).map_err(|e| e.to_string())?,
+    )
+    .map_err(|e| e.to_string())?;
+    *PORT.lock().unwrap_or_else(|e| e.into_inner()) = Some(port);
+    Ok(json!({"status":"connected","connected":true,"port":port,"summary":summary}))
+}
+#[tauri::command]
+pub fn disconnect_slam_package(app: AppHandle) -> Result<(), String> {
+    let target = path(&app)?;
+    if target.exists() {
+        std::fs::remove_file(target).map_err(|e| e.to_string())?;
+    }
+    *PORT.lock().unwrap_or_else(|e| e.into_inner()) = None;
+    Ok(())
+}
+#[tauri::command]
+pub async fn open_slam_package(app: AppHandle) -> Result<(), String> {
+    let port = configured().ok_or("Connect Sourccey SLAM first.")?;
+    query(port).await?;
+    app.opener()
+        .open_url(format!("http://127.0.0.1:{port}/"), None::<&str>)
+        .map_err(|e| e.to_string())
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn rejects_unrelated_services_and_keeps_missing_or_stale_pose_unusable() {
+        assert!(validate(json!({"ok":true})).is_err());
+        let value = json!({"tracking":"tracking","revision":1,"scan":[],"pose":{"x":1,"y":2,"theta":0},"age_basis":"receipt","age_s":0.1,"source":"private/path"});
+        let result = validate(value.clone()).unwrap();
+        assert_eq!(result["usablePose"]["x"], 1);
+        assert!(result.get("source").is_none());
+        assert!(result.get("scan").is_none());
+        for (tracking, age) in [("lost", 0.1), ("stale", 0.1), ("tracking", 3.0)] {
+            let mut v = value.clone();
+            v["tracking"] = json!(tracking);
+            v["age_s"] = json!(age);
+            assert!(validate(v).unwrap()["usablePose"].is_null());
+        }
+        let mut v = value;
+        v["pose"] = Value::Null;
+        assert!(validate(v).unwrap()["usablePose"].is_null());
+    }
+    #[tokio::test]
+    async fn only_reads_status_from_explicit_loopback_port() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let worker = tokio::spawn(async move {
+            let (mut stream, _) = listener.accept().await.unwrap();
+            let mut request = [0; 4096];
+            let n = stream.read(&mut request).await.unwrap();
+            assert!(String::from_utf8_lossy(&request[..n]).starts_with("GET /api/status "));
+            let body=json!({"tracking":"waiting","revision":0,"scan":[],"pose":null,"age_basis":"receipt","age_s":null}).to_string();
+            stream
+                .write_all(
+                    format!(
+                        "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                        body.len(),
+                        body
+                    )
+                    .as_bytes(),
+                )
+                .await
+                .unwrap();
+        });
+        assert_eq!(query(port).await.unwrap()["tracking"], "waiting");
+        worker.await.unwrap();
+        assert!(query(80).await.is_err());
+        assert!(read_tool(&json!({"url":"http://example.org"}))
+            .await
+            .is_err());
+    }
+}

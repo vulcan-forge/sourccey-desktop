@@ -1,5 +1,6 @@
-# Sourccey Harness
+# Robot Harness
 
-Reserved package slot for the agent harness and evaluation tools. No download,
-installer, or runtime is registered yet. Add a native driver and compatibility
-metadata before changing its catalog driver from null.
+Planned Sourccey package for task planning, coordination, and evaluation.
+The harness runtime does not exist yet; its package card is marked **Coming soon**
+and cannot install or execute anything. It is separate from both LeRobot and
+Sourccey SLAM. Register its own native driver and compatible release when ready.

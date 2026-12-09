@@ -1,77 +1,96 @@
 "use client";
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { invoke, isTauri } from "@tauri-apps/api/core";
-import { Box, Check, Download, X } from "lucide-react";
+import { Box, Check, ChevronDown, Download, X } from "lucide-react";
 import catalog from "../../../packages/catalog.json";
-
-type Package = (typeof catalog.packages)[number] & { status: "available" | "installed" | "planned"; error?: string };
-type Progress = { running: boolean; status: string | null; percent: number; message?: string; error?: string; log?: string[] };
+import { PackageModels } from "./package-models";
+import { PackageSlam } from "./package-slam";
+import type { DesktopPackage, ModelDownload } from "../lib/packages";
+type Progress = { running: boolean; action?: string; status: string | null; startedAt?: number; percent: number; message?: string; error?: string; log?: string[] };
 const subscribeToRuntime = () => () => {};
 const serverRuntime = () => false;
 export function Packages({ open, onClose }: { open: boolean; onClose: () => void }) {
-  // Match the static HTML first, then detect the native runtime after hydration.
   const desktop = useSyncExternalStore(subscribeToRuntime, isTauri, serverRuntime);
   const dialog = useRef<HTMLDialogElement>(null);
-  const previousStatus = useRef<string | null>(null);
-  const [packages, setPackages] = useState<Package[]>(catalog.packages.map(p => ({ ...p, status: p.driver ? "available" : "planned" })));
+  const previousStatus = useRef("");
+  const [packages, setPackages] = useState<DesktopPackage[]>(catalog.packages.map(p => ({ ...p, status: p.driver || p.integration === "local-service" ? "available" : "planned" })));
   const [progress, setProgress] = useState<Progress | null>(null);
+  const [download, setDownload] = useState<ModelDownload | null>(null);
   const [busy, setBusy] = useState(false);
   const [loading, setLoading] = useState(true);
+  const [expanded, setExpanded] = useState<string | null>(null);
+  const [remove, setRemove] = useState<string | null>(null);
   const [error, setError] = useState("");
   const load = useCallback(async () => {
     if (!isTauri()) { setLoading(false); return; }
-    try {
-      const result = await invoke<{ packages: Package[] }>("list_packages");
-      setPackages(result.packages);
-    } catch (e) { setError(String(e)); }
+    try { const result = await invoke<{ packages: DesktopPackage[] }>("list_packages"); setPackages(result.packages); }
+    catch (e) { setError(String(e)); }
     finally { setLoading(false); }
   }, []);
+  const refresh = useCallback(async () => {
+    await load();
+    if (isTauri()) setDownload(await invoke<ModelDownload>("package_download_status"));
+  }, [load]);
   useEffect(() => {
     if (open) { dialog.current?.showModal(); void load(); }
     else dialog.current?.close();
   }, [open, load]);
   useEffect(() => {
     if (!open || !isTauri()) return;
-    let live = true;
-    let inFlight = false;
+    let live = true; let inFlight = false;
     const poll = async () => {
-      if (inFlight) return;
-      inFlight = true;
+      if (inFlight) return; inFlight = true;
       try {
-        const next = await invoke<Progress>("desktop_setup_progress");
+        const [next, content] = await Promise.all([invoke<Progress>("desktop_setup_progress"), invoke<ModelDownload>("package_download_status")]);
         if (live) {
-          setProgress(next);
-          setBusy(next.running);
-          if (!next.running && next.status === "success" && previousStatus.current !== "success") void load();
-          previousStatus.current = next.status;
+          setProgress(next); setBusy(next.running); setDownload(content);
+          const signature = `${next.action}:${next.startedAt}:${next.running}:${next.status}:${content?.running}:${content?.status}`;
+          if (signature !== previousStatus.current) { previousStatus.current = signature; await load(); }
         }
       } catch (e) { if (live) setError(String(e)); }
       finally { inFlight = false; }
     };
-    void poll();
-    const timer = setInterval(() => void poll(), 1500);
+    void poll(); const timer = setInterval(() => void poll(), 1000);
     return () => { live = false; clearInterval(timer); };
   }, [open, load]);
-  const install = async (id: string) => {
+  const install = async (id: string, action = "install") => {
     setBusy(true); setError("");
-    try { await invoke("install_package", { id }); }
+    try { await invoke("install_package", { id, action }); setRemove(null); }
     catch (e) { setError(String(e)); setBusy(false); }
   };
   return <dialog aria-labelledby="packages-title" className="ai-dialog packages-dialog" ref={dialog} onCancel={onClose} onClick={e => { if (e.target === dialog.current) onClose(); }}>
     <div className="ai-dialog-heading"><div><Box size={20} /><h2 id="packages-title">Packages</h2></div><button className="icon-button" aria-label="Close packages" onClick={onClose}><X size={18} /></button></div>
     <div className="packages-content">
-      <p>Extend your workspace. Install only the tools you need.</p>
-      {!desktop && <p role="status">Open Sourccey Desktop to install packages.</p>}
+      <p>Your robot tools, in one place.</p>
+      {!desktop && <p role="status">Open Sourccey Desktop to install packages and download models.</p>}
       {error && <p className="provider-error" role="alert">{error}</p>}
-      {packages.map(p => <article className="package-card" key={p.id}>
-        <div><h3>{p.name}</h3><p>{p.description}</p><small>{p.platforms.join(" · ")}</small>{p.error && <p role="alert">{p.error}</p>}</div>
-        {p.status === "planned" ? <span className="package-status">Coming soon</span> : p.status === "installed" ? <span className="package-status"><Check size={14} /> Installed</span> : <button className="discover-button" disabled={!desktop || busy || loading} onClick={() => void install(p.id)}><Download size={15} />{busy ? "Installing…" : "Install"}</button>}
-      </article>)}
-      {progress && (progress.running || progress.error || progress.status === "success") && <div className="package-progress" role="status" aria-live="polite">
-        <p>{progress.error || progress.message || (progress.running ? "Preparing LeRobot…" : "Package installed")}</p>
+      {progress && (progress.running || progress.error) && <div className="package-progress" role="status" aria-live="polite">
+        <p>{progress.error || progress.message || (progress.running ? "Preparing package…" : "Package operation complete")}</p>
         {progress.running && <progress value={progress.percent} max={100} aria-label="Package installation progress" />}
         {!!progress.log?.length && <details><summary>Installation details</summary><pre>{progress.log.join("\n")}</pre></details>}
       </div>}
+      {packages.map(p => <article className="package-entry" key={p.id}>
+        <div className="package-card"><div><h3>{p.name}</h3><p>{p.description}</p>{p.error && <p role="alert">{p.error}</p>}</div>
+          {p.status === "planned" ? <span className="package-status">Coming soon</span> : p.status === "connected" ? <span className="package-status"><Check size={14} />Connected</span> : p.integration === "local-service" ? <span className="package-status">{p.status === "offline" ? "Offline" : "Local service"}</span> : p.status === "installed" ? <span className="package-status"><Check size={14} />Installed</span> : <button className="discover-button" disabled={!desktop || busy || loading} onClick={() => void install(p.id)}><Download size={15} />{busy ? "Installing…" : "Install"}</button>}
+        </div>
+        {p.status !== "planned" && <>
+          <button className="package-manage" aria-expanded={expanded === p.id} onClick={() => setExpanded(expanded === p.id ? null : p.id)}>Manage {p.name}<ChevronDown size={15} /></button>
+          {expanded === p.id && <div className="package-detail">
+            {p.integration === "local-service" ? <PackageSlam pkg={p} desktop={desktop} onChange={load} /> : <>
+            <div className="package-section-heading"><h4>Runtime</h4><span>{p.status === "installed" ? "Installed on this desktop" : "Not installed"}</span></div>
+            <p className="package-note">{p.runtime?.version || p.runtime?.revision?.slice(0,8) || "Robot tools and dependencies"}{p.runtime?.development ? " · Development checkout" : ""}</p>
+            <div className="package-actions">
+              <button className="package-secondary" disabled={!desktop || busy || loading} onClick={() => void install(p.id, p.status === "installed" ? "repair" : "install")}>{p.status === "installed" ? "Repair runtime" : "Install runtime"}</button>
+              {p.canRemove && p.status === "installed" && <button className="package-secondary" disabled={!desktop || busy} onClick={() => setRemove(p.id)}>Remove runtime</button>}
+            </div>
+            {remove === p.id && <div className="package-remove-confirm"><p>Remove the runtime? Downloaded models will stay on this desktop.</p><button disabled={busy} onClick={() => void install(p.id, "remove")}>Confirm removal</button><button onClick={() => setRemove(null)}>Keep runtime</button></div>}
+            <div className="package-ai-engine"><div><strong>AI engine</strong><p className="package-note">Optional inference dependencies, including XVLA. Model weights are separate.</p></div>{p.aiEngineInstalled ? <span className="package-status"><Check size={14} />Installed</span> : <button className="package-secondary" disabled={!desktop || busy || p.status !== "installed"} onClick={() => void install(p.id, "ai-engine")}>Install AI engine</button>}</div>
+            <PackageModels pkg={p} desktop={desktop} download={download} onChange={refresh} />
+            </>}
+          </div>}
+        </>}
+      </article>)}
+
     </div>
   </dialog>;
 }

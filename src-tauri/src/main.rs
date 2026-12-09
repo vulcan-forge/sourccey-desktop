@@ -474,6 +474,7 @@ fn main() {
                 .map_err(std::io::Error::other)?;
             app.manage(workspace);
             workspace::execution::initialize(app.handle().clone());
+            packages::slam::initialize(app.handle().clone());
             // Database initialization
             let app_handle = app.handle();
             tauri::async_runtime::block_on(async {
@@ -502,6 +503,15 @@ fn main() {
             workspace::workspace_info,
             packages::list_packages,
             packages::install_package,
+            packages::slam::connect_slam_package,
+            packages::slam::disconnect_slam_package,
+            packages::slam::open_slam_package,
+            packages::models::preview_package_model,
+            packages::models::download_package_model,
+            packages::models::package_download_status,
+            packages::models::cancel_package_download,
+            packages::models::retry_package_download,
+            packages::models::remove_package_model,
             get_command_log,
             add_command_log,
             update_command_log,

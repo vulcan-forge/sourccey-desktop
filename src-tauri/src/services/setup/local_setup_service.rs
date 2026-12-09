@@ -146,6 +146,32 @@ lazy_static! {
 }
 
 impl LocalSetupService {
+    /// Local identity only: opening Packages must not contact release servers.
+    pub fn package_identity(app: &AppHandle) -> serde_json::Value {
+        let release = Self::resolve_current_lerobot_release_info(app);
+        serde_json::json!({"version": release.tag, "revision": release.commit,
+            "development": BuildService::is_dev_mode()})
+    }
+
+    pub fn remove_package(app: &AppHandle) -> Result<(), String> {
+        if BuildService::is_dev_mode() {
+            return Err("Development checkouts are managed in your source tree and cannot be removed here.".into());
+        }
+        let root = app.path().app_data_dir().map_err(|e| e.to_string())?;
+        let runtime = root.join("modules/lerobot-vulcan");
+        if runtime.exists() {
+            if fs::symlink_metadata(&runtime).map_err(|e| e.to_string())?.file_type().is_symlink() {
+                return Err("Refusing to remove a linked runtime.".into());
+            }
+            fs::remove_dir_all(runtime).map_err(|e| e.to_string())?;
+        }
+        for name in ["lerobot_vulcan_installed", "lerobot_vulcan_commit.json", "lerobot_vulcan_desktop_extras_installed"] {
+            let path = root.join("setup").join(name);
+            if path.exists() { fs::remove_file(path).map_err(|e| e.to_string())?; }
+        }
+        Ok(())
+    }
+
     const SOURCCEY_DESKTOP_RUNTIME_EXTRA: &str = "sourccey-desktop";
     // Desktop AI content combines the Sourccey controller profile with XVLA.
     const SOURCCEY_DESKTOP_EXTRA: &str = "sourccey-desktop,xvla";
@@ -566,6 +592,7 @@ impl LocalSetupService {
 
     pub fn run_desktop_extras(app_handle: &AppHandle) -> Result<(), String> {
         let emit = |progress: SetupProgress| {
+            Self::record_desktop_progress(&progress);
             let _ = app_handle.emit("setup:desktop-extras-progress", progress);
         };
         let result = (|| {

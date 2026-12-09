@@ -72,7 +72,7 @@ function LeRobotControls({ w }: { w: Workspace }) {
   const [model, setModel] = useState(""); const [task, setTask] = useState(""); const [duration, setDuration] = useState("30");
   const [fps, setFps] = useState("30");
   const [datasets, setDatasets] = useState<{ repo_id: string; path: string; name: string; total_episodes: number }[]>([]);
-  const [models, setModels] = useState<{ id: string; name: string; model_path?: string; path?: string }[]>([]);
+  const [models, setModels] = useState<{ id: string; name: string; model_path?: string; path?: string; revision?: string }[]>([]);
   const { runtime } = w;
   const installed = runtime.snapshot?.lerobotInstalled === true;
   const active = runtime.snapshot?.activeOperation;
@@ -89,6 +89,12 @@ function LeRobotControls({ w }: { w: Workspace }) {
     window.addEventListener("blur", release); document.addEventListener("visibilitychange", release);
     return () => { release(); window.removeEventListener("blur",release); document.removeEventListener("visibilitychange",release); };
   }, [active, w.selected]);
+  useEffect(() => {
+    if (mode !== "policy" || !installed || !w.selected) return;
+    let live = true;
+    void robotTool<typeof models>(w.selected, "list_lerobot_models").then(items => { if (live) setModels(items); }).catch(() => {});
+    return () => { live = false; };
+  }, [mode, installed, w.selected]);
   const start = (e: React.FormEvent) => {
     e.preventDefault();
     if (mode === "teleop") void runtime.run("start_lerobot_teleop", { left_arm_port:leftPort, right_arm_port:rightPort, fps:Number(fps) });
@@ -103,7 +109,7 @@ function LeRobotControls({ w }: { w: Workspace }) {
       <fieldset disabled={disabled}>
         {mode==="teleop" && <><label>Left leader port<input aria-label="Left leader port" value={leftPort} onChange={e=>setLeftPort(e.target.value)} placeholder="/dev/ttyACM0 or COM3" required /></label><label>Right leader port<input aria-label="Right leader port" value={rightPort} onChange={e=>setRightPort(e.target.value)} placeholder="/dev/ttyACM1 or COM4" required /></label><p className="robot-note">Use calibrated leader arms. Keyboard input below controls the base after teleop starts.</p></>}
         {mode==="replay" && <><label>Dataset<select aria-label="Replay dataset" value={repo} onChange={e=>{setRepo(e.target.value);setRoot(datasets.find(d=>d.repo_id===e.target.value)?.path||"");}}><option value="">Choose a local dataset</option>{datasets.map(d=><option key={d.path} value={d.repo_id}>{d.name} · {d.total_episodes} episodes</option>)}</select></label><label>Dataset repository<input aria-label="Dataset repository" value={repo} onChange={e=>setRepo(e.target.value)} placeholder="vulcan-studio/my-robot" required /></label><label>Dataset root<input aria-label="Dataset root" value={root} onChange={e=>setRoot(e.target.value)} placeholder="Optional local dataset path" /></label><label>Episode<input aria-label="Replay episode" type="number" min="0" step="1" value={episode} onChange={e=>setEpisode(e.target.value)} required /></label></>}
-        {mode==="policy" && <><label>Policy path or repository<input aria-label="Policy path" list="lerobot-models" value={model} onChange={e=>setModel(e.target.value)} placeholder="Local checkpoint or owner/model" required /><datalist id="lerobot-models">{models.map(m=><option key={m.id} value={m.model_path||m.path||m.name}/>)}</datalist></label><label>Task<textarea aria-label="Policy task" maxLength={1000} value={task} onChange={e=>setTask(e.target.value)} placeholder="Describe the task" required /></label><label>Duration (seconds)<input aria-label="Policy duration" type="number" min="1" max="600" value={duration} onChange={e=>setDuration(e.target.value)} required /></label></>}
+        {mode==="policy" && <><label>Policy path or repository<input aria-label="Policy path" list="lerobot-models" value={model} onChange={e=>setModel(e.target.value)} placeholder="Local checkpoint or owner/model" required /><datalist id="lerobot-models">{models.map(m=><option key={m.id} value={m.model_path||m.path||m.name}>{m.name}{m.revision ? ` · ${m.revision.slice(0,8)}` : ""}</option>)}</datalist></label><label>Task<textarea aria-label="Policy task" maxLength={1000} value={task} onChange={e=>setTask(e.target.value)} placeholder="Describe the task" required /></label><label>Duration (seconds)<input aria-label="Policy duration" type="number" min="1" max="600" value={duration} onChange={e=>setDuration(e.target.value)} required /></label></>}
         <label>Frames per second<input aria-label="Operation FPS" type="number" min="1" max="120" value={fps} onChange={e=>setFps(e.target.value)} required /></label>
         <button className="robot-primary" type="submit"><Play size={15}/>Start {mode==="policy"?"AI policy":mode}</button>
       </fieldset>

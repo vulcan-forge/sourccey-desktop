@@ -22,7 +22,7 @@ page.setDefaultTimeout(10000);
 const errors = [];
 page.on('pageerror', e => errors.push(e.message));
 await page.addInitScript(({ frame }) => {
-  const state = window.__workspaceTest = { calls: [], connected: false, installed: false, installAttempts: 0, hasRobot: false, stale: false, active: null, actions: [], events: [] };
+  const state = window.__workspaceTest = { calls: [], connected: false, installed: false, installAttempts: 0, hasRobot: false, stale: false, active: null, actions: [], events: [], download: {running:false,status:"",downloadedBytes:0,totalBytes:0}, packageModels: [], slamConnected:false };
   const connection = () => ({ connected: true, provider: 'local', model: 'local-test', connections: [{ provider: 'local', model: 'local-test', models: [{ id: 'local-test', name: 'Local test model' }] }], tools: [] });
   window.isTauri = true;
   window.__TAURI_INTERNALS__ = {
@@ -55,10 +55,22 @@ await page.addInitScript(({ frame }) => {
         if (args.action === 'chat') return { ok: true, data: { message: 'Hello from the test model.', tools: [] } };
         return { ok: true, data: state.connected ? connection() : { connected: false, connections: [] } };
       }
+      if (command === 'connect_slam_package') { if(args.port===17411) throw new Error('SLAM is not available on port 17411'); state.slamConnected=true; return; }
+      if (command === 'disconnect_slam_package') { state.slamConnected=false; return; }
+      if (command === 'open_slam_package') return;
+      if (command === 'package_download_status') return state.download;
+      if (command === 'preview_package_model') {
+        if (args.repoId === 'invalid/model') throw new Error('This is not a LeRobot policy');
+        return {id:'reviewed-model',repoId:args.repoId,revision:'a'.repeat(40),policyType:'act',totalBytes:4096,availableBytes:999999999,files:[{path:'config.json',size:96},{path:'model.safetensors',size:4000}],license:'apache-2.0',inputFeatures:{'observation.state':{shape:[14]}},outputFeatures:{action:{shape:[14]}}};
+      }
+      if (command === 'download_package_model') { state.download={running:true,status:'downloading',repoId:'test/policy',downloadedBytes:1024,totalBytes:4096,currentFile:'model.safetensors'}; return; }
+      if (command === 'cancel_package_download') { state.download={...state.download,running:false,status:'cancelled',error:'Download cancelled. Retry to resume.'}; return; }
+      if (command === 'retry_package_download') { state.download={...state.download,running:false,status:'completed',downloadedBytes:4096}; state.packageModels=[{id:'model-1',name:'test/policy',repoId:'test/policy',revision:'a'.repeat(40),policyType:'act',totalBytes:4096,status:'downloaded',model_path:'/tmp/downloaded-policy',compatibility:'requires_robot_check'}]; return; }
+      if (command === 'remove_package_model') { state.packageModels=[]; return; }
       if (command === 'list_packages') return { schemaVersion: 1, packages: [
-        { id: 'lerobot', name: 'LeRobot', description: 'Calibration and teleoperation.', platforms: ['linux', 'macos', 'windows'], driver: 'lerobot', status: state.installed ? 'installed' : 'available' },
-        { id: 'harness', name: 'Sourccey Harness', description: 'Harness tools.', platforms: ['linux', 'macos', 'windows'], driver: null, status: 'planned' },
-        { id: 'slam', name: 'SLAM tools', description: 'Mapping tools.', platforms: ['linux', 'macos', 'windows'], driver: null, status: 'planned' },
+        { id: 'lerobot', name: 'LeRobot', description: 'Calibration and teleoperation.', platforms: ['linux', 'macos', 'windows'], driver: 'lerobot', models:state.packageModels,runtime:{version:'vulcan/0.6.0',revision:'b'.repeat(40),development:true},aiEngineInstalled:false,canRemove:false,status: state.installed ? 'installed' : 'available' },
+        { id: 'harness', name: 'Robot Harness', description: 'Plan and coordinate robot tasks.', platforms: ['linux', 'macos', 'windows'], driver: null, status: 'planned' },
+        { id: 'slam', name: 'Sourccey SLAM', description: 'Mapping, localization, and spatial memory.', platforms: ['linux', 'macos', 'windows'], driver: null, integration:'local-service',status:state.slamConnected?'connected':'available',connection:{port:7410,connected:state.slamConnected,summary:{tracking:'waiting'}} },
       ] };
       if (command === 'install_package') {
         state.installAttempts++;
@@ -156,12 +168,48 @@ try {
   await page.getByRole('button', { name: 'Packages', exact: true }).click();
   const packages = page.getByRole('dialog');
   await packages.getByRole('heading', { name: 'Packages', exact: true }).waitFor();
-  assert.equal(await packages.getByText('Coming soon', { exact: true }).count(), 2);
+  assert.equal(await packages.getByText('Coming soon', { exact: true }).count(), 1);
+  await packages.getByRole('heading',{name:'Robot Harness',exact:true}).waitFor();
+  await packages.getByRole('button',{name:'Manage Sourccey SLAM',exact:true}).click();
+  assert.equal(await packages.getByRole('heading',{name:'AI models',exact:true}).count(),0,'SLAM does not show LeRobot model controls');
+  await packages.getByRole('spinbutton',{name:'SLAM port',exact:true}).fill('17411');
+  await packages.getByRole('button',{name:'Connect SLAM',exact:true}).click();
+  await packages.getByRole('alert').filter({hasText:'SLAM is not available'}).waitFor();
+  await packages.getByRole('spinbutton',{name:'SLAM port',exact:true}).fill('7410');
+  await packages.getByRole('button',{name:'Connect SLAM',exact:true}).click();
+  await packages.getByRole('button',{name:'Open map',exact:true}).click();
+  await packages.getByRole('button',{name:'Disconnect SLAM',exact:true}).click();
+  await packages.getByRole('button',{name:'Connect SLAM',exact:true}).waitFor();
+  console.log('PASS distinct Harness, SLAM connection, and LeRobot package entries');
   await packages.getByRole('button', { name: 'Install', exact: true }).click();
   await packages.getByRole('alert').filter({ hasText: 'Test installer is offline' }).waitFor();
   await packages.getByRole('button', { name: 'Install', exact: true }).click();
   await packages.getByText('Installed', { exact: true }).waitFor();
+  await packages.getByRole('button', {name:'Manage LeRobot',exact:true}).click();
+  await packages.getByRole('heading', {name:'AI models',exact:true}).waitFor();
+  assert.equal(await packages.getByRole('button', {name:'Install AI engine',exact:true}).isEnabled(),true);
+  await packages.getByRole('textbox',{name:'Policy repository',exact:true}).fill('invalid/model');
+  await packages.getByRole('button',{name:'Review download',exact:true}).click();
+  await packages.getByRole('alert').filter({hasText:'This is not a LeRobot policy'}).waitFor();
+  await packages.getByRole('textbox',{name:'Policy repository',exact:true}).fill('test/policy');
+  await packages.getByRole('button',{name:'Review download',exact:true}).click();
+  await packages.getByLabel('Model download review').waitFor();
+  assert.equal(await page.evaluate(()=>window.__workspaceTest.calls.filter(c=>c.command==='download_package_model').length),0,'Review never starts a download');
   await page.screenshot({ path: '/tmp/sourccey-packages.png' });
+  await packages.getByLabel('Model download review').scrollIntoViewIfNeeded();
+  await page.screenshot({ path: '/tmp/sourccey-model-download-review.png' });
+  await packages.getByRole('button',{name:'Download model · 4 KB',exact:true}).click();
+  await packages.getByRole('button',{name:'Cancel download',exact:true}).click();
+  await packages.getByRole('button',{name:'Retry download',exact:true}).click();
+  await packages.getByText('Downloaded · Robot compatibility needs checking',{exact:true}).waitFor();
+  assert.equal(await page.evaluate(()=>window.__workspaceTest.active),null,'Downloading never starts robot execution');
+  await packages.getByRole('button',{name:'Remove test/policy',exact:true}).click();
+  await packages.getByRole('button',{name:'Keep model',exact:true}).click();
+  assert.equal(await packages.getByText('Downloaded · Robot compatibility needs checking',{exact:true}).count(),1);
+  await packages.getByRole('button',{name:'Remove test/policy',exact:true}).click();
+  await packages.getByRole('button',{name:'Remove model',exact:true}).click();
+  await packages.getByText('No models downloaded yet.',{exact:true}).waitFor();
+  console.log('PASS reviewed model downloads, cancel, retry, installed content, and explicit removal');
   await packages.getByRole('button', { name: 'Close packages' }).click();
   console.log('PASS package slots, failed installation, retry, and installed state');
   await page.getByRole('button',{name:'Close navigation',exact:true}).click();
