@@ -13,6 +13,11 @@ export type HarnessVisual = {
   kind: "camera" | "route";
   createdAt: number;
   ageSeconds?: number;
+  /** Client-only monotonic receipt anchor; never used as source evidence. */
+  receivedAtMonotonic?: number;
+  unavailable?: "expired" | "removed";
+  evidenceAgeSeconds?: number | null;
+  evidenceAgeBasis?: "receipt" | "acquisition";
   expiresAfterSeconds: number;
   previewOnly: true;
   coordinateFrame: "image_normalized" | "map";
@@ -26,5 +31,14 @@ export type HarnessVisual = {
   goal?: [number, number];
   pose?: { x: number; y: number; yaw?: number };
   path?: [number, number][];
-  robotAssociation?: "not_verified";
+  robotAssociation?: "verified" | "not_verified";
+  associationEvidence?: MapAssociation;
+};
+
+export type MapAssociation = {
+  status: "verified" | "not_verified";
+  reason: string;
+  method?: "adapter_address";
+  sourceId?: string;
+  serviceEpoch?: string;
 };

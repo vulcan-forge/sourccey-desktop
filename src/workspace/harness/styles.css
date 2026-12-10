@@ -18,3 +18,8 @@
 .harness-marker > span { position: absolute; left: 0; bottom: 100%; max-width: 180px; padding: 2px 5px; background: #0b101de8; border-radius: 3px; font: 11px sans-serif; white-space: nowrap; }
 .harness-route { display: block; width: 100%; background: #080d13; border-radius: 8px; }
 .harness-route text { fill: #ced9e8; font: 11px sans-serif; }
+.harness-freshness { display: flex; flex-wrap: wrap; gap: 5px 14px; margin-bottom: 10px; color: var(--muted); font-size: 11px; }
+.harness-freshness > strong { flex-basis: 100%; color: #ffcd68; font-weight: 400; }
+.harness-expired { padding: 14px; border: 1px solid var(--line); border-radius: 8px; color: #ffcd68; font-size: 12px; }
+.harness-association { margin: 12px 0; padding: 10px; border: 1px solid var(--line); border-radius: 8px; font-size: 12px; }
+.harness-association p { margin: 6px 0 0; color: var(--muted); line-height: 1.5; }
