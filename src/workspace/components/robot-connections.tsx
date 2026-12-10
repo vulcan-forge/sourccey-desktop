@@ -3,6 +3,7 @@ import { Copy,KeyRound,Link2,Plus,Unplug } from "@/workspace/components/icons";
 import { desktopInfo,workspaceFetch } from "@/workspace/lib/transport";
 import { isTauri } from "@tauri-apps/api/core";
 import { useEffect,useRef,useState,useSyncExternalStore } from "react";
+import { ConnectionIntro } from "./connection-intro";
 import { BackButton } from "./back-button";
 type Bridge = { id: string; name: string; online: boolean; robotCount: number };
 const subscribe = () => () => {};
@@ -145,10 +146,10 @@ export function RobotConnections({
 
       </div>
       <div className="ai-dialog-content">
+        <ConnectionIntro icon={<Link2 size={20}/>} title="Robot connections" subtitle="Pair devices and manage MCP access"/>
         <h3>Local bridges</h3>
         <p className="provider-note">
-          Pair a local bridge on this desktop. It reports compatible robots
-          to this workspace. LAN discovery also works without a bridge.
+          Pair a bridge to add robots. LAN discovery also works directly.
         </p>
         <div className="bridge-list">
           {bridges.length ? (
@@ -188,8 +189,7 @@ export function RobotConnections({
         {code && (
           <div className="bridge-pair-code">
             <p className="provider-note">
-              Run this from a Vulcan web-app source checkout on this desktop. This code
-              expires in 10 minutes and can be used once.
+              Run in a Vulcan source checkout. Single-use code; expires in 10 minutes.
             </p>
             <code>{command}</code>
             <button
@@ -208,7 +208,7 @@ export function RobotConnections({
         <div className="connected-providers">
           <h3>Agent access</h3>
           <p className="provider-note">
-            Integrated API and MCP tools for your LLMs. Full tool access is the default.
+            Connect LLMs through API or MCP tools.
           </p>
           <label className="agent-endpoint">
             MCP endpoint<code>{origin}/mcp</code>
@@ -258,8 +258,8 @@ export function RobotConnections({
             Revoke agent tokens
           </button>
           <p className="provider-note">
-            Pairings and tokens expire after up to 7 days or a server restart.
-            Tokens use the selected access level and never grant permission to create other tokens.
+            Pairings and tokens expire within 7 days or on restart.
+            Tokens cannot create other tokens.
           </p>
         </div>
         {error && (

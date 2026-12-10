@@ -59,11 +59,10 @@ export function Packages({ open, onClose }: { open: boolean; onClose: () => void
     try { await invoke("install_package", { id, action }); setRemove(null); }
     catch (e) { setError(String(e)); setBusy(false); }
   };
-  return <dialog aria-labelledby="packages-title" className="ai-dialog packages-dialog" ref={dialog} onCancel={onClose} onClick={e => { if (e.target === dialog.current) onClose(); }}>
+  return <dialog aria-labelledby="packages-title" className="ai-dialog packages-dialog" ref={dialog} onCancel={onClose}>
     <div className="ai-dialog-heading panel-heading"><BackButton label="Close packages" onClick={onClose} /><div><Box size={20} /><h2 id="packages-title">Packages</h2></div></div>
     <div className="packages-content">
-      <p>Your robot tools, in one place.</p>
-      {!desktop && <p role="status">Open Sourccey Desktop to install packages and download models.</p>}
+      {!desktop && <p role="status">Install packages and models in Sourccey Desktop.</p>}
       {error && <p className="provider-error" role="alert">{error}</p>}
       {progress && (progress.running || progress.error) && <div className="package-progress" role="status" aria-live="polite">
         <p>{progress.error || progress.message || (progress.running ? "Preparing package…" : "Package operation complete")}</p>

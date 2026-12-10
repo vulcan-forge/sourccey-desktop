@@ -55,6 +55,7 @@ await page.addInitScript(({ frame }) => {
           state.actions.push(event);state.events.push(event);
           return {ok:true,data:{status:name==='stop_robot'?'stop_sent':'sent',robotId:'lan-test'}};
         }
+        if (args.action === 'models') return {ok:true,data:{models:[{id:'local-test',name:'Local test model'}]}};
         if (args.action === 'connect') { state.connected = true; return { ok: true, data: connection() }; }
         if (args.action === 'disconnect') { state.connected = false; return { ok: true, data: { connected: false } }; }
         if (args.action === 'chat') return { ok: true, data: { message: 'Hello from the test model.', tools: [] } };
@@ -119,8 +120,8 @@ try {
   await page.screenshot({ path: '/tmp/sourccey-workspace.png' });
   await page.getByRole('button',{name:'Open navigation',exact:true}).click();
   await page.getByRole('button',{name:'Settings',exact:true}).click();
-  await page.getByRole('button',{name:'Updates',exact:true}).click();
-  const updates=page.getByRole('dialog',{name:'Updates',exact:true});
+  await page.getByRole('button',{name:'Update',exact:true}).click();
+  const updates=page.getByRole('dialog',{name:'Update',exact:true});
   await updates.getByRole('button',{name:'Check for updates',exact:true}).click();
   await updates.getByText('Version 0.1.5 · Installed 0.1.4',{exact:true}).waitFor();
   await updates.getByRole('button',{name:'Download update',exact:true}).click();
@@ -266,19 +267,10 @@ try {
   console.log('PASS installed LeRobot teleop, replay, policy, and stop flows');
   await page.getByRole('button',{name:'Open navigation',exact:true}).click();
   await page.getByRole('button', { name: 'LLMs' }).click();
-  assert.equal(await page.getByRole('combobox', { name: 'AI provider' }).inputValue(), 'local');
-  await page.getByRole('combobox', { name: 'AI provider' }).selectOption('openrouter');
-  assert.equal(await page.getByRole('button', { name: 'Connect OpenRouter', exact: true }).isEnabled(), false);
-  await page.getByRole('textbox', { name: 'OpenRouter API key' }).fill('test-only-openrouter-key');
-  assert.equal(await page.getByRole('button', { name: 'Connect OpenRouter', exact: true }).isEnabled(), true);
-  await page.getByRole('combobox', { name: 'AI provider' }).selectOption('claude');
-  await page.getByText('claude auth login', { exact: true }).waitFor();
-  assert.equal(await page.getByRole('textbox', { name: 'OpenRouter API key' }).count(), 0);
-  await page.getByRole('combobox', { name: 'AI provider' }).selectOption('chatgpt');
-  await page.getByText('ChatGPT plan access requires an approved Sign in with ChatGPT integration for this app. This connection is not available yet.', {exact:true}).waitFor();
-  assert.equal(await page.getByRole('button', { name: 'Connect ChatGPT', exact: true }).count(), 0);
-  await page.getByRole('combobox', { name: 'AI provider' }).selectOption('local');
-  await page.getByRole('button', { name: 'Connect Local', exact: true }).click();
+  assert.equal(await page.getByRole('textbox', { name: /API key/ }).count(), 0);
+  await page.getByRole('radio',{name:'Local test model',exact:true}).check();
+  await page.getByRole('button', { name: 'Connect model', exact: true }).click();
+  assert.equal(await page.evaluate(()=>window.__workspaceTest.calls.find(c=>c.command==='workspace_request'&&c.args.action==='connect').args.body.model),'local-test');
   await page.getByRole('textbox', { name: 'Message your robot' }).fill('Hello');
   await page.getByRole('button', { name: 'Send message' }).click();
   await page.getByText('Hello from the test model.', { exact: true }).waitFor();

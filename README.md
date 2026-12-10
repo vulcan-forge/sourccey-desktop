@@ -4,7 +4,8 @@ A desktop workspace for discovering robots and chatting with an LLM. The opening
 screen matches the Sourccey web app: **Discover robots**, AI connections in the
 sidebar, and chat once a provider is connected. The sidebar contains **LLMs**, **Robots**,
 and **Settings** at the bottom. LLM setup starts with **Local**. Navigation starts closed at every
-window size; use the menu button to open it. The robot drawer starts closed too. No account, robot runtime download,
+window size; the hamburger button toggles it. Navigation shifts the main content on desktop
+and fills the screen below the header on small displays. The fullscreen robot panel starts closed too. No account, robot runtime download,
 or setup wizard is required to open the workspace.
 
 The app is desktop-only (Windows, macOS, Linux). Robot hosting, touchscreen UI,
@@ -42,6 +43,14 @@ To reuse a frontend already running on another port, set its exact address:
 bun tauri dev --no-watch --config '{"build":{"beforeDevCommand":"","devUrl":"http://127.0.0.1:3030"}}'
 ```
 
+The **Robots** navigation button opens the robot workspace. Without a connected
+robot it shows a connection prompt, direct discovery, and optional local LLM /
+Sourccey Desktop MCP guidance. Controls appear after a robot connects.
+
+Settings contains **Packages** followed by **Update**. Connection screens use a source
+sidebar on desktop and a top row on small screens, with local connections available
+and more options marked as coming soon. Dialogs fill the app window.
+
 ## Connections and discovery
 
 The Rust process embeds the web app's AI adapters and robot registry. It starts a
@@ -50,38 +59,16 @@ process memory. The frontend uses Tauri IPC for API calls. WebSocket connections
 use an authenticated loopback endpoint. No cloud account or external relay is
 required to open the app.
 
-AI connections support OpenRouter, local Ollama, Grok, Gemini, and the installed
-official Claude Code client. OpenRouter uses the customer's API key and account
-billing. Its model list respects account preferences and includes text models
-that advertise tool support; camera images are forwarded only to models advertising
-image input. Connecting checks the model catalog without generating text. Keys stay in
-Rust memory and must be reconnected after restarting. Local Ollama must already
-be running with a compatible installed model; connecting never silently installs
-one. Chat works independently of a robot. Conversations currently last for the
-open app session.
+LLM connections are local-only for this release. Open **LLMs**, choose an installed model, then select **Connect model**
+with Ollama running and a compatible model already installed. The backend accepts
+only local models with completion and tool support, rejects detected cloud models,
+and never downloads a model automatically. Hosted API-key and subscription
+connections are disabled in both the UI and public AI routes.
 
-For a Claude subscription, install the official, unmodified
-[Claude Code client](https://code.claude.com/docs/en/setup), sign in with
-`claude auth login`, then choose **Claude Code** in AI connections. Sourccey
-checks `claude auth status` and uses that client's account-default model; plan
-limits and model access are enforced by the client. API-key and exported-token
-authentication are rejected for this connection. Sourccey never reads Claude
-credential files or handles its sign-in tokens. Disconnect removes the workspace
-connection and leaves the official client's sign-in intact.
-
-Claude Code runs with built-in filesystem/shell tools disabled, hooks disabled,
-only Vulcan's explicitly configured MCP server, and session persistence disabled.
-Robot access uses a per-response token, limited to 12 tool calls and revoked on
-completion or cancellation. The client is stopped on timeout/cancellation. Each
-response has an eight-turn and 350-second limit. No CLI is installed automatically.
-The integration follows the client's
-[published embedding and authentication conditions](https://code.claude.com/docs/en/legal-and-compliance).
-ChatGPT subscription access remains unavailable until an approved Sign in with
-ChatGPT integration is configured for this private app.
-
-No Sourccey audit recorder, chat database, or cloud transcript upload is enabled.
-Provider and official-client data handling remains subject to their own settings
-and policies.
+Local models retain robot tools, model search/default selection, refresh,
+cancellation and requested camera vision when the model supports it. Chat works
+without a robot and conversations last for the open app session. No Sourccey
+audit recorder, chat database or cloud transcript upload is enabled.
 
 **Discover robots** scans the desktop LAN using the existing Sourccey discovery
 protocol and combines observations with paired bridges. No LeRobot installation
@@ -126,9 +113,7 @@ only while LeRobot is installed, and execution rechecks installation. Camera byt
 travel as image parts for compatible models rather than as base64 text context;
 local models without vision receive an explicit limitation. Camera frames are sent only on camera tool requests to the selected provider.
 Chat tool traces retain image metadata, without camera image bytes. Provider image input formats follow the
-[Ollama vision API](https://docs.ollama.com/capabilities/vision),
-[Grok image API](https://docs.x.ai/developers/model-capabilities/images/understanding),
-and [Gemini content API](https://ai.google.dev/api/generate-content).
+[Ollama vision API](https://docs.ollama.com/capabilities/vision).
 
 New agent tokens default to **Full tool access** (`workspace:control`). This covers
 robot execution and native package, model, SLAM, connection and update services.

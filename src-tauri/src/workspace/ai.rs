@@ -249,15 +249,11 @@ pub fn router(workspace_origin: String) -> Router {
         .layer(DefaultBodyLimit::max(64 * 1024))
         .with_state(state)
 }
+fn require_local(provider: &str) -> Result<(), (StatusCode, Json<Value>)> {
+    if provider == "local" { Ok(()) } else { Err(fail(StatusCode::FORBIDDEN, "Only local LLM models are enabled right now. Connect an installed Ollama model.")) }
+}
 async fn providers() -> Json<Value> {
-    Json(json!({"providers":[
-        {"id":"chatgpt","name":"ChatGPT","available":false,"reason":"Requires an approved Sign in with ChatGPT integration. A standard ChatGPT login is not an API connection.","url":"https://openai.com/form/sign-in-with-chatgpt-interest/"},
-        {"id":"openrouter","name":"OpenRouter","available":true,"reason":"Connect your OpenRouter API key. Usage is billed to your OpenRouter account."},
-        {"id":"claude","name":"Claude Code","available":true,"reason":"Uses the installed official Claude Code client and its existing Claude subscription sign-in. Install it and run claude auth login first."},
-        {"id":"grok","name":"Grok","available":true,"reason":"Connect your xAI API key and choose an available language model."},
-        {"id":"gemini","name":"Gemini","available":true,"reason":"Connect your Gemini API key and choose an available text model."},
-        {"id":"local","name":"Local","available":true,"reason":"Connect an installed tool-capable Ollama model on the computer hosting this workspace."}
-    ]}))
+    Json(json!({"providers":[{"id":"local","name":"Local","available":true,"reason":"Connect an installed tool-capable Ollama model on the computer hosting this workspace."}]}))
 }
 async fn models(State(state): State<AiState>) -> ApiResult {
     let result = state
@@ -290,18 +286,16 @@ async fn models(State(state): State<AiState>) -> ApiResult {
     models.sort_by(|a, b| a["id"].as_str().cmp(&b["id"].as_str()));
     Ok(Json(json!({"models":models})))
 }
-async fn hosted_models(
-    State(state): State<AiState>,
-    headers: HeaderMap,
-    Json(body): Json<Value>,
-) -> ApiResult {
-    cloud::models(&state, &headers, &body).await
+async fn hosted_models(State(state): State<AiState>, headers: HeaderMap, Json(body): Json<Value>) -> ApiResult {
+    require_local(body["provider"].as_str().unwrap_or(""))?;
+    if body["provider"] == "local" { models(State(state)).await } else { cloud::models(&state, &headers, &body).await }
 }
 async fn connect(
     State(state): State<AiState>,
     headers: HeaderMap,
     Json(body): Json<Value>,
 ) -> ApiResult {
+    require_local(body["provider"].as_str().unwrap_or(""))?;
     if matches!(body["provider"].as_str(), Some("grok" | "gemini" | "openrouter")) {
         return cloud::connect(&state, &headers, &body).await;
     }
@@ -375,7 +369,7 @@ async fn connection(State(state): State<AiState>, headers: HeaderMap) -> Json<Va
             .map(|(p, s)| (p.clone(), s.created))
             .collect();
         let mut checks = tokio::task::JoinSet::new();
-        for (provider, mut session) in workspace.providers {
+        for (provider, mut session) in workspace.providers.into_iter().filter(|(provider,_)| provider == "local") {
             let state = state.clone();
             checks.spawn(async move {
                 let result = if provider == "local" {
@@ -421,7 +415,7 @@ async fn connection(State(state): State<AiState>, headers: HeaderMap) -> Json<Va
         if let Some(current) = sessions.get_mut(&id) {
             // Do not overwrite connections added or replaced while verification was running.
             current.providers.retain(|provider, session| {
-                checked.get(provider) != Some(&session.created) || valid.contains_key(provider)
+                provider == "local" && (checked.get(provider) != Some(&session.created) || valid.contains_key(provider))
             });
             for (provider, session) in valid {
                 if let Some(existing) = current
@@ -448,6 +442,7 @@ async fn refresh(
     headers: HeaderMap,
     Json(body): Json<Value>,
 ) -> ApiResult {
+    require_local(body["provider"].as_str().unwrap_or(""))?;
     let (id, workspace) = state.workspace(&headers).await?;
     let provider = body["provider"].as_str().unwrap_or("");
     let mut session = workspace
@@ -517,6 +512,7 @@ async fn set_default(
     headers: HeaderMap,
     Json(body): Json<Value>,
 ) -> ApiResult {
+    require_local(body["provider"].as_str().unwrap_or(""))?;
     let (id, _) = state.workspace(&headers).await?;
     let provider = body["provider"].as_str().unwrap_or("");
     let model = body["model"].as_str().unwrap_or("");
@@ -615,6 +611,7 @@ async fn chat(
     let provider = body["provider"]
         .as_str()
         .unwrap_or(&workspace.default_provider);
+    require_local(provider)?;
     let mut session = workspace.providers.get(provider).cloned().ok_or_else(|| {
         fail(
             StatusCode::BAD_REQUEST,

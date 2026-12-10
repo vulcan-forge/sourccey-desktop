@@ -88,9 +88,6 @@ export function ModelPicker({
           ]?.focus();
         }
       }}
-      onClick={(e) => {
-        if (e.target === e.currentTarget) close();
-      }}
     >
       <div className="ai-dialog-heading panel-heading"><BackButton
           label="Close model picker"
@@ -98,7 +95,7 @@ export function ModelPicker({
          />
         <div>
           <BrainCircuit size={19} />
-          <h2 id="model-picker-title">Choose a model</h2>
+          <h2 id="model-picker-title">Models</h2>
         </div>
 
       </div>
@@ -223,7 +220,6 @@ export function ModelPicker({
         )}
       </div>
       <footer className="model-picker-footer">
-        <span>Star a default for new chats.</span>
         <button
           onClick={() => {
             close();

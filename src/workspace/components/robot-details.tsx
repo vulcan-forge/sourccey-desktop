@@ -1,4 +1,5 @@
 "use client";
+import { RobotRequired } from "./robot-required";
 import { BackButton } from "./back-button";
 import Image from "next/image";
 import { useManualDrive } from "../hooks/use-manual-drive";
@@ -134,7 +135,11 @@ function RobotPackages({ w, onPackages }: { w: Workspace; onPackages: () => void
     {[{id:"harness",name:"Robot Harness",description:"Plan and coordinate robot tasks",status:"Coming soon"},{id:"slam",name:"Sourccey SLAM",description:"Mapping, localization & spatial memory",status:"Local service"}].map(pkg=><button key={pkg.id} className="robot-package-shortcut" onClick={manage} aria-label={`Open ${pkg.name} package`}><span className="robot-package-icon"><Box size={19}/></span><span><strong>{pkg.name}</strong><small>{pkg.description}</small></span><small>{pkg.status}</small><ArrowRight size={14}/></button>)}
   </section>;
 }
-export function RobotDetails({ w, onPackages }: { w: Workspace; onPackages: () => void }) {
+export function RobotDetails({w,onPackages,onLLMs,onMCP}:{w:Workspace;onPackages:()=>void;onLLMs:()=>void;onMCP:()=>void}) {
+  if (!w.selected || !w.connected.includes(w.selected)) return w.rightOpen ? <RobotRequired onClose={()=>w.setRightOpen(false)} onDiscover={()=>{w.setRightOpen(false);w.setDiscover(true);}} onLLMs={()=>{w.setRightOpen(false);onLLMs();}} onMCP={()=>{w.setRightOpen(false);onMCP();}}/> : null;
+  return <ConnectedRobotDetails w={w} onPackages={onPackages}/>;
+}
+function ConnectedRobotDetails({ w, onPackages }: { w: Workspace; onPackages: () => void }) {
   const panel = useRef<HTMLElement>(null);
   const [section, setSection] = useState("drive"); const [statusTab, setStatusTab] = useState("observations");
   const [preview, setPreview] = useState(false); const [feed, setFeed] = useState("all"); const [arm,setArm] = useState("left");

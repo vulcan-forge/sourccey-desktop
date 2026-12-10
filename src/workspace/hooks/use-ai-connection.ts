@@ -58,7 +58,18 @@ export function useAIConnection() {
       invalidate();
     };
   }, [call, invalidate]);
-  const connectProvider = async (provider: AIProviderId, apiKey?: string) => {
+  const listLocalModels = useCallback(async (): Promise<
+    { id: string; name: string }[]
+  > => {
+    const data = await call("models");
+    if (!Array.isArray(data.models)) throw new Error("Invalid model catalog");
+    return data.models;
+  }, [call]);
+  const connectProvider = async (
+    provider: AIProviderId,
+    apiKey?: string,
+    model?: string
+  ) => {
     if (
       !isTauri() &&
       provider !== "local" &&
@@ -72,7 +83,7 @@ export function useAIConnection() {
     setBusy(true);
     setError("");
     try {
-      const data = await call("connect", { provider, apiKey });
+      const data = await call("connect", { provider, apiKey, model });
       if (!data.connected)
         throw new Error("The provider did not confirm a connection.");
       setConnection(data);
@@ -198,15 +209,27 @@ export function useAIConnection() {
       setConnection(data.connected ? data : null);
     }
   };
+  const local = connection?.connections.find((c) => c.provider === "local");
+  const localConnection: AIConnection | null =
+    local && connection
+      ? {
+          ...connection,
+          provider: "local",
+          model:
+            connection.provider === "local" ? connection.model : local.model,
+          connections: [local],
+        }
+      : null;
   return {
-    connection,
+    connection: localConnection,
     reload,
-    connections: connection?.connections || [],
+    connections: localConnection?.connections || [],
     busy,
     pending,
     stopping,
     error,
     setError,
+    listLocalModels,
     connectProvider,
     disconnect,
     stop,

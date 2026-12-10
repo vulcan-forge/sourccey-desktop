@@ -34,11 +34,13 @@ import { isTauri } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import Image from "next/image";
 import { useEffect, useRef, useState } from "react";
+import { useMobileNavigation } from "@/workspace/hooks/use-mobile-navigation";
 import { SimpleNavigation } from "./simple-navigation";
 import { Updates } from "./updates";
 import { WorkspaceSettings } from "./workspace-settings";
 
 export function Workspace() {
+  const mobileNavigation = useMobileNavigation();
   const ai = useAIConnection();
   const w = useRobotWorkspace(ai.connection || undefined);
   const selection =
@@ -301,22 +303,6 @@ export function Workspace() {
           setSettingsOpen(false);
           setUpdatesOpen(true);
         }}
-        onConnections={() => {
-          setSettingsOpen(false);
-          setRobotConnectionsOpen(true);
-        }}
-        endpoint={w.endpoint}
-        onEndpoint={w.setEndpoint}
-        chats={w.chats}
-        onChat={(id) => {
-          const chat = w.chats.find((c) => c.id === id);
-          if (chat) {
-            w.setChatId(id);
-            w.setSelected(chat.robotId || null);
-            w.setDiscover(false);
-          }
-          setSettingsOpen(false);
-        }}
       />
       <RobotConnections
         open={robotConnectionsOpen}
@@ -352,13 +338,6 @@ export function Workspace() {
         }}
       />
       <div className="workspace-body">
-        {w.leftOpen && (
-          <button
-            className="scrim navigation-scrim"
-            aria-label="Close navigation backdrop"
-            onClick={() => w.setLeftOpen(false)}
-          />
-        )}
         <aside
           id="workspace-navigation"
           inert={!w.leftOpen}
@@ -367,15 +346,13 @@ export function Workspace() {
           aria-label="Workspace navigation"
         >
           <SimpleNavigation
-            onClose={() => w.setLeftOpen(false)}
             onLLMs={() => {
               w.setLeftOpen(false);
               openAI();
             }}
             onRobots={() => {
-              w.setDiscover(true);
-              w.setRightOpen(false);
               w.setLeftOpen(false);
+              w.setRightOpen(true);
             }}
             onSettings={() => {
               w.setLeftOpen(false);
@@ -383,7 +360,7 @@ export function Workspace() {
             }}
           />
         </aside>
-        <main className="chat-main">
+        <main className="chat-main" inert={mobileNavigation && w.leftOpen} aria-hidden={mobileNavigation && w.leftOpen}>
           <div className="chat-notifications">
             {w.error && (
               <div className="notification error" role="alert">
@@ -738,6 +715,8 @@ export function Workspace() {
         <RobotDetails
           key={w.selected || "no-robot"}
           w={w}
+          onLLMs={() => openAI()}
+          onMCP={() => setRobotConnectionsOpen(true)}
           onPackages={() => {
             w.setRightOpen(false);
             setPackagesOpen(true);

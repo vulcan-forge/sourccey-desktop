@@ -29,8 +29,13 @@ async function waitFor(script) {
   throw new Error(`Native UI timed out: ${script}`);
 }
 async function click(name) {
-  const element = await execute(`return [...document.querySelectorAll('button, summary')].find(button =>
-    (button.getAttribute('aria-label') === arguments[0] || button.innerText.replace(/\\s+/g,' ').trim() === arguments[0]) && button.getClientRects().length);`, [name]);
+  let element;
+  const deadline=Date.now()+15000;
+  do {
+    element = await execute(`return [...document.querySelectorAll('button, summary')].find(button =>
+      (button.getAttribute('aria-label') === arguments[0] || button.innerText.replace(/\\s+/g,' ').trim() === arguments[0]) && button.getClientRects().length && getComputedStyle(button).visibility !== 'hidden');`, [name]);
+    if (!element) await new Promise(resolve=>setTimeout(resolve,100));
+  } while (!element && Date.now()<deadline);
   if (!element) {
     console.error(await execute(`return [...document.querySelectorAll('dialog[open] button')].map(b=>({text:b.innerText,rects:b.getClientRects().length}));`));
     await writeFile(join(tmpdir(),'sourccey-native-package-failure.png'),Buffer.from(await request(`/session/${session}/screenshot`,undefined,'GET'),'base64'));
@@ -47,7 +52,7 @@ try {
   session = created.sessionId;
   await waitFor(`return !!document.querySelector('[aria-label="Open navigation"]');`);
   assert.equal(await execute('return window.isTauri;'), true);
-  assert.equal(await execute(`return !!document.querySelector('#workspace-navigation')?.getClientRects().length;`), false);
+  assert.equal(await execute(`return (document.querySelector('#workspace-navigation')?.getBoundingClientRect().width || 0) > 0;`), false);
   assert.equal(await execute(`return !!document.querySelector('#robot-panel');`), false);
   assert.equal(await execute(`return document.querySelector('nextjs-portal')?.shadowRoot?.querySelector('[data-issues-open]')?.innerText || '';`), '', 'No startup or hydration issues');
   await writeFile(screenshot, Buffer.from(await request(`/session/${session}/screenshot`, undefined, 'GET'), 'base64'));
@@ -109,13 +114,15 @@ try {
   for(const name of ['install_package','desktop_update','drive_robot','slam_api','get_robot_camera'])assert(toolApi.tools.includes(name),name);
   assert.deepEqual(toolApi.packages.sort(),['harness','lerobot','slam']);
   assert.equal(toolApi.secret,false);assert.equal(toolApi.denied,403);assert.equal(toolApi.mcpError,false);
+  const localOnly=await execute(`const done=arguments[arguments.length-1];window.__TAURI_INTERNALS__.invoke('workspace_request',{area:'ai',action:'connect',body:{provider:'openrouter',apiKey:'unused-test-key'}}).then(r=>done({blocked:!r.ok,detail:r.data.error}),e=>done({error:String(e)}));`,[],true);
+  assert.equal(localOnly.blocked,true);assert.match(localOnly.detail,/Only local LLM/);
   console.log('PASS real native API/MCP tools, package services, redacted AI connections and read-only boundaries');
   console.log('PASS real package IPC, download boundaries, AI adapter, and authenticated robot WebSocket');
 
   await click('Open navigation');
   await click('Settings');
   await writeFile(join(tmpdir(),'sourccey-native-settings.png'),Buffer.from(await request(`/session/${session}/screenshot`,undefined,'GET'),'base64'));
-  await click('Updates');
+  await click('Update');
   await waitFor(`return document.querySelector('[aria-labelledby="updates-title"]').open;`);
   assert.equal(await execute(`return document.querySelector('[aria-labelledby="updates-title"]').innerText.includes('Check for updates');`),true);
   await click('Close updates');
@@ -131,31 +138,15 @@ try {
   await click('Open navigation');
   await click('LLMs');
   await waitFor(`return document.querySelector('[aria-labelledby="ai-title"]').open;`);
-  assert.equal(await execute(`return document.querySelector('#ai-provider').value;`), 'local');
-  assert.equal(await execute(`return document.querySelector('.provider-connect').disabled;`), false, 'Local is the default provider');
-  await execute(`const select=document.querySelector('#ai-provider'); select.value='claude'; select.dispatchEvent(new Event('change',{bubbles:true}));`);
-  await waitFor(`return document.querySelector('[aria-labelledby="ai-title"]').innerText.includes('claude auth login');`);
-  assert.equal(await execute(`return !!document.querySelector('#provider-api-key');`), false, 'Subscription flow does not request a key or token');
-  if (process.env.EXPECT_MISSING_CLAUDE === '1') {
-    await click('Connect Claude Code');
-    await waitFor(`return document.querySelector('[aria-labelledby="ai-title"] [role="alert"]')?.innerText.includes('Install the official Claude Code client');`);
-  }
-  await writeFile(join(tmpdir(), 'sourccey-ai-connections.png'), Buffer.from(await request(`/session/${session}/screenshot`, undefined, 'GET'), 'base64'));
-  await execute(`const select=document.querySelector('#ai-provider'); select.value='chatgpt'; select.dispatchEvent(new Event('change',{bubbles:true}));`);
-  await waitFor(`return document.querySelector('[aria-labelledby="ai-title"]').innerText.includes('approved Sign in with ChatGPT');`);
-  assert.equal(await execute(`return !!document.querySelector('.provider-connect');`), false);
+  assert.equal(await execute(`return !!document.querySelector('input[type="password"], #ai-provider');`),false);
+  assert.equal(await execute(`return document.querySelector('[aria-labelledby="ai-title"]').innerText.includes('Local models');`),true);
   await click('Close AI connections');
   await click('Open robotics');
   await waitFor(`return !!document.querySelector('#robot-panel');`);
-  assert.equal(await execute(`return document.querySelector('[aria-label="Move forward"]').disabled;`), true);
-  await click('Status');
-  await click('Actions');
-  await click('Events');
-  assert.equal(await execute(`return document.querySelector('[aria-label="Robot workspace"]').querySelectorAll('[role="tab"]').length;`),2);
-  await click('LeRobot package');
-  assert.equal(await execute(`return [...document.querySelectorAll('button')].filter(b=>b.innerText.trim()==='Start teleop').length;`),0);
+  assert.equal(await execute(`return document.querySelector('#robot-panel').innerText.includes('Discover robots');`),true);
+  assert.equal(await execute(`return !!document.querySelector('[aria-label="Move forward"]');`),false);
   await click('Close robotics');
-  console.log('PASS native dialogs, robot tabs, and disabled execution without a robot');
+  console.log('PASS native dialogs and connection-required robot workspace');
 
   await click('Discover robots');
   await waitFor(`return document.body.innerText.includes('No robots found') || !!document.querySelector('.discovery-results .connect-button');`);

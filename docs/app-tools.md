@@ -26,8 +26,9 @@ Native app tools include package catalog/progress, LeRobot installation/repair/
 removal, reviewed model previews and downloads, cancellation/retry/removal, SLAM
 connection and map APIs, model connection inspection/default/refresh/disconnect,
 installed local model connection, opening app panels, and signed desktop update
-check/download/install. New provider secrets are entered through the LLM panel;
-tools never retrieve stored credentials. Package/AI/update operations require the
+check/download/install. LLM connections currently accept installed local Ollama
+models only; hosted and subscription providers are disabled. Tools never retrieve
+stored credentials. Package/AI/update operations require the
 actual native workspace, not a separately created bridge workspace.
 
 Harness is a planned package slot. SLAM connects to an existing local service;
@@ -37,7 +38,7 @@ URL tool is exposed. Native installers and signed updates retain the UI's guards
 Update installation restarts the app; an installation request is not completion.
 
 Camera requests return MCP image content or provider-native image parts. Only the
-selected provider receives requested frames. Nonvision local models receive an
+selected local model receives requested frames. Nonvision local models receive an
 explicit limitation. Tool traces keep image metadata without camera bytes. No
 persistent audit recorder or robot-side transcript store is added.
 

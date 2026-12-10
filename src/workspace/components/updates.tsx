@@ -30,16 +30,16 @@ export function Updates({ open, onClose }: { open: boolean; onClose: () => void 
     finally { setBusy(""); }
   };
   return <dialog className="updates-dialog" ref={dialog} onCancel={onClose} onClose={onClose} aria-labelledby="updates-title">
-    <header className="panel-heading"><BackButton onClick={onClose} label="Close updates" /><div><span className="eyebrow">Sourccey desktop</span><h2 id="updates-title">Updates</h2></div></header>
+    <header className="panel-heading"><BackButton onClick={onClose} label="Close updates" /><h2 id="updates-title">Update</h2></header>
     <div className="update-content">
       <div className="update-symbol"><Download size={28}/></div>
-      <h3>{update?.status === "ready" ? "Ready to install" : update?.status === "available" ? "An update is available" : update?.status === "current" ? "You’re up to date" : "Keep Sourccey up to date"}</h3>
-      <p>{update?.version ? `Version ${update.version}` : "Check for the latest desktop features and fixes."}{update?.currentVersion ? ` · Installed ${update.currentVersion}` : ""}</p>
+      <h3>{update?.status === "ready" ? "Ready to install" : update?.status === "available" ? "Update available" : update?.status === "current" ? "You’re up to date" : "Check for updates"}</h3>
+      {(update?.version || update?.currentVersion) && <p>{update?.version ? `Version ${update.version}` : ""}{update?.currentVersion ? `${update.version ? " · " : ""}Installed ${update.currentVersion}` : ""}</p>}
       {update?.notes && <pre className="update-notes">{update.notes}</pre>}
       {busy === "download" && <div role="status"><progress max={progress?.total || undefined} value={progress?.total ? progress.received : undefined}/><p>{progress ? `${(progress.received / 1048576).toFixed(1)} MB downloaded` : "Starting download…"}</p></div>}
-      {update?.status === "ready" && <p>The download is verified. Stop robot operations, then install and restart.</p>}
+      {update?.status === "ready" && <p>Stop robot operations before restarting.</p>}
       {error && <p className="error" role="alert">{error}</p>}
-      {!desktop ? <p>Desktop updates are available in the installed Sourccey app.</p> : <div className="update-actions">
+      {!desktop ? <p>Update in Sourccey Desktop.</p> : <div className="update-actions">
         <button className="secondary" disabled={!!busy} onClick={() => void run("check")}><RefreshCw size={16}/>{busy === "check" ? "Checking…" : "Check for updates"}</button>
         {update?.status === "available" && <button className="primary" disabled={!!busy} onClick={() => void run("download")}>{busy === "download" ? "Downloading…" : "Download update"}</button>}
         {update?.status === "ready" && <button className="primary" disabled={!!busy} onClick={() => void run("install")}>{busy === "install" ? "Installing…" : "Install and restart"}</button>}
