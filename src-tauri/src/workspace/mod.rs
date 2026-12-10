@@ -1,5 +1,6 @@
 mod ai;
 mod app_tools;
+mod harness;
 pub mod execution;
 mod registry;
 mod robot_io;

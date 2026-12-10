@@ -140,9 +140,10 @@ platforms:
   with pinned revisions, integrity checks, cancellation, and resumable retries.
   Downloaded models appear in the policy picker and chat tools; they never start
   execution automatically. Existing modules are detected.
-- **Robot Harness:** planned task coordination package, marked Coming soon.
 - **Sourccey SLAM:** connect its existing local service, open the map viewer, and
   let owner chat read tracking and map status. The SLAM runtime is managed separately.
+
+Robot Harness is built into Desktop, rather than installed as a package. Its LLM tools summarize robot context, capture exact camera frames, attach suggested points/boxes, and preview routes using the connected SLAM service. Open the Robot Harness section in the robot drawer, or ask a tool-capable model to use it. It never dispatches movement. See [Robot Harness](docs/robot-harness.md).
 
 See [packages/README.md](packages/README.md) for the extension contract. Unimplemented
 packages cannot be installed. Closing the package dialog does not interrupt an

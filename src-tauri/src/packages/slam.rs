@@ -1,6 +1,7 @@
 //! Connect to an existing local Sourccey SLAM service. Never starts a robot or ingest consumer.
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
 use std::{path::PathBuf, sync::Mutex, time::Duration};
 use tauri::{AppHandle, Manager};
 use tauri_plugin_opener::OpenerExt;
@@ -53,10 +54,14 @@ fn validate(mut value: Value) -> Result<Value, String> {
     };
     value["coordinateFrame"] = json!("map");
     value["receivedAt"] = json!(chrono::Utc::now().timestamp_millis());
-    // The status tool doesn't need scan points, source paths, image history or motion proposals.
+    // Expose a stable opaque source identity, never its potentially private path.
+    value["sourceId"] = value["source"].as_str().filter(|s| !s.is_empty()).map(|s| json!(format!("{:x}", Sha256::digest(s.as_bytes())))).unwrap_or(Value::Null);
+    // The status tool does not need scan points, source paths, image history or motion proposals.
     let mut summary = serde_json::Map::new();
     for key in [
         "tracking",
+        "sourceId",
+        "time_ms",
         "revision",
         "age_s",
         "receipt_age_s",

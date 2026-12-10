@@ -330,9 +330,17 @@ pub(super) fn validate_schema(schema: &Value, args: &Value) -> Result<(), String
             Some("integer") => value.is_i64() || value.is_u64(),
             Some("number") => value.as_f64().is_some_and(f64::is_finite),
             Some("object") => value.as_object().is_some_and(|object|object.len()<=spec["maxProperties"].as_u64().unwrap_or(20) as usize && value.to_string().len()<=16384),
-            Some("array") => value
-                .as_array()
-                .is_some_and(|v| v.len() <= 8 && v.iter().all(Value::is_string)),
+            Some("array") => value.as_array().is_some_and(|values| {
+                values.len() <= spec["maxItems"].as_u64().unwrap_or(8) as usize
+                    && values.len() >= spec["minItems"].as_u64().unwrap_or(0) as usize
+                    && values.iter().all(|item| {
+                        if spec["items"]["type"] == "object" {
+                            validate_schema(&spec["items"], item).is_ok()
+                        } else {
+                            item.is_string()
+                        }
+                    })
+            }),
             _ => false,
         };
         if !valid {

@@ -1,0 +1,20 @@
+.harness-panel { margin: 18px 0; border: 1px solid var(--line); border-radius: 12px; background: #101722; }
+.harness-panel > summary { cursor: pointer; padding: 14px; font-weight: 600; }
+.harness-panel > summary small { margin-left: 10px; color: var(--muted); font-weight: 400; }
+.harness-panel-content { padding: 0 14px 14px; }
+.harness-panel label { display: grid; gap: 6px; font-size: 12px; min-width: 0; }
+.harness-panel input, .harness-panel select { width: 100%; min-width: 0; padding: 8px; color: var(--text); background: #0c131d; border: 1px solid var(--line); border-radius: 7px; }
+.harness-fields { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; align-items: end; margin: 14px 0; }
+.harness-fields button { min-height: 36px; }
+.harness-panel pre { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 11px; max-height: 220px; overflow: auto; }
+.harness-visual { max-width: 480px; margin: 14px auto; }
+.harness-visual figcaption { color: var(--muted); font-size: 11px; margin-top: 7px; }
+.harness-camera { position: relative; overflow: hidden; border-radius: 8px; background: #080d13; }
+.harness-camera[role=button] { cursor: crosshair; }
+.harness-camera img { display: block; width: 100%; height: auto; }
+.harness-marker { position: absolute; pointer-events: none; color: #ffcd68; }
+.harness-marker-point { width: 12px; height: 12px; border: 2px solid currentColor; border-radius: 50%; transform: translate(-50%, -50%); background: #0005; }
+.harness-marker-box { border: 2px solid currentColor; }
+.harness-marker > span { position: absolute; left: 0; bottom: 100%; max-width: 180px; padding: 2px 5px; background: #0b101de8; border-radius: 3px; font: 11px sans-serif; white-space: nowrap; }
+.harness-route { display: block; width: 100%; background: #080d13; border-radius: 8px; }
+.harness-route text { fill: #ced9e8; font: 11px sans-serif; }

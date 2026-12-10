@@ -1,4 +1,5 @@
 "use client";
+import { HarnessTrace } from "@/workspace/harness/trace";
 import { AIConnections } from "@/workspace/components/ai-connections";
 import {
   Activity,
@@ -493,6 +494,7 @@ export function Workspace() {
                             <ChevronDown size={13} />
                           </summary>
                           <pre>{message.text}</pre>
+                          <HarnessTrace text={message.text} />
                           {message.image && (
                             <Image
                               unoptimized

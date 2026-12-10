@@ -224,6 +224,7 @@ pub fn tools() -> Value {
             .into_iter()
             .filter(|t| t["annotations"]["readOnlyHint"] == true),
     );
+    definitions.extend(super::harness::tools().into_iter().filter(|t| t["annotations"]["readOnlyHint"]==true));
     json!(definitions)
 }
 pub async fn owner_tools() -> Value {
@@ -233,6 +234,7 @@ pub async fn owner_tools() -> Value {
         super::execution::lerobot_installed().await,
     ));
     definitions.extend(super::app_tools::tools());
+    definitions.extend(super::harness::tools());
     json!(definitions)
 }
 // Only the desktop's internally-created workspace may operate native app services.
@@ -244,7 +246,7 @@ fn native_workspace(a:&Access)->bool {NATIVE_WORKSPACES.get().is_some_and(|items
 fn can_control(a:&Access)->bool {a.admin || a.control}
 async fn tools_for_access(a:&Access)->Value {
     let mut definitions=if can_control(a){owner_tools().await}else{tools()};
-    definitions.as_array_mut().unwrap().retain(|tool| !super::app_tools::is_tool(tool["name"].as_str().unwrap_or("")) && (native_workspace(a)||tool["name"]!="get_slam_status"));
+    definitions.as_array_mut().unwrap().retain(|tool| !super::app_tools::is_tool(tool["name"].as_str().unwrap_or("")) && (native_workspace(a)||(!super::harness::is_tool(tool["name"].as_str().unwrap_or(""))&&tool["name"]!="get_slam_status")));
     if native_workspace(a) {definitions.as_array_mut().unwrap().extend(super::app_tools::tools().into_iter().filter(|tool|can_control(a)||tool["annotations"]["readOnlyHint"]==true));}
     definitions
 }
@@ -284,6 +286,13 @@ async fn run_tool_with_transport(a: &Access, name: &str, args: &Value, native_to
             StatusCode::BAD_REQUEST,
             "Tool arguments must be an object.",
         ));
+    }
+    if super::harness::is_tool(name) {
+        if !native_workspace(a) || (!can_control(a) && !super::harness::is_read(name)) {
+            return Err(error(StatusCode::FORBIDDEN,"Harness tools require the native workspace and appropriate tool permission."));
+        }
+        let robot = if let Some(id) = args["robot_id"].as_str() { Some(robot_for_access(a,id)?) } else { None };
+        return super::harness::execute(&a.workspace,robot.as_ref(),name,args).await.map_err(|message|error(StatusCode::BAD_REQUEST,&message));
     }
     if super::app_tools::is_tool(name) {
         if !native_workspace(a) || (!can_control(a) && !super::app_tools::is_read(name)) {return Err(error(StatusCode::FORBIDDEN,"This application tool requires the native workspace and appropriate tool-control permission."));}
@@ -719,7 +728,7 @@ async fn mcp(h: HeaderMap, body: axum::body::Bytes) -> Response {
             return rpc_error(-32602, "Invalid initialization parameters");
         }
         "initialize" => {
-            json!({"protocolVersion":"2025-11-25","capabilities":{"tools":{}},"serverInfo":{"name":"vulcan-robotics","version":env!("CARGO_PKG_VERSION")},"instructions":"Robot observations and bounded execution tools. Execution requires full tool access, fresh observations, advertised capabilities, and installed packages where applicable."})
+            json!({"protocolVersion":"2025-11-25","capabilities":{"tools":{}},"serverInfo":{"name":"vulcan-robotics","version":env!("CARGO_PKG_VERSION")},"instructions":if native_workspace(&a) {super::harness::SYSTEM_PROMPT} else {"Robot observations and bounded execution tools. Execution requires full tool access, fresh observations and advertised capabilities."}})
         }
         "ping" => json!({}),
         "tools/list" => {
@@ -815,6 +824,29 @@ mod tests {
         assert!(access(&token).is_err());
         assert!(access(&root).is_ok());
         assert!(client_session("not-owner").is_err());
+    }
+    #[tokio::test]
+    async fn harness_access_uses_native_workspace_permissions_and_shared_mcp_catalog() {
+        let root=new_workspace().await.unwrap().0["token"].as_str().unwrap().to_owned();
+        let owner=access(&root).unwrap();
+        assert!(run_tool(&owner,"get_harness_capabilities",&json!({})).await.is_err());
+        trust_native_owner(&root);
+        let capabilities=run_tool(&owner,"get_harness_capabilities",&json!({})).await.unwrap();
+        assert_eq!(capabilities["physicalExecution"],false);
+        assert!(capabilities["guidance"].as_str().unwrap().contains("capture_harness_camera"));
+        let Json(full)=agent_token(auth(&root),Json(json!({}))).await.unwrap();
+        let full_access=access(full["token"].as_str().unwrap()).unwrap();
+        let catalog=tools_for_access(&full_access).await;
+        assert!(catalog.as_array().unwrap().iter().any(|t|t["name"]=="annotate_harness_camera"));
+        let Json(read)=agent_token(auth(&root),Json(json!({"scope":"robots:read"}))).await.unwrap();
+        let reader=access(read["token"].as_str().unwrap()).unwrap();
+        let catalog=tools_for_access(&reader).await;
+        assert!(catalog.as_array().unwrap().iter().any(|t|t["name"]=="get_harness_capabilities"));
+        assert!(!catalog.as_array().unwrap().iter().any(|t|t["name"]=="capture_harness_camera"));
+        assert_eq!(run_tool(&reader,"annotate_harness_camera",&json!({"robot_id":"missing","visual_id":"missing","markers":[]})).await.unwrap_err().0,StatusCode::FORBIDDEN);
+        assert!(run_tool(&full_access,"get_harness_visual",&json!({"robot_id":"outside-workspace","visual_id":"missing"})).await.is_err());
+        let lease=client_session(&root).unwrap();
+        assert!(run_tool(&access(&lease.token).unwrap(),"get_harness_capabilities",&json!({})).await.is_ok());
     }
     fn auth(token: &str) -> HeaderMap {
         let mut h = HeaderMap::new();

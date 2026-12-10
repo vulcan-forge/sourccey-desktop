@@ -13,7 +13,7 @@ fn schema(
 }
 pub fn tools() -> Vec<Value> {
     vec![
-    schema("list_packages","Read the actual desktop package catalog, installed runtimes, downloaded policies and SLAM connection. Harness is planned; LeRobot supports installation; SLAM connects to an existing local service.",json!({}),&[],true),
+    schema("list_packages","Read the actual desktop package catalog, installed runtimes, downloaded policies and SLAM connection. Robot Harness helpers are built into Desktop; LeRobot supports installation; SLAM connects to an existing local service.",json!({}),&[],true),
     schema("get_package_progress","Read runtime setup and policy download progress/errors. Starting an operation is not completion; poll this tool.",json!({}),&[],true),
     schema("install_package","Install, repair, remove a managed runtime or add its AI engine. Only the LeRobot installer is currently available. Active robot operations must stop first. Returns started; poll get_package_progress.",json!({"package_id":{"type":"string","enum":["lerobot"]},"action":{"type":"string","enum":["install","repair","ai-engine","remove"]}}),&["package_id","action"],false),
     schema("preview_package_model","Review a public policy repository. Returns a pinned revision, size, checksums and a download plan ID. Inspect before calling download_package_model.",json!({"package_id":{"type":"string","enum":["lerobot"]},"repo_id":{"type":"string","maxLength":200},"revision":{"type":"string","maxLength":128}}),&["package_id","repo_id"],false),

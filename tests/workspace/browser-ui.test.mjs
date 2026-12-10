@@ -23,7 +23,7 @@ page.setDefaultTimeout(10000);
 const errors = [];
 page.on('pageerror', e => errors.push(e.message));
 await page.addInitScript(({ frame }) => {
-  const state = window.__workspaceTest = { calls: [], updateFailure: 'check', connected: false, installed: false, installAttempts: 0, hasRobot: false, stale: false, active: null, actions: [], events: [], download: {running:false,status:"",downloadedBytes:0,totalBytes:0}, packageModels: [], slamConnected:false };
+  const state = window.__workspaceTest = { calls: [], updateFailure: 'check', connected: false, installed: false, installAttempts: 0, hasRobot: false, stale: false, active: null, actions: [], events: [], download: {running:false,status:"",downloadedBytes:0,totalBytes:0}, packageModels: [], slamConnected:false, visuals:[] };
   const connection = () => ({ connected: true, provider: 'local', model: 'local-test', connections: [{ provider: 'local', model: 'local-test', models: [{ id: 'local-test', name: 'Local test model' }] }], tools: [] });
   window.isTauri = true;
   window.__TAURI_INTERNALS__ = {
@@ -45,6 +45,12 @@ await page.addInitScript(({ frame }) => {
             ipAddress:'192.168.1.20', status:state.stale?'stale':'connected', commandsEnabled:!state.stale, hostControl:{actions_enabled:true,owner:"lan"}, commandPort:5555, observationPort:5556, protocolVersion:1, observationsReceived:144, observationAgeSeconds:state.stale?4:0.03,
             observation:{state:{'left_shoulder_pan.pos':12.5,'left_gripper.pos':22,'right_shoulder_pan.pos':-3,'z.pos':20,'x.vel':0,'y.vel':0,'theta.vel':0},cameras:[{name:'front_left',imageAvailable:true,jpegBytes:200}],telemetry:{capabilities:{base_ready:true,lift_ready:true,joint_units:"normalized",arms:{left:{ready:true},right:{ready:true}}},battery:{state_of_charge:75,voltage:12.6},imu:{temperature_c:24},lidar:{healthy:true,scan:{points:[[90,2,100],[180,1,90]]}}},packetBytes:2048}
           } } };
+          if (name === 'get_harness_visuals') return {ok:true,data:{visuals:state.visuals.map(({jpegBase64,...v})=>v)}};
+          if (name === 'capture_harness_camera') { const v={kind:'camera',visualId:'camera-test',robotId:'lan-test',createdAt:Date.now(),expiresAfterSeconds:120,previewOnly:true,coordinateFrame:'image_normalized',camera:input.camera,jpegBase64:frame,markers:[],note:'Synthetic captured frame'};state.visuals=[v,...state.visuals];return {ok:true,data:v}; }
+          if (name === 'annotate_harness_camera') {const v=state.visuals.find(v=>v.visualId===input.visual_id);v.markers=input.markers;return {ok:true,data:v};}
+          if (name === 'get_harness_visual') return {ok:true,data:state.visuals.find(v=>v.visualId===input.visual_id)};
+          if (name === 'clear_harness_visuals') {state.visuals=[];return {ok:true,data:{status:'cleared'}};}
+          if (name === 'preview_harness_route') {const v={kind:'route',visualId:'route-test',robotId:'lan-test',createdAt:Date.now(),expiresAfterSeconds:120,previewOnly:true,coordinateFrame:'map',mapSource:'synthetic',revision:2,goal:[input.goal_x,input.goal_y],pose:{x:0,y:0},path:[[0,0],[input.goal_x,input.goal_y]],robotAssociation:'not_verified',note:'Synthetic route preview only'};state.visuals=[v,...state.visuals];return {ok:true,data:v};}
           if (name === 'get_robot_camera') return {ok:true,data:{jpegBase64:frame,observedAt:Date.now()/1000,camera:input.camera}};
           if (name === 'list_lerobot_datasets') return {ok:true,data:[{name:'Fold towel',repo_id:'vulcan-studio/towel',path:'/tmp/test-dataset',total_episodes:3}]};
           if (name === 'list_lerobot_models') return {ok:true,data:[{id:'policy',name:'Towel policy',model_path:'/tmp/test-model'}]};
@@ -77,7 +83,6 @@ await page.addInitScript(({ frame }) => {
       if (command === 'remove_package_model') { state.packageModels=[]; return; }
       if (command === 'list_packages') return { schemaVersion: 1, packages: [
         { id: 'lerobot', name: 'LeRobot', description: 'Calibration and teleoperation.', platforms: ['linux', 'macos', 'windows'], driver: 'lerobot', models:state.packageModels,runtime:{version:'vulcan/0.6.0',revision:'b'.repeat(40),development:true},aiEngineInstalled:false,canRemove:false,status: state.installed ? 'installed' : 'available' },
-        { id: 'harness', name: 'Robot Harness', description: 'Plan and coordinate robot tasks.', platforms: ['linux', 'macos', 'windows'], driver: null, status: 'planned' },
         { id: 'slam', name: 'Sourccey SLAM', description: 'Mapping, localization, and spatial memory.', platforms: ['linux', 'macos', 'windows'], driver: null, integration:'local-service',status:state.slamConnected?'connected':'available',connection:{port:7410,connected:state.slamConnected,summary:{tracking:'waiting'}} },
       ] };
       if (command === 'install_package') {
@@ -208,6 +213,26 @@ try {
   assert.equal(await robot.getByRole('button',{name:'Stop robot',exact:true}).isEnabled(),true);
   await robot.getByRole('button',{name:'Stop robot',exact:true}).click();
   await page.evaluate(()=>{window.__workspaceTest.stale=false;});
+  const movementCalls = () => page.evaluate(()=>window.__workspaceTest.calls.filter(c=>['drive_robot','step_robot_joint','start_lerobot_policy'].includes(c.args?.body?.name)).length);
+  const beforeHelpers=await movementCalls();
+  await robot.locator('.harness-panel > summary').click();
+  await robot.getByRole('button',{name:'Capture snapshot',exact:true}).click();
+  await robot.locator('.harness-camera').waitFor();
+  await robot.getByRole('textbox',{name:'Harness marker label',exact:true}).fill('Suggested target');
+  await robot.locator('.harness-camera').focus();await page.keyboard.press('Enter');
+  await robot.locator('.harness-marker-point').getByText('1. Suggested target',{exact:true}).waitFor();
+  await page.evaluate(()=>window.__workspaceTest.visuals[0].markers.push({kind:'box',label:'Model suggestion',x:0.1,y:0.2,width:0.3,height:0.4}));
+  await robot.locator('.harness-marker-box').getByText('2. Model suggestion',{exact:true}).waitFor();
+  await page.screenshot({path:'/tmp/sourccey-harness-camera.png'});
+  await robot.getByRole('spinbutton',{name:'Map target X',exact:true}).fill('1');
+  await robot.getByRole('spinbutton',{name:'Map target Y',exact:true}).fill('2');
+  await robot.getByRole('button',{name:'Preview SLAM route',exact:true}).click();
+  await robot.getByRole('img',{name:'SLAM route preview in map coordinates; no movement executed',exact:true}).waitFor();
+  await page.screenshot({path:'/tmp/sourccey-harness-route.png'});
+  assert.equal(await movementCalls(),beforeHelpers,'Harness previews do not dispatch motion');
+  await robot.getByRole('button',{name:'Clear previews',exact:true}).click();
+  await page.waitForFunction(()=>document.querySelectorAll('.harness-visual').length===0);
+  console.log('PASS exact-frame marker UI, SLAM route renderer, clear, and no helper motion');
   await robot.getByRole('button',{name:'Close robotics',exact:true}).click();
   console.log('PASS robot observations, cameras, actions/events, package gate, and stale-link controls');
   await page.getByRole('button',{name:'Open navigation',exact:true}).click();
@@ -216,8 +241,8 @@ try {
   await page.getByRole('button', { name: 'Packages', exact: true }).click();
   const packages = page.getByRole('dialog');
   await packages.getByRole('heading', { name: 'Packages', exact: true }).waitFor();
-  assert.equal(await packages.getByText('Coming soon', { exact: true }).count(), 1);
-  await packages.getByRole('heading',{name:'Robot Harness',exact:true}).waitFor();
+  assert.equal(await packages.getByText('Coming soon', { exact: true }).count(), 0);
+  assert.equal(await packages.getByRole('heading',{name:'Robot Harness',exact:true}).count(),0);
   await packages.getByRole('button',{name:'Manage Sourccey SLAM',exact:true}).click();
   assert.equal(await packages.getByRole('heading',{name:'AI models',exact:true}).count(),0,'SLAM does not show LeRobot model controls');
   await packages.getByRole('spinbutton',{name:'SLAM port',exact:true}).fill('17411');
@@ -228,7 +253,7 @@ try {
   await packages.getByRole('button',{name:'Open map',exact:true}).click();
   await packages.getByRole('button',{name:'Disconnect SLAM',exact:true}).click();
   await packages.getByRole('button',{name:'Connect SLAM',exact:true}).waitFor();
-  console.log('PASS distinct Harness, SLAM connection, and LeRobot package entries');
+  console.log('PASS SLAM and LeRobot packages; Harness is built in');
   await packages.getByRole('button', { name: 'Install', exact: true }).click();
   await packages.getByRole('alert').filter({ hasText: 'Test installer is offline' }).waitFor();
   await packages.getByRole('button', { name: 'Install', exact: true }).click();
