@@ -52,7 +52,7 @@ jobs:
           node - <<'JS' >> "$GITHUB_OUTPUT"
           const fs = require('fs');
           const include = [
-            {platform:'windows', runner:['self-hosted','Windows','X64','sourccey-signing']},
+            {platform:'windows', runner:['windows-2022']},
             {platform:'linux', runner:['ubuntu-22.04']},
             {platform:'macos', runner:['macos-15'], arch:'arm64'},
             {platform:'macos', runner:['macos-15-intel'], arch:'x64'},
@@ -69,9 +69,13 @@ jobs:
           MAC_ID: ${{ secrets.APPLE_ID }}
           MAC_APP_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
           MAC_TEAM: ${{ secrets.APPLE_TEAM_ID }}
+          EVENT: ${{ github.event_name }}
+          SPACES_KEY: ${{ secrets.SPACES_ACCESS_KEY_ID }}
+          SPACES_SECRET: ${{ secrets.SPACES_SECRET_ACCESS_KEY }}
         run: |
           node - <<'JS'
           const required = ['UPDATER_KEY'];
+          if (process.env.EVENT === 'push') required.push('SPACES_KEY','SPACES_SECRET');
           if (['all','macos'].includes(process.env.PLATFORM)) required.push('MAC_CERTIFICATE','MAC_PASSWORD','MAC_IDENTITY','MAC_ID','MAC_APP_PASSWORD','MAC_TEAM');
           const missing = required.filter(key => !process.env[key]);
           if (missing.length) { console.error('Configure signing secrets before building: ' + missing.join(', ') + '. See docs/desktop-releases.md.'); process.exit(1); }
@@ -79,6 +83,7 @@ jobs:
       - run: bun install --frozen-lockfile
       - uses: astral-sh/setup-uv@v6
       - run: bun run test
+      - run: python3 -m unittest discover -s tests/release -p "test_*.py"
       - run: bun run test:setup
       - run: bun run test:robot-bridge
       - run: bun x tsc --noEmit
@@ -98,7 +103,7 @@ jobs:
       matrix: ${{ fromJSON(needs.prepare.outputs.matrix) }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 90
-    # Serializes use of the physical signing token across tags/manual builds.
+    # Keep each platform build isolated across tag and manual runs.
     concurrency:
       group: desktop-native-${{ matrix.platform }}-${{ matrix.arch || 'x64' }}
       cancel-in-progress: false
@@ -170,6 +175,7 @@ jobs:
           APPLE_ID: ${{ secrets.APPLE_ID }}
           APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          WINDOWS_AUTHENTICODE: 'false'
           NO_STRIP: 'true'
         run: |
           bun run "build:$BUILD_PLATFORM" --check
@@ -187,6 +193,11 @@ jobs:
           if-no-files-found: error
           retention-days: 14
   publish:
+    # All stable promotions share one queue, including releases of different tags.
+    concurrency:
+      group: sourccey-desktop-storage-publish
+      cancel-in-progress: false
+      queue: max
     if: github.event_name == 'push'
     needs: [prepare, native]
     runs-on: ubuntu-24.04
@@ -205,32 +216,62 @@ jobs:
       - name: Verify all platforms and trusted updater signatures
         env:
           VERSION: ${{ needs.prepare.outputs.version }}
-        run: node scripts/release/artifacts.js assemble .local/artifacts .local/publish "$VERSION"
+        run: |
+          export SOURCE_DATE_EPOCH=$(git show -s --format=%ct HEAD)
+          node scripts/release/artifacts.js assemble .local/artifacts .local/publish "$VERSION"
+      - uses: astral-sh/setup-uv@v6
+      - name: Stage and verify immutable DigitalOcean release
+        env:
+          SPACES_ACCESS_KEY_ID: ${{ secrets.SPACES_ACCESS_KEY_ID }}
+          SPACES_SECRET_ACCESS_KEY: ${{ secrets.SPACES_SECRET_ACCESS_KEY }}
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: uv run scripts/release/publish-spaces.py --bundle .local/publish --tag "$RELEASE_TAG"
       - name: Publish complete release
         env:
           GH_TOKEN: ${{ github.token }}
           REF_NAME: ${{ github.ref_name }}
         run: |
           set -euo pipefail
-          # No --clobber: a published version is immutable. Failed drafts can be removed explicitly.
+          # Retry the publish job with the original native artifacts. A released
+          # mirror is checked byte-for-byte; it is never overwritten.
           if gh release view "$REF_NAME" >/dev/null 2>&1; then
-            echo 'This release already exists; refusing to overwrite it.' >&2
-            exit 1
+            mkdir -p "$RUNNER_TEMP/mirror"
+            gh release download "$REF_NAME" --dir "$RUNNER_TEMP/mirror"
+            diff -r .local/publish "$RUNNER_TEMP/mirror"
+            if [[ $(gh release view "$REF_NAME" --json isDraft --jq .isDraft) == true ]]; then
+              gh release edit "$REF_NAME" --draft=false --latest=false
+            fi
+          else
+            flags=()
+            if [[ "$REF_NAME" == *-* ]]; then flags+=(--prerelease); fi
+            gh release create "$REF_NAME" .local/publish/* --draft --verify-tag --title "Sourccey desktop $REF_NAME" --generate-notes --latest=false "${flags[@]}"
+            gh release edit "$REF_NAME" --draft=false --latest=false
           fi
-          if [[ "$REF_NAME" != *-* ]]; then
-            previous=$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name 2>/dev/null || true)
-            PREVIOUS="$previous" NEXT="$REF_NAME" node - <<'JS'
-          const old = process.env.PREVIOUS;
-          if (old) {
-            const next = process.env.NEXT;
-            if (!/^v\d+\.\d+\.\d+$/.test(old)) throw Error('Review the current latest release before publishing.');
-            const a = next.slice(1).split('.').map(BigInt), b = old.slice(1).split('.').map(BigInt);
-            const index = a.findIndex((n,i) => n !== b[i]);
-            if (index < 0 || a[index] <= b[index]) throw Error('Stable releases must advance the current latest version.');
-          }
-          JS
-          fi
-          flags=()
-          if [[ "$REF_NAME" == *-* ]]; then flags+=(--prerelease --latest=false); else flags+=(--latest); fi
-          gh release create "$REF_NAME" .local/publish/* --draft --verify-tag --title "Sourccey desktop $REF_NAME" --generate-notes "${flags[@]}"
-          gh release edit "$REF_NAME" --draft=false "${flags[@]}"
+      - name: Promote verified stable discovery last
+        id: promote
+        env:
+          SPACES_ACCESS_KEY_ID: ${{ secrets.SPACES_ACCESS_KEY_ID }}
+          SPACES_SECRET_ACCESS_KEY: ${{ secrets.SPACES_SECRET_ACCESS_KEY }}
+          RELEASE_TAG: ${{ github.ref_name }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          options=()
+          if [[ "$RELEASE_TAG" != *-* ]]; then options+=(--latest); fi
+          uv run scripts/release/publish-spaces.py --bundle .local/publish --tag "$RELEASE_TAG" --result-json "$RUNNER_TEMP/desktop-publish.json" "${options[@]}"
+          python3 - <<'PYTHON'
+          import json, os
+          from pathlib import Path
+          result = json.loads((Path(os.environ['RUNNER_TEMP']) / 'desktop-publish.json').read_text())
+          with open(os.environ['GITHUB_OUTPUT'], 'a') as output:
+              output.write('is_latest=' + str(result['is_latest']).lower() + '\n')
+          with open(os.environ['GITHUB_STEP_SUMMARY'], 'a') as output:
+              output.write(f"DigitalOcean: {result.get('release_url', '')}\n\nStable discovery: {result['latest_status']}\n")
+          PYTHON
+      - name: Align GitHub latest with DigitalOcean
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          REF_NAME: ${{ github.ref_name }}
+          IS_LATEST: ${{ steps.promote.outputs.is_latest }}
+        run: gh release edit "$REF_NAME" --latest="$IS_LATEST"

@@ -9,7 +9,7 @@ export const DESKTOP_ENVIRONMENT_KEY = ['desktop', 'environment-settings'];
 
 const PRODUCTION_REST_API_URL = 'https://api.studio.vulcanrobotics.ai/v1';
 const PRODUCTION_STUDIO_WEB_URL = 'https://studio.vulcanrobotics.ai';
-const PRODUCTION_UPDATER_MANIFEST_URL = 'https://sourccey.nyc3.cdn.digitaloceanspaces.com/updater/latest.json';
+const PRODUCTION_UPDATER_MANIFEST_URL = 'https://sourccey.nyc3.digitaloceanspaces.com/updater/sourccey-desktop/latest.json';
 
 const STAGING_REST_API_URL = 'https://api.staging.factory.studio.vulcanrobotics.ai/v1';
 const STAGING_STUDIO_WEB_URL = 'https://staging.factory.studio.vulcanrobotics.ai';

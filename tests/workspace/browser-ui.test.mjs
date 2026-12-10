@@ -30,6 +30,7 @@ await page.addInitScript(({ frame }) => {
     invoke: async (command, args = {}) => {
       state.calls.push({ command, args });
       if (command === 'desktop_updates') {
+        if (state.updateFailure === args.action) throw Error('Test update network/signature failure');
         if (args.action === 'check') return {status:'available',currentVersion:'0.1.4',version:'0.1.5',notes:'Improved robot controls'};
         if (args.action === 'download') return {status:'ready',version:'0.1.5'};
         throw Error('Release manual controls before installing a desktop update.');
@@ -129,6 +130,20 @@ try {
   await updates.getByRole('alert').waitFor();
   assert((await updates.getByRole('alert').innerText()).includes('Release manual controls before installing a desktop update.'));
   await page.screenshot({path:'/tmp/sourccey-updates.png'});
+  await page.evaluate(()=>{window.__workspaceTest.updateFailure='check';});
+  await updates.getByRole('button',{name:'Check for updates',exact:true}).click();
+  await updates.getByRole('alert').filter({hasText:'Test update'}).waitFor();
+  assert.equal(await updates.getByRole('button',{name:'Install and restart',exact:true}).count(),0,'A failed re-check must clear ready state');
+  await page.evaluate(()=>{window.__workspaceTest.updateFailure='';});
+  await updates.getByRole('button',{name:'Check for updates',exact:true}).click();
+  await page.evaluate(()=>{window.__workspaceTest.updateFailure='download';});
+  await updates.getByRole('button',{name:'Download update',exact:true}).click();
+  await updates.getByRole('alert').filter({hasText:'Test update'}).waitFor();
+  assert.equal(await updates.getByRole('button',{name:'Install and restart',exact:true}).count(),0,'A failed download must never enable installation');
+  await page.evaluate(()=>{window.__workspaceTest.updateFailure='';});
+  await updates.getByRole('button',{name:'Download update',exact:true}).click();
+  await updates.getByRole('button',{name:'Install and restart',exact:true}).waitFor();
+
   await updates.getByRole('button',{name:'Close updates',exact:true}).click();
   await page.getByRole('button',{name:'Close settings',exact:true}).click();
   console.log('PASS explicit update check, verified-ready download, and blocked install retry');

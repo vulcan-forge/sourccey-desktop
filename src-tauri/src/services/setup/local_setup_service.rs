@@ -295,7 +295,7 @@ impl LocalSetupService {
     }
 
     const DEFAULT_UPDATER_URL: &str =
-        "https://sourccey.nyc3.cdn.digitaloceanspaces.com/updater/latest.json";
+        "https://sourccey.nyc3.digitaloceanspaces.com/updater/sourccey-desktop/latest.json";
     const DEFAULT_LEROBOT_TAGS_URL: &str =
         "https://api.github.com/repos/vulcan-forge/lerobot-vulcan/tags?per_page=100";
     const LEROBOT_TAG_CACHE_TTL: Duration = Duration::from_secs(300);

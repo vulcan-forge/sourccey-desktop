@@ -22,7 +22,11 @@ export function Updates({ open, onClose }: { open: boolean; onClose: () => void 
   }, []);
   const run = async (action: string) => {
     setBusy(action); setError("");
-    if (action === "download") setProgress(null);
+    if (action === "check") { setUpdate(null); setProgress(null); }
+    if (action === "download") {
+      setProgress(null);
+      setUpdate(previous => previous ? { ...previous, status: "available" } : null);
+    }
     try {
       const result = await invoke<Update>("desktop_updates", { action });
       setUpdate(previous => ({ ...previous, ...result }));

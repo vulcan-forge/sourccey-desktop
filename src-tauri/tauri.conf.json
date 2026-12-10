@@ -69,9 +69,10 @@
         "updater": {
             "active": true,
             "endpoints": [
-                "https://github.com/vulcan-forge/sourccey-desktop/releases/latest/download/latest.json"
+                "https://sourccey.nyc3.digitaloceanspaces.com/updater/sourccey-desktop/latest.json"
             ],
             "dialog": true,
+            "windows": { "installMode": "passive" },
             "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEJFNUFGRjMzNzA0MTc1MQpSV1JSRndRMzg2L2xDMEtDVEVLOXBPNXhrS3BrcFpHYW5QOGdJNzFRdjRvMlpmNUIwRkJrenM5RAo="
         }
     }

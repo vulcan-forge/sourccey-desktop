@@ -28,7 +28,7 @@ fn default_settings_use_production_defaults() {
     assert_eq!(settings.studio_web_url, "https://studio.vulcanrobotics.ai");
     assert_eq!(
         settings.updater_manifest_url,
-        "https://sourccey.nyc3.cdn.digitaloceanspaces.com/updater/latest.json"
+        "https://sourccey.nyc3.digitaloceanspaces.com/updater/sourccey-desktop/latest.json"
     );
 }
 

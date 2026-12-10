@@ -201,7 +201,7 @@ fn read_force_flag_from_manifest(value: &serde_json::Value, target_version: &str
 fn resolve_updater_manifest_url() -> String {
     DesktopEnvironmentService::current_updater_manifest_url().unwrap_or_else(|_| {
         std::env::var("SOURCCEY_UPDATER_URL").unwrap_or_else(|_| {
-            "https://sourccey.nyc3.cdn.digitaloceanspaces.com/updater/latest.json".to_string()
+            "https://sourccey.nyc3.digitaloceanspaces.com/updater/sourccey-desktop/latest.json".to_string()
         })
     })
 }

@@ -4,6 +4,7 @@ const { join } = require('path');
 const { spawnSync } = require('child_process');
 const { tmpdir } = require('os');
 
+const authenticode = process.env.WINDOWS_AUTHENTICODE === 'true';
 const CERTIFICATE_THUMBPRINT = '41EFFF5C45CBB897FDB8B774AB55C578E6A39CF9';
 const EXPECTED_SUBJECT = 'Vulcan Robotics, Inc.';
 const bundleDir = join(process.cwd(), 'src-tauri', 'target', 'release', 'bundle');
@@ -64,7 +65,7 @@ function assertWindowsCertificate() {
 
 /** @param {string[]} [args] */
 function runTauriBuild(args = []) {
-    console.log('[release] Starting signed Tauri release build. SafeNet may request the token PIN.');
+    console.log(authenticode ? '[release] Building with Authenticode; SafeNet may request a PIN.' : '[release] Building with updater signing only.');
     rmSync(nsisBundleDir, { recursive: true, force: true });
     console.log('[release] Removed stale NSIS artifacts from previous releases.');
     const backupDirectory = mkdtempSync(join(tmpdir(), 'vulcan-release-'));
@@ -80,7 +81,7 @@ function runTauriBuild(args = []) {
     /** @type {ReturnType<typeof spawnSync>} */
     let result;
     try {
-        result = spawnSync('bun', ['scripts/build/tauri-env.js', 'build', ...args], {
+        result = spawnSync('bun', ['scripts/build/tauri-env.js', 'build', ...(authenticode ? [] : ['--config', JSON.stringify({ bundle: { windows: { certificateThumbprint: null } } })]), ...args], {
             cwd: process.cwd(),
             env: { ...process.env, VULCAN_RELEASE_BUILD: '1' },
             stdio: 'inherit',
@@ -149,12 +150,15 @@ if (process.platform !== 'win32') {
     fail('The signed Windows release command must run on Windows.');
 }
 
-assertWindowsCertificate();
+if (authenticode) assertWindowsCertificate();
+else console.log('[release] Authenticode disabled; Tauri updater signatures remain required.');
 if (process.argv.includes('--check')) {
-    console.log('[release] Windows signing preflight passed.');
+    console.log('[release] Windows release preflight passed.');
     process.exit(0);
 }
 const buildArguments = process.argv.slice(2).filter((argument) => argument !== '--check');
 runTauriBuild(buildArguments);
-verifyArtifacts(); require('../release/artifacts').collect();
+if (authenticode) verifyArtifacts();
+else if (!existsSync(releaseExecutable)) fail('Windows executable was not created.');
+require('../release/artifacts').collect();
 console.log('[release] Signed Windows release build completed successfully.');

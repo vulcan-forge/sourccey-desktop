@@ -1,89 +1,138 @@
-# Desktop builds, signing and updates
+# Desktop releases and updates
 
-Build each platform on that OS after installing Bun, Node (the version range in
-package.json), Rust, uv and Tauri's native prerequisites:
+Push a SemVer tag on a commit already on `main` to build Windows x64, Linux x64
+(Debian and AppImage), and macOS Apple Silicon and Intel:
 
-| Host | Signed build | Signing preflight only |
-| --- | --- | --- |
-| Windows x64 | `bun run build:windows` | `bun run build:windows --check` |
-| macOS Apple Silicon or Intel | `bun run build:macos` | `bun run build:macos --check` |
-| Linux x64 | `bun run build:linux` | `bun run build:linux --check` |
+```sh
+git tag -a v0.1.5 -m "Sourccey desktop 0.1.5"
+git push origin v0.1.5
+```
 
-`bun tauri build` selects the same native release flow. Cross compilation and
-flags that bypass release bundles are rejected. Use `bun tauri dev` for local
-unsigned development. Final installers, updater archives/signatures and their
-platform report are copied to `.local/release/<platform>/`. Cargo's `target`
-directory and Next's compiler cache are retained; no `cargo clean` is needed.
+Use the next unused version. The workflow stamps all native manifests from the
+tag; a separate version-bump commit is unnecessary. Prerelease tags such as
+`v0.1.5-rc.1` build and publish downloadable candidates without updating stable
+installations. Manual workflow runs validate selected platforms without publishing.
 
-The frontend is exported once. `bun run build:frontend` reuses it only when source,
-public assets, dependency lockfile, Next/TypeScript/PostCSS configuration and public
-environment settings match the recorded fingerprint, and all output files pass
-the recorded digest. Changes automatically rebuild it. `--force` rebuilds even
-when current; `--check` validates without rebuilding. Do not modify source during
-a build. CI transfers the verified export to all native runners, eliminating
-four repeated Next builds. No signing credentials are stored in the stamp.
+## Required configuration
 
-## Signing
+Configure repository secrets in `vulcan-forge/sourccey-desktop`:
 
-Supply the existing desktop updater private key as `TAURI_SIGNING_PRIVATE_KEY`
-and its password as `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` in the environment or
-local ignored `.env`. An empty password is valid for an unencrypted key. Keep the
-existing committed updater public key; rotating it requires a migration release.
+- `TAURI_SIGNING_PRIVATE_KEY`: the existing desktop updater private key.
+- `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`: optional for an unencrypted key.
+- `APPLE_CERTIFICATE`: base64 Developer ID Application P12.
+- `APPLE_CERTIFICATE_PASSWORD`, `APPLE_SIGNING_IDENTITY`.
+- `APPLE_ID`, `APPLE_PASSWORD` (app-specific password), `APPLE_TEAM_ID`.
+- `SPACES_ACCESS_KEY_ID`, `SPACES_SECRET_ACCESS_KEY`: credentials permitted to
+  read/write the desktop prefix in the `sourccey` bucket, region `nyc3`.
 
-Windows retains the existing Sectigo EV certificate thumbprint
-`41EFFF5C45CBB897FDB8B774AB55C578E6A39CF9`. SafeNet must expose its private key to
-the account running the build. The build validates its subject, issuer, expiry
-and private-key availability, then verifies Authenticode on both the application
-and NSIS installer. The USB token may prompt for its PIN. Native uv is staged
-when absent; an existing source copy is backed up and restored after signing.
+`bun run release:check` checks secret names, without retrieving values. No release
+secrets were configured in the desktop repository when this pipeline was prepared.
+The kiosk repository's secrets are not automatically shared with this repository.
+Do not copy the kiosk update signing key: the desktop uses its own trust key.
+Keep the updater public key already committed in `src-tauri/tauri.conf.json`.
+A new private key cannot update installations that trust the old public key.
 
-For local macOS builds use `APPLE_SIGNING_IDENTITY` plus either Apple ID
-(`APPLE_ID`, `APPLE_PASSWORD` app-specific password, `APPLE_TEAM_ID`) or App Store
-Connect API credentials (`APPLE_API_ISSUER`, `APPLE_API_KEY`, `APPLE_API_KEY_PATH`).
-The script verifies the signed application and notarized disk image.
+Windows uses `windows-2022` hosted runners with Authenticode disabled. This removes
+the physical EV token requirement while retaining cryptographic Tauri updater
+signatures. Windows may show an unknown-publisher/SmartScreen warning on fresh
+installation. To use the existing EV certificate on a local Windows build, set
+`WINDOWS_AUTHENTICODE=true` and expose the SafeNet token to that account. The script
+then checks its subject, issuer, expiry and private key, and verifies Authenticode
+on both app and installer. Enabling this in CI also requires changing the Windows
+matrix to the dedicated signing runner. macOS signing and notarization remain
+required for normal installation and updates.
 
-## Tag automation
+## Publication order
 
-`.github/workflows/desktop-release.yml` runs on `v*` tags only, or manually for
-an individual platform without publishing. Tags must be SemVer and point to a
-commit on main. The version is stamped into all application manifests and the
-Cargo lockfile. The workflow validates the frontend, builds Linux x64, macOS
-Apple Silicon and Intel, and Windows x64, checks every updater signature against
-the committed trust key using minisign, and publishes one complete GitHub release
-with `latest.json` and `SHA256SUMS`. Linux has distinct signed Debian and
-AppImage targets so installed package formats remain consistent. Existing releases are never overwritten;
-failed drafts require explicit cleanup. Prereleases do not advance the stable
-feed, and stable versions must increase.
+The workflow exports and fingerprints the frontend once, transfers it to native
+runners, builds each platform, and collects installer files, signatures and SHA-256
+reports. All native builds must succeed before publication. Every updater signature
+is verified against the committed desktop key using minisign.
 
-Configure these **repository secrets** before tagging:
+`scripts/release/storage.json` defines an isolated DigitalOcean Spaces location:
 
-- `TAURI_SIGNING_PRIVATE_KEY`, `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` (optional when empty).
-- `APPLE_CERTIFICATE` (base64 Developer ID Application P12), `APPLE_CERTIFICATE_PASSWORD`.
-- `APPLE_SIGNING_IDENTITY`, `APPLE_ID`, `APPLE_PASSWORD`, `APPLE_TEAM_ID`.
+```text
+https://sourccey.nyc3.digitaloceanspaces.com/updater/sourccey-desktop/
+  v0.1.5/       immutable installers, signatures, SHA256SUMS, latest.json
+  latest.json   stable discovery, promoted last
+```
 
-Run `bun run release:check` to inspect secret names and the signing runner's
-availability. This never fetches secret values. Native `--check` commands verify
-the actual credentials. Missing secrets fail before expensive builds.
+The publisher validates every checksum, all six updater targets (including Linux
+package formats), each updater URL, and signatures. It uploads the complete version
+folder, reads back and verifies every file, publishes an identical GitHub release
+mirror, then promotes stable discovery. The discovery object uses no-cache headers;
+versioned assets are immutable. The app uses the Spaces origin rather than a CDN
+cache. Only stable tags can advance discovery; an older build finishing later
+cannot downgrade it. All publisher jobs share a single queue. Do not run concurrent
+manual publishing commands against this storage prefix.
 
-For the physical Windows token, register an official GitHub Actions Windows x64
-runner from repository **Settings → Actions → Runners**, labeled
-`sourccey-signing`. Run `scripts/release/windows-runner.ps1` in its directory to
-check prerequisites. Install Visual Studio C++ build tools, WebView2 and Windows
-SDK signing tools; expose Git Bash, Node, Bun, Rust and uv on PATH. Run the runner
-interactively under the token's Windows account so SafeNet prompts can appear.
-Keep this runner dedicated to trusted release workflows, never pull-request jobs.
-GitHub-hosted runners cannot use this physical token.
+The kiosk prefix and its feed remain untouched. Desktop URLs always point at the
+immutable desktop version folder, so a newer discovery file cannot change the
+bytes of an update already being downloaded.
 
-## Update experience
+If publication fails, rerun **only the failed publish job** using its existing
+native artifacts. The manifest date derives from the source commit, so an identical
+retry is accepted. Conflicting bytes under an existing tag are rejected; rebuilding
+native artifacts under the same version may differ and requires a new tag.
+A mirror or upload failure leaves stable discovery unchanged.
 
-The **Settings → Updates** dialog explicitly checks the desktop GitHub release
-feed, shows version/release notes, downloads with progress and verifies the Tauri
-signature before enabling **Install and restart**. Installation blocks new robot
-operations and refuses active LeRobot or manual controllers. No startup update
-or package download is required to open the app. A failed download can be retried.
+To inspect a prepared publish bundle without credentials or uploads:
 
-The desktop feed is separate from the kiosk's DigitalOcean update feed. This
-change never updates robot software. Existing older desktop installations still
-need a transition release through their previous feed (or a manual installer)
-before they can discover this new GitHub feed. Do not change the kiosk feed to
-perform that desktop migration.
+```sh
+uv run scripts/release/publish-spaces.py --bundle .local/publish --tag v0.1.5 --latest --dry-run
+```
+
+This requires minisign on PATH to verify signatures. The workflow installs it.
+
+## Installed update behavior
+
+**Settings → Update → Check for updates** checks the Spaces feed and compares
+SemVer with the running app. The dialog displays version and notes, downloads with
+progress, and enables **Install and restart** only after Tauri verifies the artifact
+signature. Errors allow a retry. Re-checks and failed re-downloads clear stale ready
+state. The legacy desktop update UI also uses the same native command, so it cannot
+bypass installation guards.
+
+Installation refuses active robot controllers or LeRobot operations and blocks new
+operations until installation finishes. Windows uses Tauri's passive installer;
+macOS replaces the app and restarts; Linux selects the corresponding Debian or
+AppImage target. Debian package updates may request administrator authorization.
+No startup download or forced restart is added. App data is outside the bundle.
+
+Existing installations still pointing at GitHub can discover a bridge release from
+the GitHub mirror once it is marked latest. Installations pointing at the older
+shared `/updater/latest.json` require a manual installer or a separately authorized
+bridge release on that old feed. This pipeline never changes the shared legacy feed.
+
+## Verification and rollout
+
+Local automated checks:
+
+```sh
+bun run test
+python3 -m unittest discover -s tests/release -p 'test_*.py'
+bun run test:workspace-ui  # after building the static export
+bun run test:rust desktop_environment --offline
+```
+
+Publisher tests cover incomplete uploads, resumable retries, immutable collisions,
+corrupt packages, rejected signatures, missing targets, foreign URLs, prerelease
+isolation and older build completion. Browser tests cover update checks, download
+and signature errors, retry, stale ready-state removal and blocked installation.
+These tests do not replace an installed-app upgrade test.
+
+Before declaring the release system production-verified:
+
+1. Configure the existing updater key, Apple credentials and Spaces credentials;
+   run `bun run release:check`.
+2. Push an unused candidate tag and confirm all four native jobs and both download
+   locations succeed. Verify stable discovery is unchanged.
+3. Install the candidate on Windows, macOS Intel/Apple Silicon, Linux Debian and
+   AppImage. Publish the next stable version, then check, download, install and
+   confirm the running version after restart on each platform.
+4. Check that settings/chat data remain intact where persisted, interrupted
+   downloads retry, and robot activity blocks installation until stopped.
+5. Test an older installation through its existing feed or document the required
+   manual installer migration.
+
+No release tag or live storage publication is created by editing this pipeline.

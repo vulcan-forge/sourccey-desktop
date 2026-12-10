@@ -1,0 +1,8 @@
+{
+  "application": "sourccey-desktop",
+  "repository": "vulcan-forge/sourccey-desktop",
+  "bucket": "sourccey",
+  "region": "nyc3",
+  "prefix": "updater/sourccey-desktop/",
+  "base_url": "https://sourccey.nyc3.digitaloceanspaces.com/updater/sourccey-desktop/"
+}

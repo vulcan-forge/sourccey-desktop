@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 const PRODUCTION_REST_API_URL: &str = "https://api.studio.vulcanrobotics.ai/v1";
 const PRODUCTION_STUDIO_WEB_URL: &str = "https://studio.vulcanrobotics.ai";
 const PRODUCTION_UPDATER_MANIFEST_URL: &str =
-    "https://sourccey.nyc3.cdn.digitaloceanspaces.com/updater/latest.json";
+    "https://sourccey.nyc3.digitaloceanspaces.com/updater/sourccey-desktop/latest.json";
 
 const STAGING_REST_API_URL: &str = "https://api.staging.factory.studio.vulcanrobotics.ai/v1";
 const STAGING_STUDIO_WEB_URL: &str = "https://staging.factory.studio.vulcanrobotics.ai";

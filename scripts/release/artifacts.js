@@ -56,8 +56,9 @@ function collect(root = process.cwd(), platform = process.platform, arch = proce
     console.log(`[release] Collected ${key} artifacts at ${destination}`);
     return destination;
 }
-function assemble(input, output, version, repository, verify = verifySignature) {
+function assemble(input, output, version, repository, verify = verifySignature, baseUrl) {
     if (!/^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/.test(version) || !/^[\w.-]+\/[\w.-]+$/.test(repository)) throw new Error('Invalid release version or repository');
+    if (baseUrl && baseUrl !== require('./storage.json').base_url) throw new Error('Unexpected desktop storage URL');
     const reports = files(input).filter(p => path.basename(p) === 'release.json');
     const expected = new Set(['windows-x86_64', 'darwin-aarch64', 'darwin-x86_64', 'linux-x86_64']);
     const platforms = {}, hashes = {};
@@ -82,12 +83,12 @@ function assemble(input, output, version, repository, verify = verifySignature) 
             const signature = fs.readFileSync(path.join(output, update.updater + '.sig'), 'utf8').trim();
             if (signature !== update.signature) throw new Error('Signature report mismatch');
             verify(path.join(output, update.updater), signature);
-            platforms[platform] = { signature, url:`https://github.com/${repository}/releases/download/v${version}/${encodeURIComponent(update.updater)}` };
+            platforms[platform] = { signature, url: baseUrl ? `${baseUrl}v${version}/${encodeURIComponent(update.updater)}` : `https://github.com/${repository}/releases/download/v${version}/${encodeURIComponent(update.updater)}` };
         }
         if (report.platform.startsWith('linux-')) platforms[report.platform+'-appimage'] = platforms[report.platform];
     }
     if (expected.size) throw new Error(`Missing platforms: ${[...expected].join(', ')}`);
-    fs.writeFileSync(path.join(output, 'latest.json'), JSON.stringify({ version, notes:`Sourccey desktop ${version}`, pub_date:new Date().toISOString(), platforms }, null, 2) + '\n');
+    fs.writeFileSync(path.join(output, 'latest.json'), JSON.stringify({ version, notes:`Sourccey desktop ${version}`, pub_date:new Date(process.env.SOURCE_DATE_EPOCH ? Number(process.env.SOURCE_DATE_EPOCH) * 1000 : Date.now()).toISOString(), platforms }, null, 2) + '\n');
     fs.writeFileSync(path.join(output, 'SHA256SUMS'), Object.entries(hashes).sort().map(([name, hash]) => `${hash}  ${name}`).join('\n') + '\n');
 }
 function verifySignature(artifact, signature) {
@@ -102,8 +103,8 @@ function verifySignature(artifact, signature) {
 }
 if (require.main === module) {
     try {
-        if (process.argv[2] === 'assemble') assemble(process.argv[3], process.argv[4], process.argv[5], process.env.GITHUB_REPOSITORY || 'vulcan-forge/sourccey-desktop');
+        if (process.argv[2] === 'assemble') assemble(process.argv[3], process.argv[4], process.argv[5], process.env.GITHUB_REPOSITORY || 'vulcan-forge/sourccey-desktop', verifySignature, require('./storage.json').base_url);
         else collect();
     } catch (error) { console.error(`[release] ${error.message}`); process.exitCode = 1; }
 }
-module.exports = { collect, assemble };
+module.exports = { collect, assemble, verifySignature };

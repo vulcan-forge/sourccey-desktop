@@ -24,6 +24,8 @@ pub async fn desktop_updates(app: AppHandle, action: String) -> Result<Value, St
         .try_lock()
         .map_err(|_| "An update operation is already running.")?;
     if action == "check" {
+        pending.update = None;
+        pending.bytes = None;
         let mut update = app
             .updater_builder()
             .timeout(Duration::from_secs(30))
@@ -49,6 +51,7 @@ pub async fn desktop_updates(app: AppHandle, action: String) -> Result<Value, St
     }
     let update = pending.update.clone().ok_or("Check for an update first.")?;
     if action == "download" {
+        pending.bytes = None;
         let progress = app.clone();
         let mut received: u64 = 0;
         let bytes = update

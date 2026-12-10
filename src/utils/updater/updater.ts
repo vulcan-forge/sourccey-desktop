@@ -1,5 +1,5 @@
-import { check } from '@tauri-apps/plugin-updater';
-import { relaunch } from '@tauri-apps/plugin-process';
+import { invoke } from '@tauri-apps/api/core';
+import { listen } from '@tauri-apps/api/event';
 import { confirm, message } from '@tauri-apps/plugin-dialog';
 
 type InstallDesktopUpdateOptions = {
@@ -36,8 +36,8 @@ const runDesktopUpdate = async (options?: InstallDesktopUpdateOptions): Promise<
     };
     try {
         log('Checking the configured updater endpoint...');
-        const update = await check();
-        if (!update) {
+        const update = await invoke<{ status: string; version?: string; currentVersion?: string; notes?: string }>('desktop_updates', { action: 'check' });
+        if (update.status === 'current') {
             log('No desktop app update is available.');
             await message('No desktop app update is currently available.', {
                 title: 'Up To Date',
@@ -60,55 +60,22 @@ const runDesktopUpdate = async (options?: InstallDesktopUpdateOptions): Promise<
             return false;
         }
 
-        const shouldForce = (update as any).force === true;
-        if (!shouldForce) {
-            const shouldInstall = await confirm(
-                `Install desktop update ${update.version}?${update.body ? `\n\nRelease notes:\n${update.body}` : ''}`,
-                'Desktop Update'
-            );
-            if (!shouldInstall) {
-                log('Update cancelled by the user.');
-                return false;
-            }
-        } else {
-            await message(`Required update ${update.version} will be installed now.`, {
-                title: 'Update Required',
-                kind: 'info',
-            });
-        }
+        const shouldInstall = await confirm(
+            `Install desktop update ${update.version}?${update.notes ? `\n\n${update.notes}` : ''}`,
+            'Desktop Update'
+        );
+        if (!shouldInstall) { log('Update cancelled.'); return false; }
 
-        let downloadedBytes = 0;
-        let contentLength: number | undefined;
-        let lastReportedPercent = -10;
-        await update.downloadAndInstall((event) => {
-            if (event.event === 'Started') {
-                contentLength = event.data.contentLength;
-                updateInstallProgress({ percent: 1 });
-                log(
-                    contentLength
-                        ? `Downloading ${update.version} (${(contentLength / 1024 / 1024).toFixed(1)} MB)...`
-                        : `Downloading ${update.version}...`
-                );
-                return;
-            }
-            if (event.event === 'Progress') {
-                downloadedBytes += event.data.chunkLength;
-                if (contentLength) {
-                    const percent = Math.min(100, Math.floor((downloadedBytes / contentLength) * 100));
-                    updateInstallProgress({ percent: Math.min(90, Math.max(1, Math.floor(percent * 0.9))) });
-                    if (percent >= lastReportedPercent + 10) {
-                        lastReportedPercent = percent;
-                        log(`Download progress: ${percent}% (${(downloadedBytes / 1024 / 1024).toFixed(1)} MB).`);
-                    }
-                }
-                return;
-            }
-            updateInstallProgress({ percent: 95 });
-            log('Download complete. Verifying signature and installing update...');
+        const stopProgress = await listen<{ received: number; total?: number }>('desktop-update-progress', ({ payload }) => {
+            if (payload.total) updateInstallProgress({ percent: Math.min(90, Math.floor(payload.received / payload.total * 90)) });
         });
-        updateInstallProgress({ percent: 100 });
-        log('Update installed successfully. Relaunching Vulcan Studio...');
-        await relaunch();
+        try {
+            await invoke('desktop_updates', { action: 'download' });
+        } finally { stopProgress(); }
+        updateInstallProgress({ percent: 95 });
+        log('Signature verified. Installing and restarting…');
+        // The native command blocks installation while robot controls are active.
+        await invoke('desktop_updates', { action: 'install' });
         return true;
     } catch (error) {
         const errorText = error instanceof Error ? error.message : String(error);

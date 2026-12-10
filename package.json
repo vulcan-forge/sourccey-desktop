@@ -26,6 +26,7 @@
         "build:windows": "bun scripts/build/release.js --platform=windows",
         "build:macos": "bun scripts/build/release.js --platform=macos",
         "build:linux": "bun scripts/build/release.js --platform=linux",
+        "test:release": "python3 -m unittest discover -s tests/release -p test_*.py",
         "release:check": "bun scripts/release/check-infrastructure.js",
         "setup:check": "bun scripts/build/doctor.js"
     },

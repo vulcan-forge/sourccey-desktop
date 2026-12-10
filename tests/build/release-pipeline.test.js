@@ -47,6 +47,20 @@ test('feed requires all platforms, checksums and verified signatures', () => fix
     let verified=0;
     assemble(input,output,'1.2.3','vulcan-forge/sourccey-desktop',() => verified++);
     expect(verified).toBe(5);
+    const before = process.env.SOURCE_DATE_EPOCH;
+    process.env.SOURCE_DATE_EPOCH = '1730000000';
+    try {
+        const storage = require('../../scripts/release/storage.json');
+        assemble(input,output,'1.2.3','vulcan-forge/sourccey-desktop',()=>{},storage.base_url);
+        const feed = fs.readFileSync(join(output,'latest.json'),'utf8');
+        expect(JSON.parse(feed).platforms['windows-x86_64'].url).toStartWith(storage.base_url + 'v1.2.3/');
+        assemble(input,output,'1.2.3','vulcan-forge/sourccey-desktop',()=>{},storage.base_url);
+        expect(fs.readFileSync(join(output,'latest.json'),'utf8')).toBe(feed);
+    } finally {
+        if(before === undefined) delete process.env.SOURCE_DATE_EPOCH;
+        else process.env.SOURCE_DATE_EPOCH = before;
+    }
+
     expect(Object.keys(JSON.parse(fs.readFileSync(join(output,'latest.json'))).platforms)).toHaveLength(6);
     expect(() => assemble(input,output,'1.2.3','vulcan-forge/sourccey-desktop',() => {throw Error('wrong signing key');})).toThrow('wrong signing key');
     fs.writeFileSync(join(input,platforms[0],platforms[0]+'.artifact'),'corrupted');
