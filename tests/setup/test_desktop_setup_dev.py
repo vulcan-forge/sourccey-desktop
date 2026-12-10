@@ -137,6 +137,7 @@ def test_run_desktop_dev_executes_wrapped_command(monkeypatch):
 def test_run_skips_launch_when_setup_only(monkeypatch):
     script = _create_script()
     calls = []
+    monkeypatch.setattr(script, "ensure_env_file", lambda: True)
 
     monkeypatch.setattr(script, "check_project_structure", lambda: True)
     monkeypatch.setattr(script, "check_python_version", lambda: True)
@@ -160,6 +161,7 @@ def test_run_skips_launch_when_setup_only(monkeypatch):
 def test_run_does_not_launch_by_default(monkeypatch):
     script = _create_script()
     calls = []
+    monkeypatch.setattr(script, "ensure_env_file", lambda: True)
 
     monkeypatch.setattr(script, "check_project_structure", lambda: True)
     monkeypatch.setattr(script, "check_python_version", lambda: True)
