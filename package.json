@@ -23,6 +23,7 @@
         "test:desktop-ui": "node tests/workspace/desktop-ui.test.mjs",
         "test:robot-bridge": "bun scripts/test/robot-tests.js",
         "build:frontend": "bun scripts/build/prepare-frontend.js",
+        "build:ci": "bun scripts/build/ci.js",
         "build:windows": "bun scripts/build/release.js --platform=windows",
         "build:macos": "bun scripts/build/release.js --platform=macos",
         "build:linux": "bun scripts/build/release.js --platform=linux",

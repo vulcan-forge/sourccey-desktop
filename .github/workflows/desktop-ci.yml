@@ -1,0 +1,91 @@
+name: Desktop validation
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: desktop-validation-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+jobs:
+  frontend:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          lfs: true
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: '1.4.5'
+      - uses: astral-sh/setup-uv@v6
+      - run: bun install --frozen-lockfile
+      - run: bun run test
+      - run: python3 -m unittest discover -s tests/release -p "test_*.py"
+      - run: bun run test:setup
+      - run: bun run test:robot-bridge
+      - run: bun run build:frontend
+      - name: Install browser for update and workspace checks
+        run: bun x playwright-core install --with-deps chromium
+      - run: bun run test:workspace-ui
+      - uses: actions/upload-artifact@v4
+        with:
+          name: validation-frontend
+          path: |
+            out
+            .local/build/frontend.json
+          include-hidden-files: true
+          retention-days: 3
+  native:
+    needs: frontend
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { runner: windows-2022, platform: windows, arch: x64 }
+          - { runner: ubuntu-22.04, platform: linux, arch: x64 }
+          - { runner: macos-15, platform: macos, arch: arm64 }
+          - { runner: macos-15-intel, platform: macos, arch: x64 }
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Preserve source bytes for the shared export
+        if: runner.os == 'Windows'
+        run: git config --global core.autocrlf false
+      - uses: actions/checkout@v4
+        with:
+          lfs: true
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: '1.4.5'
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: '1.100.0'
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+          key: validation-${{ matrix.platform }}-${{ matrix.arch }}
+      - uses: astral-sh/setup-uv@v6
+      - name: Linux prerequisites
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev build-essential libxdo-dev libayatana-appindicator3-dev librsvg2-dev patchelf libssl-dev
+      - run: bun install --frozen-lockfile
+      - uses: actions/download-artifact@v4
+        with:
+          name: validation-frontend
+          path: .
+      - run: bun run build:ci
+      - run: bun run test:rust --locked

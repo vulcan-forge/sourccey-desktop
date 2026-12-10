@@ -201,3 +201,9 @@ migration. The **Settings → Updates** dialog shows release notes and download
 progress, verifies signatures and requires robot operations to stop before
 installation/restart. Generated output, Python environments, datasets, recordings,
 installers, and secrets must remain untracked.
+
+Pull requests and pushes to `main` run **Desktop validation**, including frontend
+and update UI tests and native compilation on Windows, Linux, and both Mac
+architectures. Version tags trigger the separate signed release pipeline. The
+workspace checks for updates automatically and shows **Review update** when one
+is available; users choose when to download, install, and restart.

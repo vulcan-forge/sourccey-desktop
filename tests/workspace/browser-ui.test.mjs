@@ -5,6 +5,7 @@ import { createServer } from 'node:http';
 import { readFile } from 'node:fs/promises';
 import { extname, join } from 'node:path';
 import { existsSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 const types = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.png': 'image/png', '.svg': 'image/svg+xml' };
 const server = createServer(async (request, response) => {
   const pathname = decodeURIComponent(new URL(request.url, 'http://localhost').pathname);
@@ -22,7 +23,7 @@ page.setDefaultTimeout(10000);
 const errors = [];
 page.on('pageerror', e => errors.push(e.message));
 await page.addInitScript(({ frame }) => {
-  const state = window.__workspaceTest = { calls: [], connected: false, installed: false, installAttempts: 0, hasRobot: false, stale: false, active: null, actions: [], events: [], download: {running:false,status:"",downloadedBytes:0,totalBytes:0}, packageModels: [], slamConnected:false };
+  const state = window.__workspaceTest = { calls: [], updateFailure: 'check', connected: false, installed: false, installAttempts: 0, hasRobot: false, stale: false, active: null, actions: [], events: [], download: {running:false,status:"",downloadedBytes:0,totalBytes:0}, packageModels: [], slamConnected:false };
   const connection = () => ({ connected: true, provider: 'local', model: 'local-test', connections: [{ provider: 'local', model: 'local-test', models: [{ id: 'local-test', name: 'Local test model' }] }], tools: [] });
   window.isTauri = true;
   window.__TAURI_INTERNALS__ = {
@@ -118,10 +119,15 @@ try {
   assert.equal(await page.locator('#workspace-navigation').isVisible(),false);
   const startup = await page.evaluate(() => window.__workspaceTest.calls.map(c => c.command));
   assert(!startup.some(c => ['setup_check', 'setup_run', 'install_package', 'desktop_update_check'].includes(c)), 'No installation or update gate on startup');
-  await page.screenshot({ path: '/tmp/sourccey-workspace.png' });
-  await page.getByRole('button',{name:'Open navigation',exact:true}).click();
-  await page.getByRole('button',{name:'Settings',exact:true}).click();
-  await page.getByRole('button',{name:'Update',exact:true}).click();
+  await page.screenshot({ path: join(tmpdir(), 'sourccey-workspace.png') });
+  await page.waitForFunction(() => window.__workspaceTest.calls.some(c => c.command === 'desktop_updates' && c.args.action === 'check'), null, { timeout: 20000 });
+  assert.equal(await page.getByRole('button',{name:'Review update',exact:true}).count(),0,'Background network failure stays quiet');
+  assert.equal(await page.getByRole('dialog',{name:'Update',exact:true}).isVisible(),false,'Checks do not open a dialog');
+  await page.evaluate(() => { window.__workspaceTest.updateFailure=''; window.dispatchEvent(new Event('online')); });
+  await page.getByRole('button',{name:'Review update',exact:true}).waitFor();
+  const updateActions = await page.evaluate(() => window.__workspaceTest.calls.filter(c => c.command === 'desktop_updates').map(c => c.args.action));
+  assert(updateActions.every(action => action === 'check'),'Automatic checks never download or install');
+  await page.getByRole('button',{name:'Review update',exact:true}).click();
   const updates=page.getByRole('dialog',{name:'Update',exact:true});
   await updates.getByRole('button',{name:'Check for updates',exact:true}).click();
   await updates.getByText('Version 0.1.5 · Installed 0.1.4',{exact:true}).waitFor();
@@ -129,7 +135,7 @@ try {
   await updates.getByRole('button',{name:'Install and restart',exact:true}).click();
   await updates.getByRole('alert').waitFor();
   assert((await updates.getByRole('alert').innerText()).includes('Release manual controls before installing a desktop update.'));
-  await page.screenshot({path:'/tmp/sourccey-updates.png'});
+  await page.screenshot({path:join(tmpdir(), 'sourccey-updates.png')});
   await page.evaluate(()=>{window.__workspaceTest.updateFailure='check';});
   await updates.getByRole('button',{name:'Check for updates',exact:true}).click();
   await updates.getByRole('alert').filter({hasText:'Test update'}).waitFor();
@@ -146,7 +152,10 @@ try {
 
   await updates.getByRole('button',{name:'Close updates',exact:true}).click();
   await page.getByRole('button',{name:'Close settings',exact:true}).click();
-  console.log('PASS explicit update check, verified-ready download, and blocked install retry');
+  const checksBefore = await page.evaluate(() => window.__workspaceTest.calls.filter(c => c.command === 'desktop_updates' && c.args.action === 'check').length);
+  await page.evaluate(() => window.dispatchEvent(new Event('online')));
+  assert.equal(await page.evaluate(() => window.__workspaceTest.calls.filter(c => c.command === 'desktop_updates' && c.args.action === 'check').length), checksBefore, 'Background checks preserve a verified download');
+  console.log('PASS quiet automatic checks, update notice, verified-ready download, and blocked install retry');
 
   await page.getByRole('button', { name: 'Discover robots', exact: true }).click();
   await page.getByRole('heading', { name: 'No robots found' }).waitFor();
@@ -184,7 +193,7 @@ try {
   await robot.locator('summary[aria-label="LeRobot package"]').click();
   assert.equal(await robot.getByRole('button',{name:'Start teleop',exact:true}).count(),0);
   await robot.getByText('LeRobot adds leader-arm teleoperation, dataset replay and AI policies. Drive and Status are built in.',{exact:true}).waitFor();
-  await page.screenshot({path:'/tmp/sourccey-robot-package-required.png'});
+  await page.screenshot({path:join(tmpdir(), 'sourccey-robot-package-required.png')});
   await robot.getByRole('button',{name:'Open packages',exact:true}).click();
   await page.getByRole('heading',{name:'Packages',exact:true}).waitFor();
   assert.equal(await robot.isVisible(),false,'Package management closes the robot drawer');
@@ -193,7 +202,7 @@ try {
   await page.getByRole('button',{name:'Open robotics',exact:true}).click();
   await robot.getByRole('tab',{name:'Drive',exact:true}).click();
   await page.waitForFunction(()=>{const image=document.querySelector('img[alt="Front left robot camera"]');return image?.complete&&image.naturalWidth>0;});
-  await page.screenshot({path:'/tmp/sourccey-robot-panel.png'});
+  await page.screenshot({path:join(tmpdir(), 'sourccey-robot-panel.png')});
   await page.evaluate(()=>{window.__workspaceTest.stale=true;});
   await page.waitForFunction(()=>document.querySelector('[aria-label="Move forward"]').disabled);
   assert.equal(await robot.getByRole('button',{name:'Stop robot',exact:true}).isEnabled(),true);
@@ -234,9 +243,9 @@ try {
   await packages.getByRole('button',{name:'Review download',exact:true}).click();
   await packages.getByLabel('Model download review').waitFor();
   assert.equal(await page.evaluate(()=>window.__workspaceTest.calls.filter(c=>c.command==='download_package_model').length),0,'Review never starts a download');
-  await page.screenshot({ path: '/tmp/sourccey-packages.png' });
+  await page.screenshot({ path: join(tmpdir(), 'sourccey-packages.png') });
   await packages.getByLabel('Model download review').scrollIntoViewIfNeeded();
-  await page.screenshot({ path: '/tmp/sourccey-model-download-review.png' });
+  await page.screenshot({ path: join(tmpdir(), 'sourccey-model-download-review.png') });
   await packages.getByRole('button',{name:'Download model · 4 KB',exact:true}).click();
   await packages.getByRole('button',{name:'Cancel download',exact:true}).click();
   await packages.getByRole('button',{name:'Retry download',exact:true}).click();
@@ -295,4 +304,4 @@ try {
   await page.setViewportSize({ width: 840, height: 650 });
   assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
   console.log('PASS compact desktop layout');
-} catch(error) { console.error('Browser errors:',errors); await page.screenshot({path:'/tmp/sourccey-robot-test-failure.png'}); throw error; } finally { await browser.close(); await new Promise(resolve => server.close(resolve)); }
+} catch(error) { console.error('Browser errors:',errors); await page.screenshot({path:join(tmpdir(), 'sourccey-robot-test-failure.png')}); throw error; } finally { await browser.close(); await new Promise(resolve => server.close(resolve)); }

@@ -4,8 +4,17 @@ on:
     tags: ['v*']
   workflow_dispatch:
     inputs:
+      mode:
+        description: Publish builds and updates, or validate without publishing
+        type: choice
+        options: [publish, validate]
+        default: publish
+      release_tag:
+        description: Optional version tag (blank chooses the next patch version)
+        type: string
+        default: ''
       platform:
-        description: Native build to validate (does not publish a release)
+        description: Platforms (publishing requires all)
         type: choice
         options: [all, windows, macos, linux]
         default: all
@@ -14,11 +23,16 @@ permissions:
 concurrency:
   group: desktop-release-${{ github.ref }}
   cancel-in-progress: false
+  queue: max
 jobs:
   prepare:
     runs-on: ubuntu-24.04
+    permissions:
+      contents: write
     outputs:
       version: ${{ steps.version.outputs.version }}
+      tag: ${{ steps.version.outputs.tag }}
+      publish: ${{ steps.version.outputs.publish }}
       matrix: ${{ steps.matrix.outputs.value }}
     steps:
       - uses: actions/checkout@v4
@@ -36,14 +50,11 @@ jobs:
         env:
           EVENT: ${{ github.event_name }}
           REF_NAME: ${{ github.ref_name }}
-        run: |
-          if [ "$EVENT" = push ]; then
-            git merge-base --is-ancestor HEAD origin/main
-            version=$(bun scripts/release/version.js "$REF_NAME")
-          else
-            version=$(node -p 'require("./package.json").version')
-          fi
-          echo "version=$version" >> "$GITHUB_OUTPUT"
+          REF: ${{ github.ref }}
+          MODE: ${{ inputs.mode || 'publish' }}
+          RELEASE_TAG: ${{ inputs.release_tag }}
+          PLATFORM: ${{ inputs.platform || 'all' }}
+        run: bun scripts/release/plan.js
       - name: Choose native runners
         id: matrix
         env:
@@ -69,13 +80,13 @@ jobs:
           MAC_ID: ${{ secrets.APPLE_ID }}
           MAC_APP_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
           MAC_TEAM: ${{ secrets.APPLE_TEAM_ID }}
-          EVENT: ${{ github.event_name }}
+          PUBLISH: ${{ steps.version.outputs.publish }}
           SPACES_KEY: ${{ secrets.SPACES_ACCESS_KEY_ID }}
           SPACES_SECRET: ${{ secrets.SPACES_SECRET_ACCESS_KEY }}
         run: |
           node - <<'JS'
           const required = ['UPDATER_KEY'];
-          if (process.env.EVENT === 'push') required.push('SPACES_KEY','SPACES_SECRET');
+          if (process.env.PUBLISH === 'true') required.push('SPACES_KEY','SPACES_SECRET');
           if (['all','macos'].includes(process.env.PLATFORM)) required.push('MAC_CERTIFICATE','MAC_PASSWORD','MAC_IDENTITY','MAC_ID','MAC_APP_PASSWORD','MAC_TEAM');
           const missing = required.filter(key => !process.env[key]);
           if (missing.length) { console.error('Configure signing secrets before building: ' + missing.join(', ') + '. See docs/desktop-releases.md.'); process.exit(1); }
@@ -88,6 +99,10 @@ jobs:
       - run: bun run test:robot-bridge
       - run: bun x tsc --noEmit
       - run: bun run build:frontend
+      - name: Verify update and workspace UI before release
+        run: |
+          bun x playwright-core install --with-deps chromium
+          bun run test:workspace-ui
       - uses: actions/upload-artifact@v4
         with:
           name: desktop-frontend
@@ -96,6 +111,14 @@ jobs:
             .local/build/frontend.json
           include-hidden-files: true
           retention-days: 7
+      - name: Reserve the manually requested release tag
+        if: github.event_name == 'workflow_dispatch' && steps.version.outputs.publish == 'true'
+        env:
+          RELEASE_TAG: ${{ steps.version.outputs.tag }}
+        run: |
+          git tag "$RELEASE_TAG" "$GITHUB_SHA"
+          git push origin "refs/tags/$RELEASE_TAG"
+          echo "Release $RELEASE_TAG reserved; this run builds and publishes it." >> "$GITHUB_STEP_SUMMARY"
   native:
     needs: prepare
     strategy:
@@ -138,9 +161,9 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y libwebkit2gtk-4.1-dev build-essential curl wget file libxdo-dev libayatana-appindicator3-dev librsvg2-dev patchelf libssl-dev
       - name: Stamp release
-        if: github.event_name == 'push'
+        if: needs.prepare.outputs.publish == 'true'
         env:
-          REF_NAME: ${{ github.ref_name }}
+          REF_NAME: ${{ needs.prepare.outputs.tag }}
         run: bun scripts/release/version.js "$REF_NAME"
       - run: bun install --frozen-lockfile
       - uses: actions/download-artifact@v4
@@ -198,7 +221,7 @@ jobs:
       group: sourccey-desktop-storage-publish
       cancel-in-progress: false
       queue: max
-    if: github.event_name == 'push'
+    if: needs.prepare.outputs.publish == 'true'
     needs: [prepare, native]
     runs-on: ubuntu-24.04
     permissions:
@@ -224,12 +247,12 @@ jobs:
         env:
           SPACES_ACCESS_KEY_ID: ${{ secrets.SPACES_ACCESS_KEY_ID }}
           SPACES_SECRET_ACCESS_KEY: ${{ secrets.SPACES_SECRET_ACCESS_KEY }}
-          RELEASE_TAG: ${{ github.ref_name }}
+          RELEASE_TAG: ${{ needs.prepare.outputs.tag }}
         run: uv run scripts/release/publish-spaces.py --bundle .local/publish --tag "$RELEASE_TAG"
       - name: Publish complete release
         env:
           GH_TOKEN: ${{ github.token }}
-          REF_NAME: ${{ github.ref_name }}
+          REF_NAME: ${{ needs.prepare.outputs.tag }}
         run: |
           set -euo pipefail
           # Retry the publish job with the original native artifacts. A released
@@ -252,7 +275,7 @@ jobs:
         env:
           SPACES_ACCESS_KEY_ID: ${{ secrets.SPACES_ACCESS_KEY_ID }}
           SPACES_SECRET_ACCESS_KEY: ${{ secrets.SPACES_SECRET_ACCESS_KEY }}
-          RELEASE_TAG: ${{ github.ref_name }}
+          RELEASE_TAG: ${{ needs.prepare.outputs.tag }}
         shell: bash
         run: |
           set -euo pipefail
@@ -267,11 +290,16 @@ jobs:
               output.write('is_latest=' + str(result['is_latest']).lower() + '\n')
           with open(os.environ['GITHUB_STEP_SUMMARY'], 'a') as output:
               output.write(f"DigitalOcean: {result.get('release_url', '')}\n\nStable discovery: {result['latest_status']}\n")
+              if result.get('downloads_url'):
+                  output.write(f"\nWebsite downloads: {result['downloads_url']}\n\n")
+                  downloads = json.loads(Path('.local/publish/downloads.json').read_text())
+                  for platform, entry in downloads['downloads'].items():
+                      output.write(f"- [{platform}]({entry['latestUrl']})\n")
           PYTHON
       - name: Align GitHub latest with DigitalOcean
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-          REF_NAME: ${{ github.ref_name }}
+          REF_NAME: ${{ needs.prepare.outputs.tag }}
           IS_LATEST: ${{ steps.promote.outputs.is_latest }}
         run: gh release edit "$REF_NAME" --latest="$IS_LATEST"

@@ -85,7 +85,8 @@ function runTauriBuild(args = []) {
             cwd: process.cwd(),
             env: { ...process.env, VULCAN_RELEASE_BUILD: '1' },
             stdio: 'inherit',
-            shell: process.platform === 'win32',
+            // bun is a native executable; a shell strips quotes from the JSON config.
+            shell: false,
         });
     } finally {
         if (hadUv) copyFileSync(uvBackup, uvResource);

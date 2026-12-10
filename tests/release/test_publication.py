@@ -31,18 +31,25 @@ class Store:
         self.objects[Key] = Body.read() if hasattr(Body, 'read') else Body
         self.writes.append((Key, kwargs))
 
+    def copy_object(self, Bucket, Key, CopySource, **kwargs):
+        self.put_object(Bucket=Bucket, Key=Key, Body=self.objects[CopySource['Key']], **kwargs)
+
 
 def bundle(root, version='1.2.3'):
     root.mkdir(exist_ok=True)
     hashes, platforms = {}, {}
     for platform in publisher.PLATFORMS:
-        name = platform + '.artifact'
-        for filename, data in [(name, b'artifact'), (name + '.sig', b'signature')]:
+        suffix = publisher.DOWNLOAD_TARGETS.get(platform, {'suffix': '.AppImage'})['suffix']
+        name = platform + suffix
+        for filename, data in [(name, ('artifact-' + version).encode()), (name + '.sig', b'signature')]:
             (root / filename).write_bytes(data)
             hashes[filename] = hashlib.sha256(data).hexdigest()
         platforms[platform] = {'url': publisher.STORAGE['base_url'] + 'v' + version + '/' + name, 'signature': 'signature'}
     manifest = {'version': version, 'platforms': platforms}
     (root / 'latest.json').write_text(json.dumps(manifest))
+    downloads = {platform: {'url': platforms[platform]['url'], 'latestUrl': publisher.STORAGE['base_url'] + 'latest/' + target['alias'],
+                            'sha256': hashes[platform + target['suffix']]} for platform, target in publisher.DOWNLOAD_TARGETS.items()}
+    (root / 'downloads.json').write_text(json.dumps({'version': version, 'downloads': downloads}))
     (root / 'SHA256SUMS').write_text(''.join(f'{value}  {key}\n' for key, value in hashes.items()))
     return root
 
@@ -100,9 +107,10 @@ class PublicationTests(unittest.TestCase):
         self.publish(False, '1.3.0-rc.1', candidate)
         with self.assertRaises(ValueError):
             self.publish(True, '1.3.0-rc.1', candidate)
+        self.assertFalse(any('/latest/' in key or key.endswith('/downloads.json') and '/v' not in key for key in self.store.objects))
 
     def test_corrupt_artifact_and_wrong_signature_never_upload(self):
-        artifact = next(self.release.glob('*.artifact'))
+        artifact = next(self.release.glob('*-setup.exe'))
         artifact.write_bytes(b'corrupt')
         with self.assertRaisesRegex(ValueError, 'checksum'):
             self.publish(True)
@@ -111,6 +119,45 @@ class PublicationTests(unittest.TestCase):
             raise ValueError('wrong trust key')
         self.verify = reject
         with self.assertRaisesRegex(ValueError, 'trust key'):
+            self.publish(True)
+        self.assertEqual(self.store.writes, [])
+
+    def test_latest_installers_and_website_manifest_are_verified_and_not_cached(self):
+        self.publish(True)
+        prefix = publisher.STORAGE['prefix']
+        downloads = json.loads(self.store.objects[prefix + 'downloads.json'])
+        for platform, target in publisher.DOWNLOAD_TARGETS.items():
+            entry = downloads['downloads'][platform]
+            key = prefix + 'latest/' + target['alias']
+            self.assertEqual(hashlib.sha256(self.store.objects[key]).hexdigest(), entry['sha256'])
+            metadata = next(metadata for written, metadata in self.store.writes if written == key)
+            self.assertIn('no-cache', metadata['CacheControl'])
+            self.assertIn('attachment', metadata['ContentDisposition'])
+        before = self.store.objects[prefix + 'downloads.json']
+        older = bundle(self.root / 'older', '1.2.2')
+        self.publish(True, '1.2.2', older)
+        self.assertEqual(self.store.objects[prefix + 'downloads.json'], before)
+
+    def test_alias_copy_failure_leaves_discovery_unchanged_and_retry_repairs_it(self):
+        self.publish(True)
+        prefix = publisher.STORAGE['prefix']
+        old_feed = self.store.objects[prefix + 'latest.json']
+        old_downloads = self.store.objects[prefix + 'downloads.json']
+        newer = bundle(self.root / 'newer', '1.2.4')
+        self.store.fail = 'latest/Sourccey-macos'
+        with self.assertRaises(OSError):
+            self.publish(True, '1.2.4', newer)
+        self.assertEqual(self.store.objects[prefix + 'latest.json'], old_feed)
+        self.assertEqual(self.store.objects[prefix + 'downloads.json'], old_downloads)
+        self.store.fail = None
+        self.assertTrue(self.publish(True, '1.2.4', newer)['is_latest'])
+
+    def test_tampered_website_download_is_rejected_before_upload(self):
+        path = self.release / 'downloads.json'
+        downloads = json.loads(path.read_bytes())
+        downloads['downloads']['windows-x86_64']['latestUrl'] = 'https://example.com/installer.exe'
+        path.write_text(json.dumps(downloads))
+        with self.assertRaisesRegex(ValueError, 'Website download'):
             self.publish(True)
         self.assertEqual(self.store.writes, [])
 

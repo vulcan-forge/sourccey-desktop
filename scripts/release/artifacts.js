@@ -61,7 +61,7 @@ function assemble(input, output, version, repository, verify = verifySignature, 
     if (baseUrl && baseUrl !== require('./storage.json').base_url) throw new Error('Unexpected desktop storage URL');
     const reports = files(input).filter(p => path.basename(p) === 'release.json');
     const expected = new Set(['windows-x86_64', 'darwin-aarch64', 'darwin-x86_64', 'linux-x86_64']);
-    const platforms = {}, hashes = {};
+    const platforms = {}, hashes = {}, downloads = {};
     fs.mkdirSync(output, { recursive: true });
     for (const file of reports) {
         const report = JSON.parse(fs.readFileSync(file));
@@ -86,9 +86,18 @@ function assemble(input, output, version, repository, verify = verifySignature, 
             platforms[platform] = { signature, url: baseUrl ? `${baseUrl}v${version}/${encodeURIComponent(update.updater)}` : `https://github.com/${repository}/releases/download/v${version}/${encodeURIComponent(update.updater)}` };
         }
         if (report.platform.startsWith('linux-')) platforms[report.platform+'-appimage'] = platforms[report.platform];
+        for (const [platform, target] of Object.entries(require('./download-targets.json'))) {
+            if (platform !== report.platform && !(report.platform === 'linux-x86_64' && platform === 'linux-x86_64-deb')) continue;
+            const installers = Object.keys(report.hashes).filter(name => name.endsWith(target.suffix));
+            if (installers.length !== 1) throw new Error(`Expected one website installer for ${platform}`);
+            const name = installers[0];
+            const origin = baseUrl || require('./storage.json').base_url;
+            downloads[platform] = { url: `${origin}v${version}/${encodeURIComponent(name)}`, latestUrl: `${origin}latest/${target.alias}`, sha256: hashes[name] };
+        }
     }
     if (expected.size) throw new Error(`Missing platforms: ${[...expected].join(', ')}`);
     fs.writeFileSync(path.join(output, 'latest.json'), JSON.stringify({ version, notes:`Sourccey desktop ${version}`, pub_date:new Date(process.env.SOURCE_DATE_EPOCH ? Number(process.env.SOURCE_DATE_EPOCH) * 1000 : Date.now()).toISOString(), platforms }, null, 2) + '\n');
+    fs.writeFileSync(path.join(output, 'downloads.json'), JSON.stringify({version, downloads}, null, 2) + '\n');
     fs.writeFileSync(path.join(output, 'SHA256SUMS'), Object.entries(hashes).sort().map(([name, hash]) => `${hash}  ${name}`).join('\n') + '\n');
 }
 function verifySignature(artifact, signature) {

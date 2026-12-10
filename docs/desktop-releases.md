@@ -1,5 +1,41 @@
 # Desktop releases and updates
 
+## Build validation
+
+The **Desktop validation** workflow runs on pull requests and every push to
+`main`. It tests and exports the frontend, runs browser checks including update
+notifications and installation guards, then compiles Windows x64, Linux x64,
+macOS Apple Silicon, and macOS Intel executables on native runners. Each runner
+also runs the Rust tests. These checks require no signing or storage secrets and
+never publish installers or update discovery. Outdated validation runs are canceled.
+
+To reproduce the native compilation locally after `bun run build:frontend`, run
+`bun run build:ci`. It requires uv and the platform's Tauri prerequisites, verifies
+the exported frontend against the current source, and builds a debug executable
+using the locked Rust dependencies. It skips bundling and signing. It does not
+load `.env` signing credentials; Apple and updater signing variables are removed
+from the compiler environment. Use the release commands below to create installers.
+
+## Publish a release
+
+After the workflow is on `main` and repository credentials are configured, open
+**Actions → Desktop releases → Run workflow**. Keep branch **main**, mode
+**publish**, platforms **all**, and the version tag blank, then click **Run
+workflow**. This single action chooses the next patch version after the highest
+stable Git tag or package version, runs checks, reserves a tag on this exact
+commit, builds all native installers, signs/verifies, uploads to Spaces, mirrors
+to GitHub, and refreshes the website downloads and updater feed. The run summary
+contains the permanent download links. No local build or manual upload is required.
+
+For a particular version, fill in the optional tag, such as `v0.2.0` or
+`v0.2.0-rc.1`. Existing tags cannot be reused. Choose mode **validate** to build
+selected platforms without publishing. Publishing requires `main` and all
+platforms. The tag is created using `GITHUB_TOKEN`; the current workflow continues
+through publication, because that token's tag push does not trigger another
+release run ([GitHub's event behavior](https://docs.github.com/en/actions/concepts/security/github_token)).
+
+Tags can also be created locally:
+
 Push a SemVer tag on a commit already on `main` to build Windows x64, Linux x64
 (Debian and AppImage), and macOS Apple Silicon and Intel:
 
@@ -11,7 +47,7 @@ git push origin v0.1.5
 Use the next unused version. The workflow stamps all native manifests from the
 tag; a separate version-bump commit is unnecessary. Prerelease tags such as
 `v0.1.5-rc.1` build and publish downloadable candidates without updating stable
-installations. Manual workflow runs validate selected platforms without publishing.
+installations or website latest links.
 
 ## Required configuration
 
@@ -53,7 +89,9 @@ is verified against the committed desktop key using minisign.
 
 ```text
 https://sourccey.nyc3.digitaloceanspaces.com/updater/sourccey-desktop/
-  v0.1.5/       immutable installers, signatures, SHA256SUMS, latest.json
+  v0.1.5/       immutable installers, signatures, SHA256SUMS, latest.json, downloads.json
+  latest/       permanent installer filenames, signatures when available, SHA256SUMS
+  downloads.json  website download manifest, referencing immutable installers
   latest.json   stable discovery, promoted last
 ```
 
@@ -69,6 +107,38 @@ manual publishing commands against this storage prefix.
 The kiosk prefix and its feed remain untouched. Desktop URLs always point at the
 immutable desktop version folder, so a newer discovery file cannot change the
 bytes of an update already being downloaded.
+
+## Permanent website links
+
+Use these links in the website's download buttons. All are relative to
+`https://sourccey.nyc3.digitaloceanspaces.com/updater/sourccey-desktop/`:
+
+| Download | Permanent path |
+| --- | --- |
+| Windows x64 | `latest/Sourccey-windows-x64.exe` |
+| Mac Apple Silicon | `latest/Sourccey-macos-arm64.dmg` |
+| Mac Intel | `latest/Sourccey-macos-x64.dmg` |
+| Linux x64 AppImage | `latest/Sourccey-linux-x64.AppImage` |
+| Linux x64 Debian | `latest/Sourccey-linux-x64.deb` |
+| Download metadata | `downloads.json` |
+| Latest installer checksums | `latest/SHA256SUMS` |
+| Desktop app updater | `latest.json` |
+
+Stable publication copies each verified installer from its immutable version
+folder to the fixed filename using Spaces server-side copy. Latest links use
+attachment filenames and no-cache headers. Signatures are copied when the source
+installer has one. Every copied file is read back and verified before website
+metadata and the updater feed are advanced. Prereleases and older builds never
+replace these stable links. Retries repair interrupted copies.
+
+`downloads.json` includes a version plus a `downloads` object keyed by platform.
+Each entry has `url` (the immutable installer), `latestUrl` (the permanent link),
+and `sha256`. A website that reads this manifest can display the release version
+and use the immutable URL for downloads. Configure Spaces CORS for your website's
+origin if fetching this JSON from browser JavaScript; ordinary download links do
+not require CORS. The manifest switches as one object after all copies verify;
+individual fixed filenames switch one at a time during publication. The app's
+`latest.json` continues to reference immutable signed files.
 
 If publication fails, rerun **only the failed publish job** using its existing
 native artifacts. The manifest date derives from the source commit, so an identical
@@ -86,6 +156,14 @@ This requires minisign on PATH to verify signatures. The workflow installs it.
 
 ## Installed update behavior
 
+The desktop workspace checks quietly ten seconds after launch, every six hours
+while visible, and when network connectivity returns. An available version shows
+a **Review update** notice without interrupting the workspace. Failed background
+checks stay quiet; manual checks display errors. A background check skips an open
+update dialog, an update operation in progress, or a verified download waiting for
+installation. Closing and reopening the dialog preserves progress and ready state.
+Checks never download, install, or restart automatically.
+
 **Settings → Update → Check for updates** checks the Spaces feed and compares
 SemVer with the running app. The dialog displays version and notes, downloads with
 progress, and enables **Install and restart** only after Tauri verifies the artifact
@@ -97,7 +175,7 @@ Installation refuses active robot controllers or LeRobot operations and blocks n
 operations until installation finishes. Windows uses Tauri's passive installer;
 macOS replaces the app and restarts; Linux selects the corresponding Debian or
 AppImage target. Debian package updates may request administrator authorization.
-No startup download or forced restart is added. App data is outside the bundle.
+App data is outside the bundle.
 
 Existing installations still pointing at GitHub can discover a bridge release from
 the GitHub mirror once it is marked latest. Installations pointing at the older

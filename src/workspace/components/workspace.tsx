@@ -280,6 +280,7 @@ export function Workspace() {
       </header>
       <Updates
         open={updatesOpen}
+        onOpen={() => setUpdatesOpen(true)}
         onClose={() => {
           setUpdatesOpen(false);
           setSettingsOpen(true);

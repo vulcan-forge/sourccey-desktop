@@ -15,10 +15,11 @@ from pathlib import Path
 import re
 import subprocess
 import tempfile
-from urllib.parse import quote
+from urllib.parse import quote, unquote
 
 ROOT = Path(__file__).resolve().parents[2]
 STORAGE = json.loads((ROOT / 'scripts/release/storage.json').read_text())
+DOWNLOAD_TARGETS = json.loads((ROOT / 'scripts/release/download-targets.json').read_text())
 PLATFORMS = {'windows-x86_64', 'darwin-x86_64', 'darwin-aarch64',
              'linux-x86_64', 'linux-x86_64-deb', 'linux-x86_64-appimage'}
 
@@ -57,7 +58,7 @@ def verify_bundle(bundle, tag, verify=verify_signature):
         with (bundle / name).open('rb') as stream:
             if hashlib.file_digest(stream, 'sha256').hexdigest() != digest:
                 raise ValueError('Artifact checksum mismatch: ' + name)
-    expected_files = set(hashes) | {'latest.json', 'SHA256SUMS'}
+    expected_files = set(hashes) | {'latest.json', 'downloads.json', 'SHA256SUMS'}
     if {p.name for p in bundle.iterdir()} != expected_files:
         raise ValueError('Unexpected or missing release files')
     base = STORAGE['base_url'] + tag + '/'
@@ -70,6 +71,14 @@ def verify_bundle(bundle, tag, verify=verify_signature):
         if signature != target['signature']:
             raise ValueError('Updater signature mismatch')
         verify(artifact, signature)
+    downloads = json.loads((bundle / 'downloads.json').read_bytes())
+    if downloads['version'] != manifest['version'] or set(downloads['downloads']) != set(DOWNLOAD_TARGETS):
+        raise ValueError('Website downloads must include every desktop installer')
+    for platform, target in DOWNLOAD_TARGETS.items():
+        entry = downloads['downloads'][platform]
+        names = [name for name in hashes if entry['url'] == base + quote(name) and name.endswith(target['suffix'])]
+        if len(names) != 1 or entry['sha256'] != hashes[names[0]] or entry['latestUrl'] != STORAGE['base_url'] + 'latest/' + target['alias']:
+            raise ValueError('Website download must match a checksummed immutable installer')
     return manifest
 
 
@@ -109,6 +118,34 @@ def put(client, key, body, immutable):
                       CacheControl='public, max-age=31536000, immutable' if immutable else 'no-cache, max-age=0, must-revalidate')
 
 
+def promote_downloads(client, bundle, tag):
+    downloads = json.loads((bundle / 'downloads.json').read_bytes())
+    checksums = []
+    for platform, entry in downloads['downloads'].items():
+        source = unquote(entry['url'].rsplit('/', 1)[1])
+        alias = DOWNLOAD_TARGETS[platform]['alias']
+        for extra in ['', '.sig'] if (bundle / (source + '.sig')).exists() else ['']:
+            key = STORAGE['prefix'] + 'latest/' + alias + extra
+            client.copy_object(Bucket=STORAGE['bucket'], Key=key,
+                               CopySource={'Bucket': STORAGE['bucket'], 'Key': STORAGE['prefix'] + tag + '/' + source + extra},
+                               ACL='public-read', MetadataDirective='REPLACE', ContentType='application/octet-stream',
+                               ContentDisposition='attachment; filename="' + alias + extra + '"',
+                               CacheControl='no-cache, max-age=0, must-revalidate')
+            with (bundle / (source + extra)).open('rb') as stream:
+                digest = hashlib.file_digest(stream, 'sha256').hexdigest()
+            if object_hash(client, key) != digest:
+                raise ValueError('Latest installer verification failed')
+            checksums.append(digest + '  ' + alias + extra)
+    body = ('\n'.join(sorted(checksums)) + '\n').encode()
+    put(client, STORAGE['prefix'] + 'latest/SHA256SUMS', body, False)
+    if object_bytes(client, STORAGE['prefix'] + 'latest/SHA256SUMS') != body:
+        raise ValueError('Latest checksum verification failed')
+    body = (bundle / 'downloads.json').read_bytes()
+    put(client, STORAGE['prefix'] + 'downloads.json', body, False)
+    if object_bytes(client, STORAGE['prefix'] + 'downloads.json') != body:
+        raise ValueError('Website discovery verification failed')
+
+
 def publish(client, bundle, tag, latest=False, verify=verify_signature):
     manifest = verify_bundle(bundle, tag, verify)
     if latest:
@@ -143,13 +180,15 @@ def publish(client, bundle, tag, latest=False, verify=verify_signature):
         # Confirm current discovery points at the immutable bytes before moving it.
         if current_bytes and current_bytes != object_bytes(client, prefix + 'v' + current['version'] + '/latest.json'):
             raise ValueError('Current discovery differs from its immutable release')
+        promote_downloads(client, bundle, tag)
         body = (bundle / 'latest.json').read_bytes()
         put(client, prefix + 'latest.json', body, False)
         if object_bytes(client, prefix + 'latest.json') != body:
             raise ValueError('Stable promotion verification failed')
         status = 'promoted'
     return {'tag': tag, 'latest_status': status, 'is_latest': latest,
-            'release_url': STORAGE['base_url'] + tag + '/'}
+            'release_url': STORAGE['base_url'] + tag + '/',
+            'downloads_url': STORAGE['base_url'] + 'downloads.json' if latest else None}
 
 
 def main():
@@ -164,7 +203,9 @@ def main():
         manifest = verify_bundle(args.bundle, args.tag)
         if args.latest:
             version(manifest['version'])
-        result = {'tag': args.tag, 'objects': [STORAGE['prefix'] + args.tag + '/' + p.name for p in args.bundle.iterdir()], 'promote_stable': args.latest}
+        aliases = [STORAGE['prefix'] + 'latest/' + target['alias'] for target in DOWNLOAD_TARGETS.values()]
+        result = {'tag': args.tag, 'objects': [STORAGE['prefix'] + args.tag + '/' + p.name for p in args.bundle.iterdir()],
+                  'latest_installers': aliases if args.latest else [], 'promote_stable': args.latest}
     else:
         import boto3
         client = boto3.client('s3', endpoint_url=f"https://{STORAGE['region']}.digitaloceanspaces.com",

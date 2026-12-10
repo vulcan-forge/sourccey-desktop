@@ -32,11 +32,15 @@ test('feed requires all platforms, checksums and verified signatures', () => fix
     const platforms=['windows-x86_64','darwin-x86_64','darwin-aarch64','linux-x86_64'];
     for (const platform of platforms) {
         const directory=join(input,platform); fs.mkdirSync(directory);
-        const name=platform+'.artifact', signature='signature-'+platform, hashes={};
+        const name=platform + (platform.startsWith('windows') ? '-setup.exe' : platform.startsWith('darwin') ? '.app.tar.gz' : '.AppImage'), signature='signature-'+platform, hashes={};
         for (const [file, data] of [[name,'artifact'],[name+'.sig',signature]]) {
             fs.writeFileSync(join(directory,file),data); hashes[file]=createHash('sha256').update(data).digest('hex');
         }
         let linuxDeb;
+        if(platform.startsWith('darwin')) {
+            const dmg = platform + '.dmg';
+            fs.writeFileSync(join(directory,dmg),'disk image'); hashes[dmg]=createHash('sha256').update('disk image').digest('hex');
+        }
         if(platform.startsWith('linux-')) {
             const updater='linux.deb', signature='deb-signature';
             for(const [file,data] of [[updater,'deb'],[updater+'.sig',signature]]) {fs.writeFileSync(join(directory,file),data);hashes[file]=createHash('sha256').update(data).digest('hex');}
@@ -63,7 +67,11 @@ test('feed requires all platforms, checksums and verified signatures', () => fix
 
     expect(Object.keys(JSON.parse(fs.readFileSync(join(output,'latest.json'))).platforms)).toHaveLength(6);
     expect(() => assemble(input,output,'1.2.3','vulcan-forge/sourccey-desktop',() => {throw Error('wrong signing key');})).toThrow('wrong signing key');
-    fs.writeFileSync(join(input,platforms[0],platforms[0]+'.artifact'),'corrupted');
+    const downloads=JSON.parse(fs.readFileSync(join(output,'downloads.json')));
+    expect(Object.keys(downloads.downloads)).toHaveLength(5);
+    expect(downloads.downloads['darwin-aarch64'].url).toEndWith('.dmg');
+    expect(downloads.downloads['windows-x86_64'].latestUrl).toEndWith('/latest/Sourccey-windows-x64.exe');
+    fs.writeFileSync(join(input,platforms[0],platforms[0]+'-setup.exe'),'corrupted');
     expect(() => assemble(input,output,'1.2.3','vulcan-forge/sourccey-desktop',()=>{})).toThrow('Checksum mismatch');
     fs.rmSync(join(input,platforms[0]),{recursive:true});
     expect(() => assemble(input,output,'1.2.3','vulcan-forge/sourccey-desktop',()=>{})).toThrow('Missing platforms');

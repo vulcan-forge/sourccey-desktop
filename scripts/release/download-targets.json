@@ -1,0 +1,7 @@
+{
+  "windows-x86_64": { "suffix": "-setup.exe", "alias": "Sourccey-windows-x64.exe" },
+  "darwin-aarch64": { "suffix": ".dmg", "alias": "Sourccey-macos-arm64.dmg" },
+  "darwin-x86_64": { "suffix": ".dmg", "alias": "Sourccey-macos-x64.dmg" },
+  "linux-x86_64": { "suffix": ".AppImage", "alias": "Sourccey-linux-x64.AppImage" },
+  "linux-x86_64-deb": { "suffix": ".deb", "alias": "Sourccey-linux-x64.deb" }
+}
