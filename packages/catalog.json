@@ -20,22 +20,6 @@
       "integration": "runtime"
     },
     {
-      "id": "harness",
-      "name": "Robot Harness",
-      "description": "Plan and coordinate robot tasks.",
-      "platforms": [
-        "linux",
-        "macos",
-        "windows"
-      ],
-      "driver": null,
-      "module": null,
-      "contentTypes": [],
-      "requiresApp": "0.1.4",
-      "installTarget": "desktop",
-      "integration": "planned"
-    },
-    {
       "id": "slam",
       "name": "Sourccey SLAM",
       "description": "Mapping, localization, and spatial memory.",

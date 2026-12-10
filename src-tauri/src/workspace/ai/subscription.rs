@@ -323,6 +323,7 @@ mod tests {
         assert!(args.contains(&"--no-session-persistence".into()));
         assert!(args.windows(2).any(|w| w == ["--tools", ""]));
         assert!(args.contains(&"--strict-mcp-config".into()));
+        assert!(args.windows(2).any(|w| w[0]=="--system-prompt" && w[1]==cloud::SYSTEM));
         assert!(args.contains(&"mcp__vulcan__*".into()));
         assert!(!args.join(" ").contains("secret-token"));
     }

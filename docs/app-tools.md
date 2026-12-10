@@ -31,7 +31,7 @@ models only; hosted and subscription providers are disabled. Tools never retriev
 stored credentials. Package/AI/update operations require the
 actual native workspace, not a separately created bridge workspace.
 
-Harness is a planned package slot. SLAM connects to an existing local service;
+Robot Harness is built into Desktop and advertised through the same authenticated catalog. See [the helper workflow](robot-harness.md). Its camera capture/annotations and SLAM route previews never dispatch motion. MCP initialization and built-in model prompts describe the workflow. SLAM connects to an existing local service;
 its fixed API allowlist covers map context, evidence, objects, rooms and movement
 proposals. A proposal is not actuation. No generic shell, filesystem or arbitrary
 URL tool is exposed. Native installers and signed updates retain the UI's guards.

@@ -7,7 +7,7 @@ Each package has a stable `id`, name, description, supported platform list,
 registered native `driver`, and optional runtime `module`. The `integration` field distinguishes a downloadable `runtime`, an existing
 `local-service`, and a `planned` package. Only the registered `lerobot` driver
 currently installs a runtime. Sourccey SLAM connects to its existing local service;
-Robot Harness is marked **Coming soon**.
+Robot Harness is built into Desktop and is not an installable package. See [the helper workflow](../docs/robot-harness.md).
 
 Install drivers belong in `src-tauri/src/packages.rs`. They must report actual
 runtime status, validate IDs and platform compatibility, serialize conflicting
@@ -20,7 +20,7 @@ connections work with no optional packages installed. The base transport is embe
 under `scripts/robot_bridge`; it depends only on pyzmq/protobuf. LeRobot-specific
 teleop, replay, and policy operations are checked in Rust and in the panel.
 Future package registration must define compatible runtime releases and verified
-artifacts before enabling new installers. Robot Harness is planned. Sourccey SLAM has a local-service connector; its
+artifacts before enabling new installers. Sourccey SLAM has a local-service connector; its
 downloadable release lifecycle still needs a published artifact and native driver.
 
 The workspace UI/styles and AI/registry adapters were brought over from the local
@@ -42,7 +42,7 @@ controllers; Stop does not wait for an installer to finish.
 The bundled catalog is the trust root for IDs, native drivers, platform support,
 minimum app version (`requiresApp`), install target, and supported `contentTypes`.
 It is not a remote command/plugin feed. Register a native driver before enabling runtime downloads for
-SLAM or Harness, define compatible releases and dependencies, and test its
+SLAM, define compatible releases and dependencies, and test its
 lifecycle. SLAM currently connects to an independently managed service; see
 [the SLAM integration](slam/README.md). The existing LeRobot release installer keeps its current checksum configuration:
 `SOURCCEY_ENFORCE_LEROBOT_CHECKSUM=true` requires a configured SHA-256 value or

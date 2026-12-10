@@ -1,4 +1,5 @@
 "use client";
+import { HarnessPanel } from "../harness/panel";
 import { RobotRequired } from "./robot-required";
 import { BackButton } from "./back-button";
 import Image from "next/image";
@@ -132,7 +133,7 @@ function RobotPackages({ w, onPackages }: { w: Workspace; onPackages: () => void
       <summary aria-label="LeRobot package"><span className="robot-package-icon"><Box size={19}/></span><span className="robot-package-label"><strong>LeRobot</strong><small>Teleop, replay & AI policies</small></span><span className={`robot-package-badge ${installed ? "is-installed" : ""}`}>{installed ? "Installed" : "Optional"}</span><ChevronDown size={15} className="robot-package-chevron"/></summary>
       <div className="robot-package-content">{installed ? expanded && <LeRobotControls w={w}/> : <><p>LeRobot adds leader-arm teleoperation, dataset replay and AI policies. Drive and Status are built in.</p><button className="robot-subtle" onClick={manage}>Open packages<ArrowRight size={14}/></button></>}</div>
     </details>
-    {[{id:"harness",name:"Robot Harness",description:"Plan and coordinate robot tasks",status:"Coming soon"},{id:"slam",name:"Sourccey SLAM",description:"Mapping, localization & spatial memory",status:"Local service"}].map(pkg=><button key={pkg.id} className="robot-package-shortcut" onClick={manage} aria-label={`Open ${pkg.name} package`}><span className="robot-package-icon"><Box size={19}/></span><span><strong>{pkg.name}</strong><small>{pkg.description}</small></span><small>{pkg.status}</small><ArrowRight size={14}/></button>)}
+    {[{id:"slam",name:"Sourccey SLAM",description:"Mapping, localization & spatial memory",status:"Local service"}].map(pkg=><button key={pkg.id} className="robot-package-shortcut" onClick={manage} aria-label={`Open ${pkg.name} package`}><span className="robot-package-icon"><Box size={19}/></span><span><strong>{pkg.name}</strong><small>{pkg.description}</small></span><small>{pkg.status}</small><ArrowRight size={14}/></button>)}
   </section>;
 }
 export function RobotDetails({w,onPackages,onLLMs,onMCP}:{w:Workspace;onPackages:()=>void;onLLMs:()=>void;onMCP:()=>void}) {
@@ -216,6 +217,7 @@ function ConnectedRobotDetails({ w, onPackages }: { w: Workspace; onPackages: ()
           <div role="tabpanel" id={`robot-${statusTab}-content`} aria-labelledby={`robot-${statusTab}-tab`}>{statusTab==="observations"?<Observations connection={connection}/>:<History kind={statusTab==="actions"?"Actions":"Events"} entries={(statusTab==="actions"?runtime.snapshot?.actions:runtime.snapshot?.events)||[]}/>}</div>
           <details className="robot-connection-details"><summary>Connection details</summary><dl><div><dt>Address</dt><dd>{w.active?.ipAddress||"—"}</dd></div><div><dt>Commands / observations</dt><dd>{connection?.commandPort??w.active?.commandPort??"—"} / {connection?.observationPort??w.active?.observationPort??"—"}</dd></div><div><dt>Active operation</dt><dd>{runtime.snapshot?.activeOperation||"None"}</dd></div></dl></details>
         </section>}
+        {w.selected && <HarnessPanel key={`harness-${w.selected}`} robotId={w.selected} cameras={cameras} />}
         <RobotPackages key={w.selected} w={w} onPackages={onPackages}/>
       </div>
       <footer className="robot-panel-footer"><span><i className={runtime.fresh?"is-live":""}/>{runtime.fresh?"Live robot observations":"Waiting for fresh observations"}</span><button className="robot-stop" disabled={!w.selected} onClick={()=>void runtime.run("stop_robot")}><Square size={12} fill="currentColor"/>Stop robot</button></footer>
