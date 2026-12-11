@@ -45,12 +45,19 @@ await page.addInitScript(({ frame }) => {
             ipAddress:'192.168.1.20', status:state.stale?'stale':'connected', commandsEnabled:!state.stale, hostControl:{actions_enabled:true,owner:"lan"}, commandPort:5555, observationPort:5556, protocolVersion:1, observationsReceived:144, observationAgeSeconds:state.stale?4:0.03,
             observation:{state:{'left_shoulder_pan.pos':12.5,'left_gripper.pos':22,'right_shoulder_pan.pos':-3,'z.pos':20,'x.vel':0,'y.vel':0,'theta.vel':0},cameras:[{name:'front_left',imageAvailable:true,jpegBytes:200}],telemetry:{capabilities:{base_ready:true,lift_ready:true,joint_units:"normalized",arms:{left:{ready:true},right:{ready:true}}},battery:{state_of_charge:75,voltage:12.6},imu:{temperature_c:24},lidar:{healthy:true,scan:{points:[[90,2,100],[180,1,90]]}}},packetBytes:2048}
           } } };
-          if (name === 'get_harness_visuals') return {ok:true,data:{visuals:state.visuals.map(({jpegBase64,...v})=>v)}};
-          if (name === 'capture_harness_camera') { const v={kind:'camera',visualId:'camera-test',robotId:'lan-test',createdAt:Date.now(),expiresAfterSeconds:120,previewOnly:true,coordinateFrame:'image_normalized',camera:input.camera,jpegBase64:frame,markers:[],note:'Synthetic captured frame'};state.visuals=[v,...state.visuals];return {ok:true,data:v}; }
+          if (name === 'get_harness_context') return {ok:true,data:{slamAssociation:state.harnessSourceMismatch ? {status:'not_verified',reason:'SLAM is receiving a different robot.'} : {status:'verified',method:'adapter_address',reason:'Synthetic matching live robot source.'}}};
+          if (name === 'get_harness_visuals') {
+            if (state.harnessPollOffline) throw Error('Synthetic preview polling outage');
+            return {ok:true,data:{visuals:state.visuals.map(({jpegBase64,...v})=>({...v,ageSeconds:(Date.now()-v.createdAt)/1000})).filter(v=>v.ageSeconds<v.expiresAfterSeconds)}};
+          }
+          if (name === 'capture_harness_camera') { const v={kind:'camera',visualId:`camera-${Date.now()}`,robotId:'lan-test',createdAt:Date.now(),ageSeconds:0,expiresAfterSeconds:state.harnessTtl || 120,evidenceAgeSeconds:.1,evidenceAgeBasis:'receipt',previewOnly:true,coordinateFrame:'image_normalized',camera:input.camera,jpegBase64:frame,markers:[],note:'Synthetic captured frame'};state.visuals=[v,...state.visuals];return {ok:true,data:v}; }
           if (name === 'annotate_harness_camera') {const v=state.visuals.find(v=>v.visualId===input.visual_id);v.markers=input.markers;return {ok:true,data:v};}
-          if (name === 'get_harness_visual') return {ok:true,data:state.visuals.find(v=>v.visualId===input.visual_id)};
+          if (name === 'get_harness_visual') {const v=state.visuals.find(v=>v.visualId===input.visual_id);return {ok:true,data:{...v,ageSeconds:(Date.now()-v.createdAt)/1000}};}
           if (name === 'clear_harness_visuals') {state.visuals=[];return {ok:true,data:{status:'cleared'}};}
-          if (name === 'preview_harness_route') {const v={kind:'route',visualId:'route-test',robotId:'lan-test',createdAt:Date.now(),expiresAfterSeconds:120,previewOnly:true,coordinateFrame:'map',mapSource:'synthetic',revision:2,goal:[input.goal_x,input.goal_y],pose:{x:0,y:0},path:[[0,0],[input.goal_x,input.goal_y]],robotAssociation:'not_verified',note:'Synthetic route preview only'};state.visuals=[v,...state.visuals];return {ok:true,data:v};}
+          if (name === 'preview_harness_route') {
+            if (state.harnessSourceMismatch) return {ok:false,data:{error:'SLAM is receiving a different robot.'}};
+            const v={kind:'route',visualId:'route-test',robotId:'lan-test',createdAt:Date.now(),ageSeconds:0,expiresAfterSeconds:120,evidenceAgeSeconds:.1,evidenceAgeBasis:'acquisition',previewOnly:true,coordinateFrame:'map',mapSourceId:'synthetic',revision:2,goal:[input.goal_x,input.goal_y],pose:{x:0,y:0},path:[[0,0],[input.goal_x,input.goal_y]],robotAssociation:'verified',note:'Synthetic route preview only'};state.visuals=[v,...state.visuals];return {ok:true,data:v};
+          }
           if (name === 'get_robot_camera') return {ok:true,data:{jpegBase64:frame,observedAt:Date.now()/1000,camera:input.camera}};
           if (name === 'list_lerobot_datasets') return {ok:true,data:[{name:'Fold towel',repo_id:'vulcan-studio/towel',path:'/tmp/test-dataset',total_episodes:3}]};
           if (name === 'list_lerobot_models') return {ok:true,data:[{id:'policy',name:'Towel policy',model_path:'/tmp/test-model'}]};
@@ -66,7 +73,7 @@ await page.addInitScript(({ frame }) => {
         if (args.action === 'models') return {ok:true,data:{models:[{id:'local-test',name:'Local test model'}]}};
         if (args.action === 'connect') { state.connected = true; return { ok: true, data: connection() }; }
         if (args.action === 'disconnect') { state.connected = false; return { ok: true, data: { connected: false } }; }
-        if (args.action === 'chat') return { ok: true, data: { message: 'Hello from the test model.', tools: [] } };
+        if (args.action === 'chat') return { ok: true, data: { message: 'Hello from the test model.', tools: state.chatVisual ? [{name:'preview_harness_route',result:state.chatVisual}] : [] } };
         return { ok: true, data: state.connected ? connection() : { connected: false, connections: [] } };
       }
       if (command === 'connect_slam_package') { if(args.port===17411) throw new Error('SLAM is not available on port 17411'); state.slamConnected=true; return; }
@@ -216,8 +223,11 @@ try {
   const movementCalls = () => page.evaluate(()=>window.__workspaceTest.calls.filter(c=>['drive_robot','step_robot_joint','start_lerobot_policy'].includes(c.args?.body?.name)).length);
   const beforeHelpers=await movementCalls();
   await robot.locator('.harness-panel > summary').click();
+  await robot.getByRole('status',{name:'Robot map association'}).getByText('Robot source verified',{exact:true}).waitFor();
   await robot.getByRole('button',{name:'Capture snapshot',exact:true}).click();
   await robot.locator('.harness-camera').waitFor();
+  await robot.getByLabel('Preview freshness').getByText(/Historical snapshot/).waitFor();
+  await robot.getByLabel('Preview freshness').getByText(/Expires in/).waitFor();
   await robot.getByRole('textbox',{name:'Harness marker label',exact:true}).fill('Suggested target');
   await robot.locator('.harness-camera').focus();await page.keyboard.press('Enter');
   await robot.locator('.harness-marker-point').getByText('1. Suggested target',{exact:true}).waitFor();
@@ -228,8 +238,25 @@ try {
   await robot.getByRole('spinbutton',{name:'Map target Y',exact:true}).fill('2');
   await robot.getByRole('button',{name:'Preview SLAM route',exact:true}).click();
   await robot.getByRole('img',{name:'SLAM route preview in map coordinates; no movement executed',exact:true}).waitFor();
+  assert.equal(await robot.locator('.harness-scale-bar').count(),1);
+  const projected = await robot.locator('.harness-route polyline').getAttribute('points');
+  const [start,end] = projected.split(' ').map(p=>p.split(',').map(Number));
+  assert(Math.abs(Math.abs((end[1]-start[1])/(end[0]-start[0]))-2)<.001,'Map X/Y use the same scale');
   await page.screenshot({path:'/tmp/sourccey-harness-route.png'});
   assert.equal(await movementCalls(),beforeHelpers,'Harness previews do not dispatch motion');
+  await robot.getByRole('button',{name:'Clear previews',exact:true}).click();
+  await page.waitForFunction(()=>document.querySelectorAll('.harness-visual').length===0);
+  await page.evaluate(()=>{window.__workspaceTest.harnessSourceMismatch=true;});
+  await robot.getByRole('status',{name:'Robot map association'}).getByText('Robot source not verified',{exact:true}).waitFor();
+  assert.equal(await robot.getByRole('button',{name:'Preview SLAM route',exact:true}).isDisabled(),true);
+  await page.evaluate(()=>{window.__workspaceTest.harnessSourceMismatch=false;window.__workspaceTest.harnessTtl=1;});
+  await robot.getByRole('button',{name:'Capture snapshot',exact:true}).click();
+  await robot.locator('.harness-camera').waitFor();
+  await page.evaluate(()=>{window.__workspaceTest.harnessPollOffline=true;});
+  await robot.getByRole('status').filter({hasText:'Preview expired.'}).waitFor();
+  assert.equal(await robot.locator('.harness-camera').count(),0,'Expired images are removed even without polling');
+  assert.equal(await robot.getByRole('textbox',{name:'Harness marker label',exact:true}).count(),0);
+  await page.evaluate(()=>{window.__workspaceTest.harnessPollOffline=false;window.__workspaceTest.harnessTtl=120;});
   await robot.getByRole('button',{name:'Clear previews',exact:true}).click();
   await page.waitForFunction(()=>document.querySelectorAll('.harness-visual').length===0);
   console.log('PASS exact-frame marker UI, SLAM route renderer, clear, and no helper motion');
@@ -320,9 +347,18 @@ try {
   await page.getByRole('radio',{name:'Local test model',exact:true}).check();
   await page.getByRole('button', { name: 'Connect model', exact: true }).click();
   assert.equal(await page.evaluate(()=>window.__workspaceTest.calls.find(c=>c.command==='workspace_request'&&c.args.action==='connect').args.body.model),'local-test');
+  await page.evaluate(()=>{
+    const v={kind:'route',visualId:'chat-route',robotId:'lan-test',createdAt:Date.now(),ageSeconds:0,expiresAfterSeconds:1.5,evidenceAgeSeconds:.1,evidenceAgeBasis:'acquisition',previewOnly:true,coordinateFrame:'map',revision:2,goal:[1,2],pose:{x:0,y:0},path:[[0,0],[1,2]],robotAssociation:'verified',note:'Synthetic chat route'};
+    window.__workspaceTest.visuals=[v];window.__workspaceTest.chatVisual=v;
+  });
   await page.getByRole('textbox', { name: 'Message your robot' }).fill('Hello');
   await page.getByRole('button', { name: 'Send message' }).click();
   await page.getByText('Hello from the test model.', { exact: true }).waitFor();
+  await page.locator('.tool-trace > summary').click();
+  await page.getByRole('button',{name:'Show saved visual',exact:true}).click();
+  await page.locator('.harness-route').waitFor();
+  await page.getByRole('status').filter({hasText:'Preview expired.'}).waitFor();
+  assert.equal(await page.locator('.harness-route').count(),0,'Chat previews expire without capturing again');
   assert(await page.evaluate(() => window.__workspaceTest.calls.some(c => c.command === 'workspace_request' && c.args.action === 'chat')));
   assert.deepEqual(errors, [], 'No browser runtime errors');
   console.log('PASS native provider connection and chat');

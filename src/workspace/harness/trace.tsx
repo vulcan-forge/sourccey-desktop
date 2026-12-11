@@ -1,20 +1,17 @@
 "use client";
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { robotTool } from "../lib/robot-runtime";
 import type { HarnessVisual } from "./types";
 import { HarnessVisualView } from "./visual";
+import { useVisualSelection } from "./selection";
+import { receiveVisual } from "./timing";
 import "./styles.css";
 
 /** Tool traces contain metadata only. Fetch retained bytes on explicit preview. */
 export function HarnessTrace({ text }: { text: string }) {
-  const [visual, setVisual] = useState<HarnessVisual | null>(null);
+  const [visual, setVisual] = useVisualSelection();
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
-  useEffect(() => {
-    if (!visual) return;
-    const timer = setTimeout(() => { setVisual(null); setError("Preview expired. Capture a new observation."); }, Math.max(0, visual.expiresAfterSeconds - (visual.ageSeconds || 0)) * 1000);
-    return () => clearTimeout(timer);
-  }, [visual]);
   let metadata: HarnessVisual;
   try {
     const value = JSON.parse(text.slice(text.indexOf("\n") + 1));
@@ -23,7 +20,7 @@ export function HarnessTrace({ text }: { text: string }) {
   } catch { return null; }
   const show = async () => {
     setBusy(true); setError("");
-    try { setVisual(await robotTool<HarnessVisual>(metadata.robotId, "get_harness_visual", { visual_id: metadata.visualId })); }
+    try { setVisual(receiveVisual(await robotTool<HarnessVisual>(metadata.robotId, "get_harness_visual", { visual_id: metadata.visualId }))); }
     catch (e) { setError(e instanceof Error ? e.message : String(e)); }
     finally { setBusy(false); }
   };

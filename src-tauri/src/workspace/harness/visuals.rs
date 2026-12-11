@@ -95,6 +95,7 @@ impl VisualStore {
         data["createdAt"] = json!(chrono::Utc::now().timestamp_millis());
         data["previewOnly"] = json!(true);
         data["expiresAfterSeconds"] = json!(TTL_SECONDS);
+        data["ageSeconds"] = json!(0);
         self.records.push_back(Record {
             workspace: workspace.into(),
             robot: robot.into(),

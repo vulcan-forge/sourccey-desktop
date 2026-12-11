@@ -56,11 +56,25 @@ fn validate(mut value: Value) -> Result<Value, String> {
     value["receivedAt"] = json!(chrono::Utc::now().timestamp_millis());
     // Expose a stable opaque source identity, never its potentially private path.
     value["sourceId"] = value["source"].as_str().filter(|s| !s.is_empty()).map(|s| json!(format!("{:x}", Sha256::digest(s.as_bytes())))).unwrap_or(Value::Null);
+    // Only the documented live adapter identity may identify a robot. Never
+    // infer identity from arbitrary session paths, labels or a similar prefix.
+    value["sourceRobotAddress"] = value["source"].as_str()
+        .and_then(|s| s.strip_prefix("inkling/"))
+        .and_then(|s| s.parse::<std::net::Ipv4Addr>().ok())
+        .filter(|ip| ip.is_private())
+        .map(|ip| json!(ip.to_string())).unwrap_or(Value::Null);
+    let clock = &value["stream_clock"];
+    value["serviceEpoch"] = clock["epoch"].as_str()
+        .filter(|s| !s.is_empty() && s.len() <= 200)
+        .filter(|_| clock["elapsed_ms"].as_f64().is_some_and(|n| n.is_finite() && n >= 0.0))
+        .map(|s| json!(s)).unwrap_or(Value::Null);
     // The status tool does not need scan points, source paths, image history or motion proposals.
     let mut summary = serde_json::Map::new();
     for key in [
         "tracking",
         "sourceId",
+        "sourceRobotAddress",
+        "serviceEpoch",
         "time_ms",
         "revision",
         "age_s",
@@ -91,6 +105,7 @@ async fn query(port: u16) -> Result<Value, String> {
         .timeout(Duration::from_secs(3))
         .build()
         .map_err(|e| e.to_string())?;
+    let started = std::time::Instant::now();
     let mut response=client.get(format!("http://127.0.0.1:{port}/api/status")).send().await.map_err(|_|format!("Sourccey SLAM is not available on port {port}. Start its local service and try again."))?;
     if !response.status().is_success() {
         return Err(format!(
@@ -109,7 +124,15 @@ async fn query(port: u16) -> Result<Value, String> {
         }
         bytes.extend_from_slice(&chunk);
     }
-    validate(serde_json::from_slice(&bytes).map_err(|_| "SLAM returned invalid status data.")?)
+    let mut value: Value = serde_json::from_slice(&bytes).map_err(|_| "SLAM returned invalid status data.")?;
+    // Account conservatively for time spent fetching the status. A slow reply
+    // must not make an old observation usable again.
+    for key in ["age_s", "receipt_age_s"] {
+        if let Some(age) = value[key].as_f64().filter(|age| *age >= 0.0) {
+            value[key] = json!(age + started.elapsed().as_secs_f64());
+        }
+    }
+    validate(value)
 }
 pub async fn status() -> Value {
     let Some(port) = configured() else {
@@ -264,6 +287,22 @@ pub async fn api_tool(operation: &str, params: &Value, data: &Value) -> Result<V
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn only_recognized_adapter_addresses_are_exposed_as_robot_identity() {
+        let value = json!({"tracking":"tracking","revision":1,"scan":[],"pose":{"x":0,"y":0},"age_basis":"acquisition","age_s":0.1,"source":"inkling/192.168.1.20","stream_clock":{"epoch":"process-1","elapsed_ms":10}});
+        let result = validate(value.clone()).unwrap();
+        assert_eq!(result["sourceRobotAddress"], "192.168.1.20");
+        assert_eq!(result["serviceEpoch"], "process-1");
+        assert!(result.get("source").is_none());
+        for source in ["/private/session/192.168.1.20", "recording/192.168.1.20", "inkling/192.168.1.20/replay", "inkling/192.168.1.20.evil", "inkling/8.8.8.8"] {
+            let mut v = value.clone();
+            v["source"] = json!(source);
+            assert!(validate(v).unwrap()["sourceRobotAddress"].is_null(), "{source}");
+        }
+        let mut legacy = value;
+        legacy["stream_clock"] = Value::Null;
+        assert!(validate(legacy).unwrap()["serviceEpoch"].is_null());
+    }
     #[test]
     fn rejects_unrelated_services_and_keeps_missing_or_stale_pose_unusable() {
         assert!(validate(json!({"ok":true})).is_err());
