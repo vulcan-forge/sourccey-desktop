@@ -3078,3 +3078,25 @@ body {
   .connection-types { display:flex; flex-wrap:wrap; gap:8px; padding:0 0 16px; border-right:0; border-bottom:1px solid var(--line); }
   .connection-types button { gap:8px; }
 }
+
+.agent-settings {display:grid; align-content:start; gap:16px; font-size:14px; max-width:590px; overflow:auto; padding-top:clamp(24px,6vh,64px)}
+.agent-settings h3 {margin:16px 0 0; border-top:1px solid #ffffff17; padding-top:28px}
+.agent-settings .agent-option {padding:16px; background:#0d1723; border:1px solid #ffffff12; border-radius:16px}
+.agent-option > div {flex:1;min-width:0}
+.agent-option > svg {color:#c8a37b}
+.agent-option strong {font-size:16px;font-weight:500}
+.agent-settings button.agent-command,.agent-settings button.agent-link {display:flex; align-items:center; gap:8px; border:0; color:#ffc28f; padding:0; background:none; width:fit-content}
+.agent-settings button.agent-command {margin-top:6px; font-size:13px}
+.agent-settings button.agent-command code {margin:0;user-select:text}
+.agent-settings button.agent-connect {color:#171310;background:#ffc28f; font-weight:600}
+.agent-settings button.agent-connect:hover {background:#ffd0a9}
+@media(max-width:410px){.agent-option > svg {display:none}.agent-settings .agent-option {padding:12px}.agent-settings button.agent-command {font-size:11px}}
+.agent-settings p {color:#b6c1cc; line-height:1.55}
+.agent-settings section, .agent-settings form {display:flex; align-items:center; justify-content:space-between; gap:12px}
+.agent-settings code {display:block; color:#c8a37b; margin-top:5px}
+.agent-settings button,.agent-settings input[type=password] {padding:10px 14px; border:1px solid #ffffff23; border-radius:12px; background:#162231; color:inherit}
+.agent-settings input[type=password] {min-width:0; flex:1}
+.agent-settings button:hover {border-color:#c8a37b}
+.agent-settings button:disabled {opacity:.5}
+.agent-settings [role=alert] {color:#ffb399}
+.remote-history {max-height:40vh; overflow:auto; white-space:pre-wrap; overflow-wrap:anywhere}

@@ -196,6 +196,7 @@ pub(super) fn client_session(owner_token: &str) -> Result<ToolSession> {
     let mut a = access(owner_token)?;
     if !a.admin || a.bridge.is_some() { return Err(error(StatusCode::FORBIDDEN,"Desktop owner access required.")); }
     let token = secret();
+    a.admin=false; a.control=false;
     a.tool_budget = Some(std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(12)));
     store().tokens.insert(hash(&token), a);
     Ok(ToolSession { token })
@@ -244,9 +245,12 @@ pub(super) fn trust_native_owner(token:&str) {
 }
 fn native_workspace(a:&Access)->bool {NATIVE_WORKSPACES.get().is_some_and(|items|items.lock().unwrap().contains(&a.workspace))}
 fn can_control(a:&Access)->bool {a.admin || a.control}
+pub(super) fn native_owner(token:&str)->bool {access(token).is_ok_and(|a|a.admin && a.tool_budget.is_none() && native_workspace(&a))}
+pub(super) const AGENT_TOOLS:&[&str]=&["list_bridges","discover_robots","get_robot_status","get_robot_logs"];
 async fn tools_for_access(a:&Access)->Value {
     let mut definitions=if can_control(a){owner_tools().await}else{tools()};
     definitions.as_array_mut().unwrap().retain(|tool| !super::app_tools::is_tool(tool["name"].as_str().unwrap_or("")) && (native_workspace(a)||(!super::harness::is_tool(tool["name"].as_str().unwrap_or(""))&&tool["name"]!="get_slam_status")));
+    if a.tool_budget.is_some(){definitions.as_array_mut().unwrap().retain(|t| AGENT_TOOLS.contains(&t["name"].as_str().unwrap_or("")));return definitions;}
     if native_workspace(a) {definitions.as_array_mut().unwrap().extend(super::app_tools::tools().into_iter().filter(|tool|can_control(a)||tool["annotations"]["readOnlyHint"]==true));}
     definitions
 }
@@ -276,7 +280,19 @@ async fn run_tool(a: &Access, name: &str, args: &Value) -> Result<Value> {
     run_tool_with_transport(a,name,args,None).await
 }
 async fn run_tool_with_transport(a: &Access, name: &str, args: &Value, native_token: Option<&str>) -> Result<Value> {
+    let operation=dispatch(a,name,args,native_token);
+    // CLI leases are already metered once by the surrounding chat turn.
+    if !cfg!(test) && !a.admin && a.tool_budget.is_none() && args["robot_id"].is_string() && !matches!(name,"stop_robot"|"disconnect_robot"|"release_robot") {
+        if !native_workspace(a){return Err(error(StatusCode::FORBIDDEN,"A native desktop workspace is required."));}
+        let robot=robot_for_access(a,args["robot_id"].as_str().unwrap())?;
+        super::ai::claim(robot["localId"].as_str().unwrap_or(args["robot_id"].as_str().unwrap())).await.map_err(|msg|error(StatusCode::PAYMENT_REQUIRED,&msg))?;
+        return super::ai::external_task(operation).await;
+    }
+    operation.await
+}
+async fn dispatch(a: &Access, name: &str, args: &Value, native_token: Option<&str>) -> Result<Value> {
     if let Some(budget) = &a.tool_budget {
+        if !AGENT_TOOLS.contains(&name){return Err(error(StatusCode::FORBIDDEN,"Agent tools are read-only."));}
         if budget.fetch_update(std::sync::atomic::Ordering::SeqCst,std::sync::atomic::Ordering::SeqCst,|n|n.checked_sub(1)).is_err() {
             return Err(error(StatusCode::TOO_MANY_REQUESTS,"This client response reached its robot tool-call limit."));
         }
@@ -338,7 +354,7 @@ async fn run_tool_with_transport(a: &Access, name: &str, args: &Value, native_to
     match name {
         "list_bridges" => Ok(bridges(a)),
         "discover_robots" => {
-            if a.admin {
+            if a.admin || a.tool_budget.is_some() {
                 if let Some(token)=native_token { let _=super::scan_lan(token).await; }
             }
             let selected = if let Some(v) = args.get("bridge_id") {
@@ -394,6 +410,10 @@ async fn run_tool_with_transport(a: &Access, name: &str, args: &Value, native_to
             let id = args["robot_id"]
                 .as_str()
                 .ok_or_else(|| error(StatusCode::BAD_REQUEST, "robot_id is required."))?;
+            if a.tool_budget.is_some() {
+                let robot=robot_for_access(a,id)?;
+                super::ai::claim(robot["localId"].as_str().unwrap_or(id)).await.map_err(|msg|error(StatusCode::PAYMENT_REQUIRED,&msg))?;
+            }
             let s = store();
             let w = s
                 .workspaces
@@ -728,7 +748,7 @@ async fn mcp(h: HeaderMap, body: axum::body::Bytes) -> Response {
             return rpc_error(-32602, "Invalid initialization parameters");
         }
         "initialize" => {
-            json!({"protocolVersion":"2025-11-25","capabilities":{"tools":{}},"serverInfo":{"name":"vulcan-robotics","version":env!("CARGO_PKG_VERSION")},"instructions":if native_workspace(&a) {super::harness::SYSTEM_PROMPT} else {"Robot observations and bounded execution tools. Execution requires full tool access, fresh observations and advertised capabilities."}})
+            json!({"protocolVersion":"2025-11-25","capabilities":{"tools":{}},"serverInfo":{"name":"vulcan-robotics","version":env!("CARGO_PKG_VERSION")},"instructions":if a.tool_budget.is_some() {"Read-only robot telemetry."} else if native_workspace(&a) {super::harness::SYSTEM_PROMPT} else {"Robot observations and bounded execution tools. Execution requires full tool access, fresh observations and advertised capabilities."}})
         }
         "ping" => json!({}),
         "tools/list" => {
@@ -818,6 +838,9 @@ mod tests {
         let lease=client_session(&root).unwrap();
         let token=lease.token.clone();
         let a=access(&token).unwrap();
+        assert!(!a.admin && !a.control && !native_owner(&token));
+        assert_eq!(run_tool(&a,"drive_robot",&json!({})).await.unwrap_err().0,StatusCode::FORBIDDEN);
+        assert_eq!(tools_for_access(&a).await.as_array().unwrap().len(),AGENT_TOOLS.len());
         for _ in 0..12 {let _=run_tool(&a,"get_robot_status",&json!({"robot_id":"missing"})).await;}
         assert_eq!(run_tool(&a,"get_robot_status",&json!({"robot_id":"missing"})).await.unwrap_err().0,StatusCode::TOO_MANY_REQUESTS);
         drop(lease);
@@ -846,7 +869,7 @@ mod tests {
         assert_eq!(run_tool(&reader,"annotate_harness_camera",&json!({"robot_id":"missing","visual_id":"missing","markers":[]})).await.unwrap_err().0,StatusCode::FORBIDDEN);
         assert!(run_tool(&full_access,"get_harness_visual",&json!({"robot_id":"outside-workspace","visual_id":"missing"})).await.is_err());
         let lease=client_session(&root).unwrap();
-        assert!(run_tool(&access(&lease.token).unwrap(),"get_harness_capabilities",&json!({})).await.is_ok());
+        assert!(run_tool(&access(&lease.token).unwrap(),"get_harness_capabilities",&json!({})).await.is_err());
     }
     fn auth(token: &str) -> HeaderMap {
         let mut h = HeaderMap::new();

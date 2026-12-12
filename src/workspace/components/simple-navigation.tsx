@@ -14,7 +14,7 @@ export function SimpleNavigation({
       <nav aria-label="Workspace sections">
         <button onClick={onLLMs}>
           <BrainCircuit size={19} />
-          <span>LLMs</span>
+          <span>Agents</span>
         </button>
         <button onClick={onRobots}>
           <Bot size={19} />

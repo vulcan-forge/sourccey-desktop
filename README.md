@@ -2,8 +2,8 @@
 
 A desktop workspace for discovering robots and chatting with an LLM. The opening
 screen matches the Sourccey web app: **Discover robots**, AI connections in the
-sidebar, and chat once a provider is connected. The sidebar contains **LLMs**, **Robots**,
-and **Settings** at the bottom. LLM setup starts with **Local**. Navigation starts closed at every
+sidebar, and chat once a provider is connected. The sidebar contains **Agents**, **Robots**,
+and **Settings** at the bottom. Open **Agents** to connect Codex or Claude Code. Navigation starts closed at every
 window size; the hamburger button toggles it. Navigation shifts the main content on desktop
 and fills the screen below the header on small displays. The fullscreen robot panel starts closed too. No account, robot runtime download,
 or setup wizard is required to open the workspace.
@@ -53,22 +53,30 @@ and more options marked as coming soon. Dialogs fill the app window.
 
 ## Connections and discovery
 
-The Rust process embeds the web app's AI adapters and robot registry. It starts a
+The Rust process embeds the desktop agent adapters and robot registry. It starts a
 private loopback relay on an available port and keeps workspace credentials in
 process memory. The frontend uses Tauri IPC for API calls. WebSocket connections
 use an authenticated loopback endpoint. No cloud account or external relay is
 required to open the app.
 
-LLM connections are local-only for this release. Open **LLMs**, choose an installed model, then select **Connect model**
-with Ollama running and a compatible model already installed. The backend accepts
-only local models with completion and tool support, rejects detected cloud models,
-and never downloads a model automatically. Hosted API-key and subscription
-connections are disabled in both the UI and public AI routes.
+Open **Agents** and connect the current Codex CLI or Claude Code after signing in
+with `codex login` using ChatGPT or `claude auth login`. The executable must be
+available to the desktop app. Each client uses its signed-in default model.
+Chat works without linking Vulcan when robot tools are off.
 
-Local models retain robot tools, model search/default selection, refresh,
-cancellation and requested camera vision when the model supports it. Chat works
-without a robot and conversations last for the open app session. No Sourccey
-audit recorder, chat database or cloud transcript upload is enabled.
+For robot access, generate a one-time code at the Vulcan website under
+`/account/vulcan` and enter it in **Agents**. The allowance is one robot
+and 50 successful robot tasks per Vulcan account across all clients.
+Additional robots or tasks require an active subscription. Access is checked
+online. Link again after restarting the desktop, upgrading or after 24 hours.
+
+Web and phone requests are opt-in. Link the same account on each device, enable
+remote chat in **Agents**, then review the conversation and approve or decline
+each request on this desktop. The hosted app relays that conversation and reply.
+The desktop keeps the provider login local. The build uses `VULCAN_APP_ORIGIN`
+(default `https://app.vulcanrobotics.ai`) and `NEXT_PUBLIC_VULCAN_SITE`
+(default `https://vulcanrobotics.ai`). Configure the corresponding Vulcan app
+and website access services before testing linked devices.
 
 **Discover robots** scans the desktop LAN using the existing Sourccey discovery
 protocol and combines observations with paired bridges. No LeRobot installation
@@ -105,15 +113,11 @@ Dataset/model refresh populates local choices. Teleop keyboard input expires aft
 remain possible after a failed stop, and loss of observations stops active LeRobot
 processes. App exit also stops tracked LeRobot execution.
 
-Built-in LLM providers use the same owner-scoped tool dispatcher as the panel.
-They can discover/connect robots, inspect capabilities, retrieve observations and
-camera frames, inspect actions/events, execute bounded movement/joint steps, stop,
-and use the installed LeRobot operations. Package-dependent tools are advertised
-only while LeRobot is installed, and execution rechecks installation. Camera bytes
-travel as image parts for compatible models rather than as base64 text context;
-local models without vision receive an explicit limitation. Camera frames are sent only on camera tool requests to the selected provider.
-Chat tool traces retain image metadata, without camera image bytes. Provider image input formats follow the
-[Ollama vision API](https://docs.ollama.com/capabilities/vision).
+Built-in chat receives a temporary read-only MCP credential limited to
+12 calls per turn. It can list bridges, discover robots and read status
+and logs. The credential is revoked on completion or cancellation. A turn
+with successful tool use counts once. Standalone API and MCP calls targeting
+a robot count individually. Manual controls and safety actions stay separate.
 
 New agent tokens default to **Full tool access** (`workspace:control`). This covers
 robot execution and native package, model, SLAM, connection and update services.

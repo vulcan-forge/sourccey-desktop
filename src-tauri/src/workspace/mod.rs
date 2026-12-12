@@ -114,7 +114,7 @@ async fn session_loop(mut socket: WebSocket, token: String, connected: &mut Hash
                     "discover" => {if !demo{let _=registry::browser_tool(&token,"discover_robots",&json!({})).await;}json!({"type":"discovered","robots":visible_robots(),"mode":connection_mode})},
                     "connect" if valid => {
                         let robot = visible_robots().as_array().unwrap().iter().find(|r|r["id"]==id).cloned().unwrap();
-                        let result = if !demo && robot["bridgeId"]=="desktop-lan" { registry::browser_tool(&token,"connect_robot",&json!({"robot_id":id})).await } else { json!({}) };
+                        let result = if !demo && robot["bridgeId"]=="desktop-lan" { registry::browser_tool(&token,"connect_robot",&json!({"robot_id":id})).await } else if !demo { ai::claim(robot["localId"].as_str().unwrap_or(id)).await.map(|_| json!({})).unwrap_or_else(|error|json!({"error":error})) } else { json!({}) };
                         if result.get("error").is_some() { json!({"type":"error","robotId":id,"message":result["error"]}) }
                         else { connected.insert(id.into()); json!({"type":"connected","robotId":id,"mode":connection_mode}) }
                     },
@@ -156,14 +156,11 @@ mod tests {
     }
 }
 
-use std::sync::Arc;
-use tokio::sync::Mutex;
 
 /// Credentials live in Rust memory for this app session; never in browser storage.
 pub struct DesktopWorkspace {
     origin: String,
     robot_token: String,
-    ai_session: Arc<Mutex<String>>,
     client: reqwest::Client,
 }
 
@@ -204,7 +201,6 @@ pub async fn start(dev_origin: Option<String>) -> Result<DesktopWorkspace, Strin
     Ok(DesktopWorkspace {
         origin,
         robot_token,
-        ai_session: Arc::new(Mutex::new(String::new())),
         client,
     })
 }
@@ -226,7 +222,6 @@ pub async fn workspace_request(
     let mut request = state
         .client
         .request(method, format!("{}{}", state.origin, path))
-        .header("x-vulcan-session", state.ai_session.lock().await.clone())
         .header("x-vulcan-workspace", &state.robot_token)
         .bearer_auth(&state.robot_token);
     if let Some(body) = body {
@@ -237,21 +232,10 @@ pub async fn workspace_request(
         .await
         .map_err(|_| "The desktop workspace request failed. Try again.".to_string())?;
     let ok = response.status().is_success();
-    let mut data: Value = response
+    let data: Value = response
         .json()
         .await
         .map_err(|_| "The desktop workspace returned an invalid response.".to_string())?;
-    if area == "ai" {
-        if let Some(session) = data.get("sessionId").and_then(Value::as_str) {
-            *state.ai_session.lock().await = session.to_owned();
-        }
-        if let Some(object) = data.as_object_mut() {
-            object.remove("sessionId");
-        }
-        if action == "disconnect" && data["connected"] == false {
-            state.ai_session.lock().await.clear();
-        }
-    }
     Ok(json!({"ok":ok,"data":data}))
 }
 
@@ -263,7 +247,7 @@ fn request_route(
     use reqwest::Method;
     let route = match (area, action) {
         ("ai", "connection") => (Method::GET, "/ai/connection".into()),
-        ("ai", "connect" | "disconnect" | "default" | "refresh" | "cancel" | "chat") => {
+        ("ai", "link" | "logout" | "poll" | "status" | "reply" | "connect" | "disconnect" | "default" | "refresh" | "cancel" | "chat") => {
             (Method::POST, format!("/ai/{action}"))
         }
         ("robots", "session") => (Method::GET, "/registry/session".into()),
@@ -288,7 +272,7 @@ async fn scan_lan(token: &str) -> Result<(), String> {
     match LanRobotDiscoveryService::discover_lan_robots().await {
         Ok(result) => {
             let robots: Vec<Value> = result.hosts.into_iter().map(|host| {
-                json!({"id":format!("lan-{}",host.ip_address.replace('.',"-")),
+                json!({"id":host.device_id.unwrap_or_else(||format!("lan-{}",host.ip_address.replace('.',"-"))),
                     "name":host.nickname.or(host.robot_name).unwrap_or_else(||host.ip_address.clone()),
                     "model":host.robot_type.unwrap_or_else(||"Sourccey".into()),
                     "battery":null,"latency":null,"temperature":host.thermal_data.and_then(|t| t.temperature_celsius),

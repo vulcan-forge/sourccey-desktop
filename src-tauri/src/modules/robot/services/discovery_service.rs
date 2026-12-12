@@ -44,6 +44,7 @@ const DISCOVERY_MAX_SEND_ATTEMPTS: usize = 3;
 #[derive(Debug, Clone, Serialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct DiscoveredLanRobotHost {
+    pub device_id: Option<String>,
     pub ip_address: String,
     pub host_running: bool,
     pub command_port: u16,
@@ -70,6 +71,9 @@ pub struct LanRobotDiscoveryResult {
 
 #[derive(Debug, Deserialize)]
 struct SourcceyDiscoveredRobot {
+    #[serde(alias = "deviceId")]
+    device_id: Option<String>,
+    id: Option<String>,
     discovery_magic: String,
     robot_type: String,
     host_running: Option<bool>,
@@ -176,6 +180,9 @@ fn parse_discovery_response(payload: &str, source_ip: IpAddr) -> Option<Discover
     };
 
     Some(DiscoveredLanRobotHost {
+        device_id: parsed.device_id.or(parsed.id).filter(|id| {
+            !id.is_empty() && id.len() <= 128 && id.bytes().all(|b| b.is_ascii_alphanumeric() || b"-_.".contains(&b))
+        }),
         ip_address,
         host_running: parsed.host_running.unwrap_or(true),
         command_port: parsed.command_port.unwrap_or(SOURCCEY_COMMAND_PORT),
@@ -375,11 +382,12 @@ mod tests {
 
     #[test]
     fn accepts_extended_discovery_payload_with_host_status() {
-        let payload = r#"{"discovery_magic":"SOURCCEY_DISCOVER_V1","robot_type":"sourccey","host_running":false,"command_port":5555,"observation_port":5556}"#;
+        let payload = r#"{"discovery_magic":"SOURCCEY_DISCOVER_V1","robot_type":"sourccey","host_running":false,"id":"robot-01","command_port":5555,"observation_port":5556}"#;
         let parsed = parse_discovery_response(payload, IpAddr::V4(Ipv4Addr::new(192, 168, 1, 42)))
             .expect("expected discovery response");
 
         assert_eq!(parsed.ip_address, "192.168.1.42");
+        assert_eq!(parsed.device_id.as_deref(), Some("robot-01"));
         assert!(!parsed.host_running);
         assert_eq!(parsed.command_port, 5555);
         assert_eq!(parsed.observation_port, 5556);

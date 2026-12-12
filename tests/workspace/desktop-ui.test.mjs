@@ -115,7 +115,7 @@ try {
   assert.deepEqual(toolApi.packages.sort(),['lerobot','slam']);
   assert.equal(toolApi.secret,false);assert.equal(toolApi.denied,403);assert.equal(toolApi.mcpError,false);
   const localOnly=await execute(`const done=arguments[arguments.length-1];window.__TAURI_INTERNALS__.invoke('workspace_request',{area:'ai',action:'connect',body:{provider:'openrouter',apiKey:'unused-test-key'}}).then(r=>done({blocked:!r.ok,detail:r.data.error}),e=>done({error:String(e)}));`,[],true);
-  assert.equal(localOnly.blocked,true);assert.match(localOnly.detail,/Only local LLM/);
+  assert.equal(localOnly.blocked,true);assert.ok(!localOnly.detail.includes("unused-test-key"));
   console.log('PASS real native API/MCP tools, package services, redacted AI connections and read-only boundaries');
   console.log('PASS real package IPC, download boundaries, AI adapter, and authenticated robot WebSocket');
 
@@ -136,10 +136,10 @@ try {
   await click('Close packages');
   await click('Close settings');
   await click('Open navigation');
-  await click('LLMs');
-  await waitFor(`return document.querySelector('[aria-labelledby="ai-title"]').open;`);
-  assert.equal(await execute(`return !!document.querySelector('input[type="password"], #ai-provider');`),false);
-  assert.equal(await execute(`return document.querySelector('[aria-labelledby="ai-title"]').innerText.includes('Local models');`),true);
+  await click('Agents');
+  await waitFor(`return document.querySelector('[aria-label="Desktop agents"]').open;`);
+  assert.equal(await execute(`return !!document.querySelector('input[name="apiKey"], #ai-provider');`),false);
+  assert.equal(await execute(`return document.querySelector('[aria-label="Desktop agents"]').innerText.includes('Claude Code');`),true);
   await click('Close AI connections');
   await click('Open robotics');
   await waitFor(`return !!document.querySelector('#robot-panel');`);

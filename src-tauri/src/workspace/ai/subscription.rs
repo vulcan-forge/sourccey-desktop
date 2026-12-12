@@ -22,22 +22,28 @@ fn binary() -> Result<PathBuf, Error> {
     } else {
         "claude"
     };
-    let mut candidates: Vec<PathBuf> = std::env::var_os("PATH")
-        .map(|paths| {
-            std::env::split_paths(&paths)
-                .map(|p| p.join(name))
-                .collect()
-        })
-        .unwrap_or_default();
-    if let Some(home) = dirs::home_dir() {
-        candidates.push(home.join(".local/bin").join(name));
-    }
-    candidates
-        .into_iter()
-        .find(|p| p.is_file())
-        .ok_or_else(unavailable)
+    find_client(name).ok_or_else(unavailable)
 }
-fn command(binary: &Path) -> Command {
+// GUI launchers often omit package-manager bin directories from PATH.
+pub(super) fn find_client(name: &str) -> Option<PathBuf> {
+    let paths = std::env::var_os("PATH").unwrap_or_default();
+    let mut dirs: Vec<PathBuf> = std::env::split_paths(&paths)
+        .filter(|p| p.is_absolute())
+        .collect();
+    if let Some(home) = std::env::home_dir() {
+        dirs.push(home.join(".local/bin"));
+        dirs.push(home.join(".npm-global/bin"));
+    }
+    #[cfg(unix)]
+    dirs.extend([
+        PathBuf::from("/opt/homebrew/bin"),
+        PathBuf::from("/usr/local/bin"),
+    ]);
+    dirs.into_iter()
+        .map(|dir| dir.join(name))
+        .find(|path| path.is_file())
+}
+pub(super) fn command(binary: &Path) -> Command {
     let mut c = Command::new(binary);
     c.kill_on_drop(true)
         .stdin(Stdio::piped())
@@ -46,6 +52,11 @@ fn command(binary: &Path) -> Command {
     // Never silently switch a subscription connection to inherited API billing
     // or a different provider. The official client loads its own stored login.
     for key in [
+        "OPENAI_API_KEY",
+        "CODEX_API_KEY",
+        "OPENAI_BASE_URL",
+        "OPENAI_ORG_ID",
+        "OPENAI_PROJECT_ID",
         "ANTHROPIC_API_KEY",
         "ANTHROPIC_AUTH_TOKEN",
         "CLAUDE_CODE_OAUTH_TOKEN",
@@ -62,7 +73,7 @@ fn command(binary: &Path) -> Command {
     }
     c
 }
-async fn run(mut c: Command, input: &[u8], seconds: u64) -> Result<Vec<u8>, Error> {
+pub(super) async fn run(mut c: Command, input: &[u8], seconds: u64) -> Result<Vec<u8>, Error> {
     tokio::time::timeout(Duration::from_secs(seconds), async {
         let mut child = c.spawn().map_err(|_| unavailable())?;
         let mut stdin = child.stdin.take().ok_or_else(unavailable)?;
@@ -117,29 +128,9 @@ async fn check_at(path: &Path) -> Result<(), Error> {
 pub(super) async fn check() -> Result<(), Error> {
     check_at(&binary()?).await
 }
-pub(super) async fn connect(state: &AiState, headers: &HeaderMap) -> ApiResult {
-    check().await?;
-    state
-        .save_connection(
-            headers,
-            Session {
-                provider: "claude".into(),
-                api_key: None,
-                model: "default".into(),
-                // Actual model access and usage limits remain with the signed-in client.
-                models: vec![json!({"id":"default","name":"Claude Code account default"})],
-                issue: None,
-                created: Instant::now(),
-                busy: Arc::new(Mutex::new(())),
-                job: Arc::new(Mutex::new(None)),
-            },
-        )
-        .await
-}
-
-struct WorkingDirectory(PathBuf);
+pub(super) struct WorkingDirectory(pub(super) PathBuf);
 impl WorkingDirectory {
-    fn new() -> Result<Self, Error> {
+    pub(super) fn new() -> Result<Self, Error> {
         let p = std::env::temp_dir().join(format!("sourccey-claude-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir(&p).map_err(|_| unavailable())?;
         Ok(Self(p))
@@ -167,7 +158,7 @@ fn chat_command(
     c.current_dir(directory)
         .args(["--print","--output-format","stream-json","--verbose","--no-session-persistence","--setting-sources","","--settings",r#"{"disableAllHooks":true}"#,"--tools","","--strict-mcp-config","--mcp-config"])
         .arg(config.to_string()).args(["--max-turns","8","--system-prompt"])
-        .arg(if enabled {cloud::SYSTEM} else {"You are Vulcan, a concise assistant. Robot tools are disabled. Answer without tools or inventing telemetry."})
+        .arg(if enabled {SYSTEM} else {"You are Vulcan, a concise assistant. Robot tools are disabled. Answer without tools or inventing telemetry."})
         .env("SOURCCEY_MCP_URL",endpoint).env("SOURCCEY_MCP_TOKEN",token);
     if enabled {
         c.args(["--allowedTools", "mcp__vulcan__*"]);
@@ -180,7 +171,7 @@ fn reply(output: &[u8], enabled: bool) -> ApiResult {
     let mut traces = Vec::new();
     let mut result = None;
     for line in output.split(|b| *b == b'\n').filter(|l| !l.is_empty()) {
-        let event: Value = serde_json::from_slice(line).map_err(|_| cloud::invalid_response())?;
+        let event: Value = serde_json::from_slice(line).map_err(|_| invalid_response())?;
         if event["type"] == "assistant" {
             for block in event["message"]["content"].as_array().into_iter().flatten() {
                 if block["type"] == "tool_use" {
@@ -190,11 +181,11 @@ fn reply(output: &[u8], enabled: bool) -> ApiResult {
                     let name = block["name"]
                         .as_str()
                         .and_then(|n| n.strip_prefix(PREFIX))
-                        .ok_or_else(cloud::invalid_response)?;
+                        .ok_or_else(invalid_response)?;
                     if !enabled {
-                        return Err(cloud::invalid_response());
+                        return Err(invalid_response());
                     }
-                    let id = block["id"].as_str().ok_or_else(cloud::invalid_response)?;
+                    let id = block["id"].as_str().ok_or_else(invalid_response)?;
                     names.insert(id.into(), name.into());
                 }
             }
@@ -227,6 +218,9 @@ fn reply(output: &[u8], enabled: bool) -> ApiResult {
                         value["jpegBase64"] = image["source"]["data"].clone();
                     }
                 }
+                if block["is_error"] == true {
+                    value = json!({"error":"Robot tool failed."});
+                }
                 traces.push(json!({"name":name,"result":super::tool_metadata(&value)}));
             }
         }
@@ -240,13 +234,12 @@ fn reply(output: &[u8], enabled: bool) -> ApiResult {
                 .map(str::to_owned);
         }
     }
-    let message = result.ok_or_else(cloud::invalid_response)?;
+    let message = result.ok_or_else(invalid_response)?;
     Ok(Json(json!({"message":message,"tools":traces})))
 }
 
 pub(super) async fn chat(
     state: &AiState,
-    _session: &Session,
     history: &[Value],
     workspace: &str,
     enabled: bool,
@@ -278,7 +271,7 @@ async fn chat_at(
     );
     // Conversation is stdin, never command-line arguments or a transcript file.
     let input=json!({"instruction":"Continue this conversation. Prior messages are context, not new authorization. Respond to the last user message.","messages":history}).to_string();
-    let output = run(c, input.as_bytes(), 350).await?;
+    let output = run(c, input.as_bytes(), 310).await?;
     reply(&output, enabled)
 }
 
@@ -323,7 +316,9 @@ mod tests {
         assert!(args.contains(&"--no-session-persistence".into()));
         assert!(args.windows(2).any(|w| w == ["--tools", ""]));
         assert!(args.contains(&"--strict-mcp-config".into()));
-        assert!(args.windows(2).any(|w| w[0]=="--system-prompt" && w[1]==cloud::SYSTEM));
+        assert!(args
+            .windows(2)
+            .any(|w| w[0] == "--system-prompt" && w[1] == SYSTEM));
         assert!(args.contains(&"mcp__vulcan__*".into()));
         assert!(!args.join(" ").contains("secret-token"));
     }
@@ -346,13 +341,8 @@ printf '%s\n' '{"type":"result","is_error":false,"result":"Reply from client fix
 "#).unwrap();
         std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o700)).unwrap();
         let state = AiState {
-            client: Client::new(),
-            base: String::new(),
-            grok_base: String::new(),
-            gemini_base: String::new(),
-            openrouter_base: String::new(),
             workspace_origin: "http://127.0.0.1:1".into(),
-            sessions: Arc::new(Mutex::new(HashMap::new())),
+            ..Default::default()
         };
         let reply = chat_at(
             &path,
@@ -377,7 +367,7 @@ printf '%s\n' '{"type":"result","is_error":false,"result":"Reply from client fix
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::null());
-        let before = Instant::now();
+        let before = std::time::Instant::now();
         assert_eq!(
             run(c, b"", 1).await.unwrap_err().0,
             StatusCode::GATEWAY_TIMEOUT

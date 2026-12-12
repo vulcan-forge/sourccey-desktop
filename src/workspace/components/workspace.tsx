@@ -112,12 +112,12 @@ export function Workspace() {
   const providerName = aiProviders.find(
     (p) => p.id === selection?.provider
   )?.name;
-  const toolsEnabled = w.chat?.toolsEnabled ?? true;
+  const toolsEnabled = w.chat?.toolsEnabled ?? Boolean(w.selected);
   const browseModels = (provider: AIProviderId | null = null) => {
     setModelFilter(provider);
     setModelPickerOpen(true);
   };
-  const [aiProvider, setAiProvider] = useState<AIProviderId>("local");
+  const [aiProvider, setAiProvider] = useState<AIProviderId>("codex");
   const [toolsOpen, setToolsOpen] = useState(false);
   const bottom = useRef<HTMLDivElement>(null);
   const messageCount = w.chat?.messages.length;
@@ -137,7 +137,7 @@ export function Workspace() {
     return () => window.removeEventListener("keydown", escape);
   }, [setLeftOpen, setRightOpen]);
   const openAI = (
-    provider: AIProviderId = ai.connection?.provider || "local"
+    provider: AIProviderId = ai.connection?.provider || "codex"
   ) => {
     setAiProvider(provider);
     setAiOpen(true);
@@ -173,7 +173,6 @@ export function Workspace() {
             "set_ai_default",
             "refresh_ai_models",
             "disconnect_ai_provider",
-            "connect_local_model",
           ].includes(tool.name)
         )
       )
@@ -242,14 +241,14 @@ export function Workspace() {
               <SquarePen size={18} />
             </button>
           )}
-          {ai.connection && (
+          {(
             <button
               className="model-trigger"
               aria-label="AI connection settings"
               onClick={() => openAI()}
             >
               <BrainCircuit size={15} />
-              <span>AI · {ai.connections.length}</span>
+              <span>Agents</span>
               <ChevronDown size={13} />
             </button>
           )}
@@ -324,7 +323,6 @@ export function Workspace() {
         />
       )}
       <AIConnections
-        key={aiProvider}
         ai={ai}
         open={aiOpen}
         initialProvider={aiProvider}
@@ -578,14 +576,14 @@ export function Workspace() {
                           <span>
                             <Sparkles size={16} />
                             <span>
-                              App tools
-                              <small>Observations and robot execution</small>
+                              Robot tools
+                              <small>Read-only discovery, status and logs</small>
                             </span>
                           </span>
                           <input
                             type="checkbox"
                             role="switch"
-                            aria-label="App tools"
+                            aria-label="Robot tools"
                             checked={toolsEnabled}
                             disabled={ai.pending}
                             onChange={(e) => {
