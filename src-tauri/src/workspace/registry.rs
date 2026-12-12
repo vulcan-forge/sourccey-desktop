@@ -274,18 +274,25 @@ async fn robot_tool(h: HeaderMap, Json(body): Json<Value>) -> Result<Json<Value>
         .as_str()
         .ok_or_else(|| error(StatusCode::BAD_REQUEST, "Tool name is required"))?;
     let args = body.get("arguments").cloned().unwrap_or_else(|| json!({}));
-    Ok(Json(run_tool_with_transport(&a, name, &args, Some(bearer(&h))).await?))
+    Ok(Json(metered_dispatch(&a, name, &args, Some(bearer(&h)), body["vulcanTurn"].as_str()).await?))
 }
 async fn run_tool(a: &Access, name: &str, args: &Value) -> Result<Value> {
     run_tool_with_transport(a,name,args,None).await
 }
 async fn run_tool_with_transport(a: &Access, name: &str, args: &Value, native_token: Option<&str>) -> Result<Value> {
+    metered_dispatch(a,name,args,native_token,None).await
+}
+async fn metered_dispatch(a: &Access, name: &str, args: &Value, native_token: Option<&str>, turn: Option<&str>) -> Result<Value> {
     let operation=dispatch(a,name,args,native_token);
     // CLI leases are already metered once by the surrounding chat turn.
     if !cfg!(test) && !a.admin && a.tool_budget.is_none() && args["robot_id"].is_string() && !matches!(name,"stop_robot"|"disconnect_robot"|"release_robot") {
         if !native_workspace(a){return Err(error(StatusCode::FORBIDDEN,"A native desktop workspace is required."));}
         let robot=robot_for_access(a,args["robot_id"].as_str().unwrap())?;
         super::ai::claim(robot["localId"].as_str().unwrap_or(args["robot_id"].as_str().unwrap())).await.map_err(|msg|error(StatusCode::PAYMENT_REQUIRED,&msg))?;
+        if let Some(id) = turn {
+            super::ai::delegated(id).await?;
+            return operation.await;
+        }
         return super::ai::external_task(operation).await;
     }
     operation.await

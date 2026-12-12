@@ -68,7 +68,7 @@ For robot access, generate a one-time code at the Vulcan website under
 `/account/vulcan` and enter it in **Agents**. The allowance is one robot
 and 50 successful robot tasks per Vulcan account across all clients.
 Additional robots or tasks require an active subscription. Access is checked
-online. Link again after restarting the desktop, upgrading or after 24 hours.
+online. Link again after restarting the desktop or after 24 hours.
 
 Web and phone requests are opt-in. Link the same account on each device, enable
 remote chat in **Agents**, then review the conversation and approve or decline
@@ -212,3 +212,7 @@ and update UI tests and native compilation on Windows, Linux, and both Mac
 architectures. Version tags trigger the separate signed release pipeline. The
 workspace checks for updates automatically and shows **Review update** when one
 is available; users choose when to download, install, and restart.
+
+## Vulcan Plus
+
+Link the same Vulcan account in **Agents** and on each device. Upgrade and manage billing through **Account → Vulcan plan** on the website. Returning to the desktop refreshes usage. Credentials stay in memory for up to 24 hours. The subscription survives sign-out. Phone chat can share its task reservation with a paired desktop on the same account. Deploy the matching Vulcan app service first. See `vulcan-app/docs/subscriptions.md`.

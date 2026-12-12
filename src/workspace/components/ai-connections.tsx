@@ -35,7 +35,7 @@ export function AIConnections({
     const [copied, setCopied] = useState<AIProviderId | null>(null);
     const ref = useRef<HTMLDialogElement>(null),
         review = useRef<HTMLDialogElement>(null);
-    const [status, setStatus] = useState<{ paid: boolean; remaining: number } | null>(null);
+    const [status, setStatus] = useState<{ paid: boolean; remaining: number; recent: number } | null>(null);
     const [remote, setRemote] = useState(false),
         [job, setJob] = useState<Job | null>(null);
     const [busy, setBusy] = useState(false),
@@ -50,10 +50,14 @@ export function AIConnections({
         else review.current?.close();
     }, [job]);
     useEffect(() => {
-        if (!locked)
+        if (locked) return;
+        const refresh = () =>
             void call('status')
                 .then(setStatus)
                 .catch(() => setStatus(null));
+        refresh();
+        window.addEventListener('focus', refresh);
+        return () => window.removeEventListener('focus', refresh);
     }, [locked, open]);
     useEffect(() => {
         if (!remote || locked || !status || job || !ai.connection) return;
@@ -174,7 +178,11 @@ export function AIConnections({
                     {status ? (
                         <>
                             <section>
-                                <span>{status.paid ? 'Vulcan subscriber' : status.remaining + ' of 50 free robot tasks left'}</span>
+                                <span>
+                                    {status.paid
+                                        ? 'Vulcan Plus · ' + status.recent + ' tasks in 30 days'
+                                        : status.remaining + ' of 50 free robot tasks left'}
+                                </span>
                                 <button disabled={locked} onClick={() => void link('logout')}>
                                     Sign out
                                 </button>
@@ -192,7 +200,9 @@ export function AIConnections({
                                 Allow web and phone requests
                             </label>
                             <p>Review each request here before it runs. The conversation and reply pass through Vulcan.</p>
-                            {!status.paid && <button onClick={() => void openUrl(site + '/account/subscriptions')}>View plans</button>}
+                            <button onClick={() => void openUrl(site + '/account/subscriptions')}>
+                                {status.paid ? 'Manage subscription' : 'Upgrade to Plus'}
+                            </button>
                         </>
                     ) : (
                         <>

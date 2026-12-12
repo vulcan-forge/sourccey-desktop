@@ -2,6 +2,10 @@ mod account;
 mod codex;
 mod subscription;
 pub(super) use account::claim;
+pub(super) async fn delegated(id: &str) -> Result<(), Error> {
+    let token = account::session().await;
+    account::post("delegate", &token, json!({"id":id})).await.map(|_| ())
+}
 pub(super) async fn external_task<F>(operation: F) -> Result<Value, Error>
 where
     F: std::future::Future<Output = Result<Value, Error>>,
@@ -185,7 +189,7 @@ async fn turn(
                 "Link Vulcan to use robot tools, or turn tools off for chat.",
             ));
         }
-        let r = account::post("begin", &token, json!({"tools":true})).await?;
+        let r = account::post("begin", &token, json!({"tools":true,"remote":remote})).await?;
         if r["tools"] != true {
             return Err(fail(StatusCode::PAYMENT_REQUIRED,"All 50 free robot tasks are in use or complete. Subscribe to Vulcan or turn tools off for chat."));
         }
