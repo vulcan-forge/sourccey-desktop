@@ -4,7 +4,9 @@ mod subscription;
 pub(super) use account::claim;
 pub(super) async fn delegated(id: &str) -> Result<(), Error> {
     let token = account::session().await;
-    account::post("delegate", &token, json!({"id":id})).await.map(|_| ())
+    account::post("delegate", &token, json!({"id":id}))
+        .await
+        .map(|_| ())
 }
 pub(super) async fn external_task<F>(operation: F) -> Result<Value, Error>
 where
@@ -113,8 +115,20 @@ async fn action(
         ));
     }
     match op.as_str() {
-        "link" | "logout" | "poll" | "status" | "reply" => {
+        "start" | "complete" | "link" | "logout" | "poll" | "status" | "reply" => {
             return account::device(&op, &body, &active.providers).await
+        }
+        "discover" => {
+            // Probe only the two official clients, never read their credentials.
+            let (codex, claude) = tokio::join!(codex::check(), subscription::check());
+            for (id, ok) in [("codex", codex.is_ok()), ("claude", claude.is_ok())] {
+                if ok && !active.providers.iter().any(|p| p == id) {
+                    active.providers.push(id.into());
+                }
+            }
+            if active.selected.is_empty() {
+                active.selected = active.providers.first().cloned().unwrap_or_default();
+            }
         }
         "connect" | "refresh" => {
             match provider {
@@ -189,7 +203,12 @@ async fn turn(
                 "Link Vulcan to use robot tools, or turn tools off for chat.",
             ));
         }
-        let r = account::post("begin", &token, json!({"tools":true,"remote":remote})).await?;
+        let r = account::post(
+            "begin",
+            &token,
+            json!({"tools":true,"remote":remote,"requestId":body["requestId"]}),
+        )
+        .await?;
         if r["tools"] != true {
             return Err(fail(StatusCode::PAYMENT_REQUIRED,"All 50 free robot tasks are in use or complete. Subscribe to Vulcan or turn tools off for chat."));
         }

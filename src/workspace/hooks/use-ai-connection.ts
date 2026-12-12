@@ -32,7 +32,26 @@ export function useAIConnection() {
     useEffect(() => {
         let live = true;
         const loadedRevision = revision.current;
-        void call('connection')
+        // Save only the explicitly chosen provider IDs. Every launch checks
+        // their current official CLI login before advertising availability.
+        async function restore() {
+            let current = await call('connection');
+            if (current.connected || !live) return current;
+            const saved = localStorage.getItem('vulcan.desktop.agents');
+            if (saved === null) return call('discover');
+            for (const provider of saved.split(',')) {
+                if (!live || loadedRevision !== revision.current) break;
+                if (provider === 'codex' || provider === 'claude') {
+                    try {
+                        current = await call('connect', { provider });
+                    } catch {
+                        /* CLI unavailable */
+                    }
+                }
+            }
+            return current;
+        }
+        void restore()
             .then((data) => {
                 if (live && loadedRevision === revision.current) setConnection(data.connected ? data : null);
             })
@@ -42,6 +61,11 @@ export function useAIConnection() {
             invalidate();
         };
     }, [call, invalidate]);
+    const remember = (data: AIConnection) => {
+        const ids = (data.connections || []).map((c) => c.provider).filter((id) => id !== data.provider);
+        if (data.connected) ids.push(data.provider);
+        localStorage.setItem('vulcan.desktop.agents', ids.join(','));
+    };
     const connectProvider = async (provider: AIProviderId) => {
         revision.current++;
         setBusy(true);
@@ -49,6 +73,7 @@ export function useAIConnection() {
         try {
             const data = await call('connect', { provider });
             if (!data.connected) throw new Error('The provider did not confirm a connection.');
+            remember(data);
             setConnection(data);
             return data as AIConnection;
         } catch (error) {
@@ -64,6 +89,7 @@ export function useAIConnection() {
         setError('');
         try {
             const data = await call('disconnect', { provider });
+            remember(data);
             setConnection(data.connected ? data : null);
             invalidate();
             setPending(false);
@@ -78,7 +104,9 @@ export function useAIConnection() {
         setBusy(true);
         setError('');
         try {
-            setConnection(await call('default', selection));
+            const data = await call('default', selection);
+            remember(data);
+            setConnection(data);
             return true;
         } catch (error) {
             setError(error instanceof Error ? error.message : 'Could not save default.');
@@ -108,6 +136,7 @@ export function useAIConnection() {
         setError('');
         try {
             const data = await call('refresh', { provider });
+            remember(data);
             setConnection(data);
             return true;
         } catch (e) {
@@ -161,6 +190,7 @@ export function useAIConnection() {
         const response = await workspaceFetch('/api/ai/connection');
         if (response.ok) {
             const data = await response.json();
+            remember(data);
             setConnection(data.connected ? data : null);
         }
     };

@@ -64,11 +64,10 @@ with `codex login` using ChatGPT or `claude auth login`. The executable must be
 available to the desktop app. Each client uses its signed-in default model.
 Chat works without linking Vulcan when robot tools are off.
 
-For robot access, generate a one-time code at the Vulcan website under
-`/account/vulcan` and enter it in **Agents**. The allowance is one robot
+For robot access, select **Sign in with Vulcan** in **Agents**, check the matching code and approve on the website. The allowance is one robot
 and 50 successful robot tasks per Vulcan account across all clients.
 Additional robots or tasks require an active subscription. Access is checked
-online. Link again after restarting the desktop or after 24 hours.
+online. The system credential manager restores your session after restarting. Linux requires an unlocked Secret Service keyring.
 
 Web and phone requests are opt-in. Link the same account on each device, enable
 remote chat in **Agents**, then review the conversation and approve or decline
@@ -215,4 +214,4 @@ is available; users choose when to download, install, and restart.
 
 ## Vulcan Plus
 
-Link the same Vulcan account in **Agents** and on each device. Upgrade and manage billing through **Account → Vulcan plan** on the website. Returning to the desktop refreshes usage. Credentials stay in memory for up to 24 hours. The subscription survives sign-out. Phone chat can share its task reservation with a paired desktop on the same account. Deploy the matching Vulcan app service first. See `vulcan-app/docs/subscriptions.md`.
+Link the same Vulcan account in **Agents** and on each device. Upgrade and manage billing through **Account → Vulcan plan** on the website. Returning to the desktop refreshes usage. Sessions expire after 90 days of inactivity or when revoked under **Account → Devices**. The app checks official CLI login status on startup. Only provider names and the per-device sharing preference are saved in the webview. The subscription survives sign-out. Phone chat can share its task reservation with a paired desktop on the same account. Deploy the matching Vulcan app service first. See `vulcan-app/docs/subscriptions.md`.

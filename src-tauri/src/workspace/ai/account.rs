@@ -1,7 +1,60 @@
 use super::*;
-static SESSION: Mutex<String> = Mutex::const_new(String::new());
+const ORIGIN: &str = match option_env!("VULCAN_APP_ORIGIN") {
+    Some(url) => url,
+    None => "https://app.vulcanrobotics.ai",
+};
+// Never hand a bearer to the webview. Scope entries by the service origin.
+static SESSION: Mutex<Option<String>> = Mutex::const_new(None);
+fn valid(s: &str) -> bool {
+    s.len() == 64 && s.bytes().all(|c| c.is_ascii_hexdigit())
+}
+fn locked() -> Error {
+    fail(
+        StatusCode::SERVICE_UNAVAILABLE,
+        "Unlock your system keyring, then try again.",
+    )
+}
+async fn vault(change: Option<String>) -> Result<String, Error> {
+    tokio::task::spawn_blocking(move || {
+        let entry =
+            keyring::Entry::new("ai.vulcanrobotics.desktop", ORIGIN).map_err(|_| locked())?;
+        if let Some(value) = change {
+            if value.is_empty() {
+                match entry.delete_credential() {
+                    Ok(()) | Err(keyring::Error::NoEntry) => {}
+                    Err(_) => return Err(locked()),
+                }
+            } else {
+                entry.set_password(&value).map_err(|_| locked())?
+            }
+            return Ok(value);
+        }
+        match entry.get_password() {
+            Ok(value) if valid(&value) => Ok(value),
+            Ok(_) | Err(keyring::Error::NoEntry) => Ok(String::new()),
+            Err(_) => Err(locked()),
+        }
+    })
+    .await
+    .map_err(|_| locked())?
+}
+async fn restore() -> Result<String, Error> {
+    let mut state = SESSION.lock().await;
+    if state.is_none() {
+        *state = Some(vault(None).await?)
+    }
+    Ok(state.clone().unwrap_or_default())
+}
 pub(super) async fn session() -> String {
-    SESSION.lock().await.clone()
+    restore().await.unwrap_or_default()
+}
+async fn forget(token: &str) -> Result<(), Error> {
+    let mut state = SESSION.lock().await;
+    if state.as_deref() == Some(token) {
+        *state = Some(String::new());
+        vault(Some(String::new())).await?;
+    }
+    Ok(())
 }
 fn offline() -> Error {
     fail(
@@ -10,7 +63,11 @@ fn offline() -> Error {
     )
 }
 pub(super) async fn post(action: &str, token: &str, body: Value) -> Result<Value, Error> {
-    let origin = option_env!("VULCAN_APP_ORIGIN").unwrap_or("https://app.vulcanrobotics.ai");
+    let group = if matches!(action, "poll" | "check" | "reply") {
+        "v1/ai"
+    } else {
+        "access"
+    };
     let client = reqwest::Client::builder()
         .https_only(true)
         .redirect(reqwest::redirect::Policy::none())
@@ -18,7 +75,7 @@ pub(super) async fn post(action: &str, token: &str, body: Value) -> Result<Value
         .build()
         .map_err(|_| offline())?;
     let mut req = client
-        .post(format!("{origin}/api/access/{action}"))
+        .post(format!("{ORIGIN}/api/{group}/{action}"))
         .json(&body);
     if !token.is_empty() {
         req = req.bearer_auth(token);
@@ -38,15 +95,47 @@ pub(super) async fn post(action: &str, token: &str, body: Value) -> Result<Value
     }
 }
 pub(super) async fn device(op: &str, body: &Value, agents: &[String]) -> ApiResult {
-    let token = session().await;
-    if op == "link" {
-        let linked = post("link", "", json!({"code":body["code"],"desktop":true})).await?;
-        *SESSION.lock().await = linked["token"].as_str().ok_or_else(offline)?.to_string();
+    let token = restore().await?;
+    static PENDING: Mutex<String> = Mutex::const_new(String::new());
+    if op == "start" {
+        let started = post("start", "", json!({"desktop":true})).await?;
+        *PENDING.lock().await = started["secret"].as_str().ok_or_else(offline)?.into();
+        return Ok(Json(
+            json!({"challenge":started["challenge"],"platform":"desktop"}),
+        ));
+    }
+    if matches!(op, "link" | "complete") {
+        let secret = PENDING.lock().await.clone();
+        let linked = post(
+            op,
+            "",
+            json!({"code":body["code"],"desktop":true,"secret":secret}),
+        )
+        .await?;
+        if linked["waiting"] == true {
+            return Ok(Json(json!({"waiting":true})));
+        }
+        PENDING.lock().await.clear();
+        let new = linked["token"]
+            .as_str()
+            .filter(|s| valid(s))
+            .ok_or_else(offline)?
+            .to_string();
+        if let Err(err) = vault(Some(new.clone())).await {
+            let _ = post("logout", &new, json!({})).await;
+            return Err(err);
+        }
+        *SESSION.lock().await = Some(new);
+        if !token.is_empty() {
+            let _ = post("logout", &token, json!({})).await;
+        }
         return Ok(Json(json!({"linked":true})));
     }
     if op == "logout" {
-        SESSION.lock().await.clear();
+        PENDING.lock().await.clear();
+        let deleted = forget(&token).await;
         let _ = post(op, &token, json!({})).await;
+        deleted?;
         return Ok(Json(json!({"ok":true})));
     }
     if token.is_empty() {
@@ -57,7 +146,11 @@ pub(super) async fn device(op: &str, body: &Value, agents: &[String]) -> ApiResu
         "reply" => json!({"id":body["id"],"message":body["message"]}),
         _ => json!({}),
     };
-    post(op, &token, payload).await.map(Json)
+    let result = post(op, &token, payload).await;
+    if matches!(&result, Err((StatusCode::UNAUTHORIZED, _))) {
+        forget(&token).await?
+    }
+    result.map(Json)
 }
 pub(in crate::workspace) async fn claim(id: &str) -> Result<(), String> {
     let token = session().await;

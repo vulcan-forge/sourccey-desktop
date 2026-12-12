@@ -1,5 +1,6 @@
 'use client';
 import { useState, useRef, useEffect } from 'react';
+import { DeviceSignIn } from './device-sign-in';
 import { ArrowUpRight, Check, Copy, Terminal } from 'lucide-react';
 import { openUrl } from '@tauri-apps/plugin-opener';
 import { aiProviders, type AIConnection, type AIProviderId } from '@/workspace/lib/ai';
@@ -35,7 +36,7 @@ export function AIConnections({
     const [copied, setCopied] = useState<AIProviderId | null>(null);
     const ref = useRef<HTMLDialogElement>(null),
         review = useRef<HTMLDialogElement>(null);
-    const [status, setStatus] = useState<{ paid: boolean; remaining: number; recent: number } | null>(null);
+    const [status, setStatus] = useState<{ paid: boolean; remaining: number; recent: number; device: string } | null>(null);
     const [remote, setRemote] = useState(false),
         [job, setJob] = useState<Job | null>(null);
     const [busy, setBusy] = useState(false),
@@ -53,8 +54,14 @@ export function AIConnections({
         if (locked) return;
         const refresh = () =>
             void call('status')
-                .then(setStatus)
-                .catch(() => setStatus(null));
+                .then((data) => {
+                    setStatus(data);
+                    setRemote(Boolean(data.device) && localStorage.getItem('vulcan.desktop.share') === data.device);
+                })
+                .catch((e) => {
+                    setStatus(null);
+                    if (String(e).includes('keyring')) setError(String(e));
+                });
         refresh();
         window.addEventListener('focus', refresh);
         return () => window.removeEventListener('focus', refresh);
@@ -78,7 +85,7 @@ export function AIConnections({
             } catch (e) {
                 if (live) {
                     setError(String(e));
-                    setRemote(false);
+                    timer = setTimeout(poll, 10000);
                 }
             }
         }
@@ -111,6 +118,8 @@ export function AIConnections({
         setRemote(false);
         try {
             await call(action, { code });
+            localStorage.removeItem('vulcan.desktop.share');
+            setStatus(null);
         } catch (e) {
             setError(String(e));
         } finally {
@@ -193,6 +202,8 @@ export function AIConnections({
                                     type="checkbox"
                                     checked={remote}
                                     onChange={(e) => {
+                                        if (e.target.checked) localStorage.setItem('vulcan.desktop.share', status.device);
+                                        else localStorage.removeItem('vulcan.desktop.share');
                                         setRemote(e.target.checked);
                                         if (!e.target.checked) void call('poll', { enabled: false }).catch(() => {});
                                     }}
@@ -207,6 +218,19 @@ export function AIConnections({
                     ) : (
                         <>
                             <p>Link your account for read-only robot tools and remote chat. Your first robot and 50 tasks are free.</p>
+                            {open && (
+                                <DeviceSignIn
+                                    site={site}
+                                    visit={openUrl}
+                                    begin={() => call('start')}
+                                    complete={async () => (await call('complete')).linked === true}
+                                    done={() => {
+                                        void call('status')
+                                            .then(setStatus)
+                                            .catch((e) => setError(String(e)));
+                                    }}
+                                />
+                            )}
                             <button className="agent-link" onClick={() => void openUrl(site + '/account/vulcan')}>
                                 Get a one-time code <ArrowUpRight size={15} />
                             </button>
