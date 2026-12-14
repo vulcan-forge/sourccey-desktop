@@ -63,6 +63,7 @@ Open **Agents** and connect the current Codex CLI or Claude Code after signing i
 with `codex login` using ChatGPT or `claude auth login`. The executable must be
 available to the desktop app. Each client uses its signed-in default model.
 Chat works without linking Vulcan when robot tools are off.
+Teleoperator uses a separate OpenAI API connection.
 
 For robot access, select **Sign in with Vulcan** in **Agents**, check the matching code and approve on the website. The allowance is one robot
 and 50 successful robot tasks per Vulcan account across all clients.
@@ -80,7 +81,7 @@ and website access services before testing linked devices.
 **Discover robots** scans the desktop LAN using the existing Sourccey discovery
 protocol and combines observations with paired bridges. No LeRobot installation
 is needed for discovery. The robot drawer follows the Inkling 2 Mini workspace pattern in Vulcan colors:
-**Drive** and **Status** are the main views. A separate, collapsed **Packages**
+**Drive**, **Status** and **Teleoperator** are the main views. A separate, collapsed **Packages**
 section contains LeRobot, with teleop, replay, and AI policy controls shown only
 when that package is installed. Camera previews, LiDAR, all reported joint/base
 state, sensor payloads, and separate Actions/Events histories work without LeRobot.
@@ -102,6 +103,36 @@ then hold a direction; release/blur stops that movement while keeping robot acti
 enabled. Stop disarms actions, requiring explicit re-enabling on the robot. Control
 owned by another source remains view-only. Legacy protocol 0 remains
 observable. A Stop action remains available when observations go stale.
+
+### Camera teleoperation
+
+Connect a desktop LAN robot and open **Robots → Teleoperator**. Enter an OpenAI API
+key with access to `gpt-6.3-astra`. The native process verifies the model and holds
+the key in memory until **Disconnect AI** or app exit. Chat settings stay unchanged.
+
+1. Select a front-facing computer camera and choose **Preview**. Frame one person
+   with both hands and the torso visible. Preview is local and mirrored.
+2. Edit **Wheel gestures** or clear the field for arms only. Enable **Record locally**
+   before starting to save the operator's image, observations and commands.
+3. Choose **Start teleoperator**. While running, the app sends unmirrored snapshots
+   and gesture instructions to OpenAI with `store: false`. API charges apply.
+   Hold each pose until a prediction arrives. The model selects one step per
+   prediction. Each arm step changes shoulder lift, elbow flex or gripper by one
+   normalized unit. Wheel commands use speed 0.1 for 150 ms.
+4. **Stop teleoperator** ends the session. **Stop robot** also sends the host stop.
+   Losing focus, closing the panel, stale feedback or camera loss disarms control.
+   Sessions end after five minutes. Keep the robot clear of people and obstacles
+   and keep the hardware stop accessible. Gesture recognition can make mistakes.
+
+Recording needs the optional LeRobot package. Each session produces a local
+LeRobot v3 episode under `~/.cache/huggingface/lerobot/vulcan-studio/camera-*`.
+The target rate is 4 Hz. `elapsed_seconds` records actual sample times. The
+action vector uses sent targets with stationary base values and observed joint
+positions on hold frames. It describes commands, not measured outcomes.
+The app buffers samples in memory and finalizes on stop or normal exit.
+Force-quitting can lose unfinished data. No dataset is published to the Hub.
+
+### LeRobot operations
 
 The optional LeRobot package unlocks calibrated leader-arm teleop, dataset episode
 replay, and bounded AI policy inference. Both the UI and Rust runtime enforce the

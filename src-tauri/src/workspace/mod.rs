@@ -1,4 +1,6 @@
 mod ai;
+mod astra;
+mod camera_teleop;
 mod app_tools;
 mod harness;
 pub mod execution;
@@ -218,6 +220,13 @@ pub async fn workspace_request(
     action: String,
     body: Option<Value>,
 ) -> Result<Value, String> {
+    if area == "camera" {
+        let data = camera_teleop::native(&state.robot_token, &action, &body.unwrap_or(Value::Null)).await;
+        return Ok(match data {
+            Ok(value) => json!({"ok":true,"data":value}),
+            Err(error) => json!({"ok":false,"data":{"error":error}}),
+        });
+    }
     let (method, path) = request_route(&area, &action, body.as_ref())?;
     let mut request = state
         .client

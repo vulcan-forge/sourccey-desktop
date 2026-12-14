@@ -6,7 +6,7 @@ export const desktopInfo = () => invoke<WorkspaceInfo>("workspace_info");
 /** The static Tauri bundle has no Next API server. All credentials go through native IPC. */
 export async function workspaceFetch(input: string, init?: RequestInit): Promise<Response> {
   if (!isTauri()) return fetch(input, init);
-  const match = /^\/api\/(ai|robots)\/([a-z]+)$/.exec(input);
+  const match = /^\/api\/(ai|robots|camera)\/([a-z]+)$/.exec(input);
   if (!match) throw new Error("Unknown workspace request.");
   init?.signal?.throwIfAborted();
   const operation = invoke<{ ok: boolean; data: unknown }>("workspace_request", {

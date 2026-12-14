@@ -41,7 +41,7 @@ impl Drop for PackageMaintenance {
 /// Serializes runtime maintenance with controller starts. Stop remains available.
 pub fn package_maintenance() -> Result<PackageMaintenance, String> {
     let _guard = OPERATION.try_lock().map_err(|_| "A robot command is in progress. Try again.")?;
-    if history().values().any(|h| h.active.is_some()) {
+    if super::camera_teleop::blocks_maintenance() || history().values().any(|h| h.active.is_some()) {
         return Err("Stop active robot operations before changing installed packages or models.".into());
     }
     if PACKAGE_MAINTENANCE.swap(true, std::sync::atomic::Ordering::SeqCst) {
@@ -70,6 +70,7 @@ pub fn initialize(handle: AppHandle) {
         let mut timer = tokio::time::interval(std::time::Duration::from_millis(500));
         loop {
             timer.tick().await;
+            super::camera_teleop::watchdog().await;
             let data = super::robot_io::request(&monitor, "status", json!({})).await;
             let connections = data
                 .as_ref()
@@ -174,7 +175,7 @@ pub fn initialize(handle: AppHandle) {
         });
     }
 }
-fn record(id: &str, operation: &str, status: &str, detail: Value, action: bool) {
+pub(super) fn record(id: &str, operation: &str, status: &str, detail: Value, action: bool) {
     let entry = json!({"id":uuid::Uuid::new_v4().to_string(),"at":chrono::Utc::now().timestamp_millis(),"operation":operation,"status":status,"detail":detail});
     let mut all = history();
     let h = all.entry(id.into()).or_default();
@@ -362,7 +363,7 @@ pub(super) fn validate_schema(schema: &Value, args: &Value) -> Result<(), String
     }
     Ok(())
 }
-fn target(robot: &Value) -> Result<(&str, &str), String> {
+pub(super) fn target(robot: &Value) -> Result<(&str, &str), String> {
     let id = robot["id"].as_str().ok_or("Unknown robot")?;
     if robot["bridgeId"] != "desktop-lan" {
         return Err("This bridge does not advertise a desktop execution transport.".into());
@@ -378,7 +379,16 @@ fn target(robot: &Value) -> Result<(&str, &str), String> {
     }
     Ok((id, ip))
 }
-async fn live(robot: &Value) -> Result<Value, String> {
+pub(super) async fn camera_guard(id:&str) -> Result<tokio::sync::MutexGuard<'static, ()>,String> {
+    let guard=OPERATION.lock().await;
+    if PACKAGE_MAINTENANCE.load(std::sync::atomic::Ordering::SeqCst)
+        || LocalSetupService::desktop_setup_progress().running
+        || history().get(id).is_some_and(|h|h.active.is_some()) {
+        return Err("Finish package maintenance or the current robot operation first.".into());
+    }
+    Ok(guard)
+}
+pub(super) async fn live(robot: &Value) -> Result<Value, String> {
     let (id, ip) = target(robot)?;
     if !history().get(id).is_some_and(|h| h.connected) {
         return Err("Connect this robot first".into());
@@ -502,6 +512,7 @@ async fn execute_inner(robot: &Value, name: &str, args: &Value) -> Result<Value,
         return super::robot_io::request(&app,"control",json!({"ipAddress":ip,"control":{"operation":"release","controllerId":args["controller_id"],"sequence":args["sequence"]}})).await;
     }
     if matches!(name, "stop_robot" | "disconnect_robot") {
+        super::camera_teleop::stop(id,"Robot stopped.").await;
         let mut errors = vec![];
         if let Err(error) = stop_lerobot(&app, id).await {
             errors.push(error);
@@ -576,6 +587,9 @@ async fn execute_inner(robot: &Value, name: &str, args: &Value) -> Result<Value,
         return Err("The robot host must advertise protocol 1 command expiry and stop support before LeRobot execution.".into());
     }
     let _operation = OPERATION.lock().await;
+    if super::camera_teleop::occupied(id).await {
+        return Err("Stop Teleoperator before using another controller.".into());
+    }
     if PACKAGE_MAINTENANCE.load(std::sync::atomic::Ordering::SeqCst)
         || LocalSetupService::desktop_setup_progress().running {
         return Err("Wait for package maintenance to finish before starting robot commands.".into());
@@ -815,6 +829,7 @@ mod tests {
 }
 
 pub async fn shutdown() {
+    super::camera_teleop::disarm_on_exit().await;
     let ids: Vec<String> = history()
         .iter()
         .filter(|(_, h)| h.active.is_some())
@@ -825,4 +840,5 @@ pub async fn shutdown() {
             let _ = stop_lerobot(&app, &id).await;
         }
     }
+    super::camera_teleop::wait_for_export().await;
 }

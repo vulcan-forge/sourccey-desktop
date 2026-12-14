@@ -76,11 +76,14 @@ fn now() -> u64 {
         .as_secs()
 }
 fn cleanup(s: &mut Store) {
-    s.workspaces.retain(|_, w| w.created.elapsed() < TTL);
+    cleanup_at(s, Instant::now())
+}
+fn cleanup_at(s: &mut Store, now: Instant) {
+    s.workspaces.retain(|_, w| now.duration_since(w.created) < TTL);
     s.tokens
-        .retain(|_, a| a.created.elapsed() < TTL && s.workspaces.contains_key(&a.workspace));
+        .retain(|_, a| now.duration_since(a.created) < TTL && s.workspaces.contains_key(&a.workspace));
     s.pairings.retain(|_, p| {
-        p.created.elapsed() < Duration::from_secs(600) && s.workspaces.contains_key(&p.workspace)
+        now.duration_since(p.created) < Duration::from_secs(600) && s.workspaces.contains_key(&p.workspace)
     });
 }
 fn access(token: &str) -> Result<Access> {
@@ -236,6 +239,7 @@ pub async fn owner_tools() -> Value {
     ));
     definitions.extend(super::app_tools::tools());
     definitions.extend(super::harness::tools());
+    definitions.extend(super::camera_teleop::tools());
     json!(definitions)
 }
 // Only the desktop's internally-created workspace may operate native app services.
@@ -251,6 +255,11 @@ async fn tools_for_access(a:&Access)->Value {
     let mut definitions=if can_control(a){owner_tools().await}else{tools()};
     definitions.as_array_mut().unwrap().retain(|tool| !super::app_tools::is_tool(tool["name"].as_str().unwrap_or("")) && (native_workspace(a)||(!super::harness::is_tool(tool["name"].as_str().unwrap_or(""))&&tool["name"]!="get_slam_status")));
     if a.tool_budget.is_some(){definitions.as_array_mut().unwrap().retain(|t| AGENT_TOOLS.contains(&t["name"].as_str().unwrap_or("")));return definitions;}
+    if !native_workspace(a) {
+        definitions.as_array_mut().unwrap().retain(|t| !t["name"].as_str().unwrap_or("").ends_with("_camera_teleop"));
+    } else if !can_control(a) {
+        definitions.as_array_mut().unwrap().extend(super::camera_teleop::tools().into_iter().filter(|t|t["annotations"]["readOnlyHint"]==true));
+    }
     if native_workspace(a) {definitions.as_array_mut().unwrap().extend(super::app_tools::tools().into_iter().filter(|tool|can_control(a)||tool["annotations"]["readOnlyHint"]==true));}
     definitions
 }
@@ -316,6 +325,13 @@ async fn dispatch(a: &Access, name: &str, args: &Value, native_token: Option<&st
         }
         let robot = if let Some(id) = args["robot_id"].as_str() { Some(robot_for_access(a,id)?) } else { None };
         return super::harness::execute(&a.workspace,robot.as_ref(),name,args).await.map_err(|message|error(StatusCode::BAD_REQUEST,&message));
+    }
+    if matches!(name, "start_camera_teleop" | "stop_camera_teleop" | "get_camera_teleop") {
+        if !native_workspace(a) || (!can_control(a) && name != "get_camera_teleop") {
+            return Err(error(StatusCode::FORBIDDEN,"Camera control requires desktop tool access."));
+        }
+        let robot = robot_for_access(a,args["robot_id"].as_str().unwrap_or(""))?;
+        return super::camera_teleop::tool(&robot,name,args).await.map_err(|e|error(StatusCode::BAD_REQUEST,&e));
     }
     if super::app_tools::is_tool(name) {
         if !native_workspace(a) || (!can_control(a) && !super::app_tools::is_read(name)) {return Err(error(StatusCode::FORBIDDEN,"This application tool requires the native workspace and appropriate tool-control permission."));}
@@ -938,8 +954,16 @@ mod tests {
             .is_err());
         {
             let mut s = store();
-            s.workspaces.get_mut(&owner.workspace).unwrap().created =
-                Instant::now() - TTL - Duration::from_secs(1);
+            // Windows monotonic time can have less than a week of history.
+            // Advance only this test's workspace, leaving parallel tests alone.
+            let mut isolated = Store::default();
+            let workspace = s.workspaces.remove(&owner.workspace).unwrap();
+            isolated.workspaces.insert(owner.workspace.clone(), workspace);
+            for key in [hash(&root), hash(token)] {
+                isolated.tokens.insert(key.clone(), s.tokens.remove(&key).unwrap());
+            }
+            cleanup_at(&mut isolated, Instant::now() + TTL + Duration::from_secs(1));
+            assert!(isolated.workspaces.is_empty() && isolated.tokens.is_empty());
         }
         assert!(!browser_allowed(&root));
         assert!(access(token).is_err());
@@ -1073,6 +1097,12 @@ mod execution_tests {
         let Json(full)=agent_token(auth(owner_token),Json(json!({}))).await.unwrap();assert_eq!(full["scope"],"workspace:control");let full_token=full["token"].as_str().unwrap();let full_access=access(full_token).unwrap();assert!(full_access.control);assert!(!full_access.admin);assert!(owner(&auth(full_token)).is_err());
         let full_tools=tools_for_access(&full_access).await;assert!(full_tools.as_array().unwrap().iter().any(|t|t["name"]=="install_package"));assert!(full_tools.as_array().unwrap().iter().any(|t|t["name"]=="drive_robot"));
         let Json(read)=agent_token(auth(owner_token),Json(json!({"scope":"robots:read"}))).await.unwrap();let reader=access(read["token"].as_str().unwrap()).unwrap();let read_tools=tools_for_access(&reader).await;
+        assert!(read_tools.as_array().unwrap().iter().any(|t|t["name"]=="get_camera_teleop"));
+        for name in ["start_camera_teleop","stop_camera_teleop"] {
+            assert!(full_tools.as_array().unwrap().iter().any(|t|t["name"]==name));
+            assert!(!read_tools.as_array().unwrap().iter().any(|t|t["name"]==name));
+            assert_eq!(run_tool(&reader,name,&json!({"robot_id":"test"})).await.unwrap_err().0,StatusCode::FORBIDDEN);
+        }
         for name in ["install_package","desktop_update","drive_robot","release_robot"] {assert!(!read_tools.as_array().unwrap().iter().any(|t|t["name"]==name));}
         assert_eq!(run_tool(&reader,"install_package",&json!({"package_id":"lerobot","action":"install"})).await.unwrap_err().0,StatusCode::FORBIDDEN);
         let Json(other)=new_workspace().await.unwrap();let outsider=access(other["token"].as_str().unwrap()).unwrap();assert_eq!(run_tool(&outsider,"install_package",&json!({"package_id":"lerobot","action":"install"})).await.unwrap_err().0,StatusCode::FORBIDDEN);

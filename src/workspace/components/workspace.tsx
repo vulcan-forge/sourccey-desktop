@@ -84,6 +84,11 @@ export function Workspace() {
       setUpdatesOpen(false);
       setRobotConnectionsOpen(false);
       if (payload === "llms") setAiOpen(true);
+      if (payload !== "teleoperator" && payload !== "robots") setRightOpen(false);
+      if (payload === "teleoperator") {
+        setRightOpen(true);
+        window.dispatchEvent(new Event("vulcan-open-teleoperator"));
+      }
       if (payload === "robots") {
         setDiscover(true);
         setRightOpen(true);

@@ -1,5 +1,6 @@
 "use client";
 import { HarnessPanel } from "../harness/panel";
+import { Teleoperator } from "./teleoperator";
 import { RobotRequired } from "./robot-required";
 import { BackButton } from "./back-button";
 import Image from "next/image";
@@ -145,6 +146,11 @@ function ConnectedRobotDetails({ w, onPackages }: { w: Workspace; onPackages: ()
   const [section, setSection] = useState("drive"); const [statusTab, setStatusTab] = useState("observations");
   const [preview, setPreview] = useState(false); const [feed, setFeed] = useState("all"); const [arm,setArm] = useState("left");
   const { runtime, rightOpen, setRightOpen } = w;
+  useEffect(() => {
+    const open = () => setSection("teleoperator");
+    window.addEventListener("vulcan-open-teleoperator", open);
+    return () => window.removeEventListener("vulcan-open-teleoperator", open);
+  }, []);
 
   useEffect(()=>{
     if(!rightOpen)return;
@@ -200,7 +206,7 @@ function ConnectedRobotDetails({ w, onPackages }: { w: Workspace; onPackages: ()
         <div className="robot-link-status"><span><i className={runtime.fresh?"is-live":""}/>{runtime.fresh?"Connected":w.selected?"Waiting for observations":"No robot connected"}</span>{w.selected?<button onClick={w.disconnect}><Unplug size={14}/>Disconnect</button>:<button onClick={()=>{w.setDiscover(true);w.setRightOpen(false);}}>Discover robots<ArrowRight size={14}/></button>}</div>
         {runtime.error&&<p className="robot-error" role="alert">{runtime.error}</p>}
         {runtime.unavailable&&<p className="robot-note" role="status">Observation service is unavailable. Last received values are retained; movement is paused.</p>}
-        <div className="robot-workspace-tabs" role="tablist" aria-label="Robot workspace" onKeyDown={event=>navigateTabs(event,["drive","status"],section,setSection)}>{[["drive","Drive",Eye],["status","Status",Activity]].map(([id,name,Icon])=>{const TabIcon=Icon as typeof Eye;return <button key={id as string} role="tab" data-tab={id as string} tabIndex={section===id?0:-1} aria-selected={section===id} aria-controls={`robot-${id}-panel`} id={`robot-${id}-tab`} onClick={()=>setSection(id as string)}><TabIcon size={17}/>{name as string}</button>;})}</div>
+        <div className="robot-workspace-tabs" role="tablist" aria-label="Robot workspace" onKeyDown={event=>navigateTabs(event,["drive","status","teleoperator"],section,setSection)}>{[["drive","Drive",Eye],["status","Status",Activity],["teleoperator","Teleoperator",Camera]].map(([id,name,Icon])=>{const TabIcon=Icon as typeof Eye;return <button key={id as string} role="tab" data-tab={id as string} tabIndex={section===id?0:-1} aria-selected={section===id} aria-controls={`robot-${id}-panel`} id={`robot-${id}-tab`} onClick={()=>setSection(id as string)}><TabIcon size={17}/>{name as string}</button>;})}</div>
         {section==="drive"&&<section id="robot-drive-panel" role="tabpanel" aria-labelledby="robot-drive-tab">
           <div className="robot-driving-heading"><select aria-label="Driving camera" value={feed} onChange={e=>setFeed(e.target.value)}><option value="all">All feeds</option>{cameras.map(c=><option key={c.name} value={c.name}>{label(c.name)}</option>)}<option value="lidar">LiDAR</option></select><button className="robot-subtle" aria-pressed={preview} onClick={()=>setPreview(v=>!v)}>{preview?<Pause size={14}/>:<Play size={14}/>} {preview?"Pause":"Start view"}</button></div>
           {!preview?<div className="robot-driving-placeholder"><Camera size={30} strokeWidth={1}/><strong>Driver View</strong><p>Start for live cameras. Observations remain available in Status.</p></div>:!cameras.length&&!lidar?<div className="robot-driving-placeholder"><Camera size={28}/><p>No camera advertised in the latest observation.</p></div>:<div className="robot-camera-grid">{(feed==="all"||feed==="lidar")&&!!lidar&&<LidarView value={lidar} fresh={runtime.fresh}/>} {cameras.filter(c=>feed==="all"||c.name===feed).map(c=><CameraFeed key={`${w.selected}:${c.name}`} id={w.selected!} name={c.name} active={preview&&runtime.fresh&&c.imageAvailable}/>)}</div>}
@@ -211,6 +217,7 @@ function ConnectedRobotDetails({ w, onPackages }: { w: Workspace; onPackages: ()
             <details className="robot-servo-controls"><summary>Arm joints<ChevronDown size={14}/></summary><select aria-label="Arm side" value={arm} onChange={e=>setArm(e.target.value)}><option value="left">Left arm</option><option value="right">Right arm</option></select>{JOINTS.map(joint=><div className="robot-servo-row" key={joint}><span>{label(joint)}</span><strong>{number(connection?.observation?.state[`${arm}_${joint}.pos`])}</strong><button aria-label={`Decrease ${joint}`} disabled={!manual || !capabilities?.arms?.[arm]?.ready || capabilities?.joint_units!=="normalized" || connection?.observation?.state[`${arm}_${joint}.pos`]==null} onClick={()=>void runtime.run("step_robot_joint",{side:arm,joint,delta:-1})}><Minus size={15}/></button><button aria-label={`Increase ${joint}`} disabled={!manual || !capabilities?.arms?.[arm]?.ready || capabilities?.joint_units!=="normalized" || connection?.observation?.state[`${arm}_${joint}.pos`]==null} onClick={()=>void runtime.run("step_robot_joint",{side:arm,joint,delta:1})}><Plus size={15}/></button></div>)}</details>
           </section>
         </section>}
+        {section==="teleoperator"&&w.selected&&<Teleoperator id={w.selected} available={available && runtime.snapshot?.robotId===w.selected} connection={connection} installed={!!runtime.snapshot?.lerobotInstalled}/>}
         {section==="status"&&<section id="robot-status-panel" role="tabpanel" aria-labelledby="robot-status-tab">
           <div className="robot-status-summary"><div><Radio size={15}/><span>Protocol<strong>{connection?.protocolVersion??"—"}</strong></span></div><div><Camera size={15}/><span>Cameras<strong>{cameras.length} reported</strong></span></div><div><Activity size={15}/><span>Observations<strong>{connection?.observationsReceived??0}</strong></span></div><div><Gauge size={15}/><span>Control<strong>{runtime.fresh&&connection?.commandsEnabled?"Manual ready":"Observe only"}</strong></span></div></div>
           <div className="robot-state-tabs" role="tablist" aria-label="Robot telemetry" onKeyDown={event=>navigateTabs(event,["observations","actions","events"],statusTab,setStatusTab)}>{["observations","actions","events"].map(tab=><button key={tab} role="tab" data-tab={tab} tabIndex={statusTab===tab?0:-1} aria-selected={statusTab===tab} id={`robot-${tab}-tab`} aria-controls={`robot-${tab}-content`} onClick={()=>setStatusTab(tab)}>{label(tab)}</button>)}</div>

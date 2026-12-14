@@ -29,7 +29,7 @@ pub fn tools() -> Vec<Value> {
     schema("set_ai_default","Choose a connected provider and available model as the default for new conversations.",json!({"provider":{"type":"string","maxLength":40},"model":{"type":"string","maxLength":200}}),&["provider","model"],false),
     schema("refresh_ai_models","Refresh a connected provider's validated catalog without generating text.",json!({"provider":{"type":"string","maxLength":40}}),&["provider"],false),
     schema("disconnect_ai_provider","Disconnect a model provider from this app session. Does not revoke a vendor subscription.",json!({"provider":{"type":"string","maxLength":40}}),&["provider"],false),
-    schema("open_workspace_panel","Open LLM connections, Robots, Settings, Packages or Updates on the desktop. Use LLM connections when a customer needs to enter a provider key; never request stored secrets.",json!({"panel":{"type":"string","enum":["llms","robots","settings","packages","updates"]}}),&["panel"],false),
+    schema("open_workspace_panel","Open Agents, Robots, Teleoperator, Settings, Packages or Updates. Teleoperator opens camera setup for the selected robot without starting video or motion. Never request secrets.",json!({"panel":{"type":"string","enum":["llms","robots","teleoperator","settings","packages","updates"]}}),&["panel"],false),
     schema("desktop_update","Check or download a signed desktop update, or explicitly install and restart. Install requires a verified download and no active robot operations; it closes this app session. Polling downloads is reflected in the Updates panel.",json!({"action":{"type":"string","enum":["check","download","install"]}}),&["action"],false),
 ]
 }

@@ -25,9 +25,8 @@ manual robot control do not require LeRobot.
 Native app tools include package catalog/progress, LeRobot installation/repair/
 removal, reviewed model previews and downloads, cancellation/retry/removal, SLAM
 connection and map APIs, model connection inspection/default/refresh/disconnect,
-installed local model connection, opening app panels, and signed desktop update
-check/download/install. LLM connections currently accept installed local Ollama
-models only; hosted and subscription providers are disabled. Tools never retrieve
+opening app panels, and signed desktop update check/download/install.
+The built-in Codex and Claude Code sessions have a narrower read-only tool list. Tools never retrieve
 stored credentials. Package/AI/update operations require the
 actual native workspace, not a separately created bridge workspace.
 
@@ -36,6 +35,37 @@ its fixed API allowlist covers map context, evidence, objects, rooms and movemen
 proposals. A proposal is not actuation. No generic shell, filesystem or arbitrary
 URL tool is exposed. Native installers and signed updates retain the UI's guards.
 Update installation restarts the app; an installation request is not completion.
+
+### Teleoperator
+
+Use an authorized external MCP client for camera control. The desktop's built-in
+chat tools do not include camera control. Robot calls follow the existing account
+and metering checks. The local Stop buttons remain available independently.
+
+For a hardware-free check, run `uv run scripts/test/test-teleop-slam.py --watch`
+from the desktop checkout with the sibling `sourccey-slam` release binary built.
+The test uses scripted movement and simulated LiDAR. It makes no Astra calls.
+
+Use `open_workspace_panel` with `{"panel":"teleoperator"}` after connecting and
+selecting a desktop LAN robot. The panel opens with camera capture off. The
+operator connects GPT-6.3 Astra, previews a camera, chooses wheel gestures and
+optional recording, then selects and confirms **Allow agent start**. Keep the
+app in focus. A fresh local grant is required for each session.
+
+The following tools take `{"robot_id":"<connected LAN robot id>"}`.
+
+| Tool | Access | Effect |
+| --- | --- | --- |
+| `get_camera_teleop` | Read | Returns model, connection, awaitingAgent, recording choice, running state, last action, frame count and save status. |
+| `start_camera_teleop` | Control | Consumes the local grant and starts inference on new camera frames. |
+| `stop_camera_teleop` | Control | Disarms, cancels pending predictions and starts local export when recording. Poll until saving is false. |
+
+The desktop uses only `gpt-6.3-astra` for camera predictions. An agent can
+coordinate a session without receiving its images or providing an API key.
+Use `stop_robot` for a host stop. See [camera teleoperation](../README.md#camera-teleoperation)
+for movement limits, data handling and recording.
+
+### Robot-mounted cameras
 
 Camera requests return MCP image content or provider-native image parts. Only the
 selected local model receives requested frames. Nonvision local models receive an

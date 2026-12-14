@@ -17,14 +17,14 @@ const server = createServer(async (request, response) => {
 });
 await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
 const executablePath = process.env.CHROME_PATH || chromium.executablePath();
-const browser = await chromium.launch({ ...(existsSync(executablePath) ? { executablePath } : { channel: process.platform === 'win32' ? 'msedge' : 'chrome' }), headless: true });
+const browser = await chromium.launch({ ...(existsSync(executablePath) ? { executablePath } : { channel: process.platform === 'win32' ? 'msedge' : 'chrome' }), headless: true, args:['--use-fake-device-for-media-stream','--use-fake-ui-for-media-stream'] });
 const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
 page.setDefaultTimeout(10000);
 const errors = [];
 page.on('pageerror', e => errors.push(e.message));
 await page.addInitScript(({ frame }) => {
   const state = window.__workspaceTest = { calls: [], updateFailure: 'check', connected: false, installed: false, installAttempts: 0, hasRobot: false, stale: false, active: null, actions: [], events: [], download: {running:false,status:"",downloadedBytes:0,totalBytes:0}, packageModels: [], slamConnected:false, visuals:[] };
-  const connection = () => ({ connected: true, provider: 'local', model: 'local-test', connections: [{ provider: 'local', model: 'local-test', models: [{ id: 'local-test', name: 'Local test model' }] }], tools: [] });
+  const connection = () => ({ connected: true, provider: 'codex', model: 'codex-test', connections: [{ provider: 'codex', model: 'codex-test', models: [{ id: 'codex-test', name: 'Test Codex' }] }], tools: [] });
   window.isTauri = true;
   window.__TAURI_INTERNALS__ = {
     transformCallback: () => 1, unregisterCallback: () => {},
@@ -38,6 +38,14 @@ await page.addInitScript(({ frame }) => {
       }
       if (command === 'workspace_info') return { origin: 'http://127.0.0.1:9999', endpoint: 'ws://127.0.0.1:9999/ws', socketEndpoint: 'ws://127.0.0.1:9999/ws?token=test' };
       if (command === 'workspace_request') {
+        if (args.area === 'camera') {
+          const camera = state.camera ??= {connected:false,armed:false,running:false,frames:0};
+          if(args.action==='connect') camera.connected=true;
+          if(args.action==='arm') Object.assign(camera,{armed:true,running:!args.body.delegate});
+          if(args.action==='frame') camera.frames++;
+          if(args.action==='stop') Object.assign(camera,{armed:false,running:false});
+          return {ok:true,data:{...camera}};
+        }
         if (args.area === 'robots') {
           if (args.action !== 'tool') return { ok: true, data: { bridges: [] } };
           const { name, arguments: input } = args.body;
@@ -70,7 +78,7 @@ await page.addInitScript(({ frame }) => {
           state.actions.push(event);state.events.push(event);
           return {ok:true,data:{status:name==='stop_robot'?'stop_sent':'sent',robotId:'lan-test'}};
         }
-        if (args.action === 'models') return {ok:true,data:{models:[{id:'local-test',name:'Local test model'}]}};
+        if (args.action === 'models') return {ok:true,data:{models:[{id:'codex-test',name:'Test Codex'}]}};
         if (args.action === 'connect') { state.connected = true; return { ok: true, data: connection() }; }
         if (args.action === 'disconnect') { state.connected = false; return { ok: true, data: { connected: false } }; }
         if (args.action === 'chat') return { ok: true, data: { message: 'Hello from the test model.', tools: state.chatVisual ? [{name:'preview_harness_route',result:state.chatVisual}] : [] } };
@@ -188,13 +196,42 @@ try {
   await page.waitForFunction(()=>window.__workspaceTest.calls.some(c=>c.args?.body?.name==='drive_robot'));
   assert.equal(await page.evaluate(()=>window.__workspaceTest.installed),false);
   assert.equal(await robot.getByRole('tab',{name:'LeRobot',exact:true}).count(),0);
-  assert.equal(await robot.getByRole('tablist',{name:'Robot workspace'}).getByRole('tab').count(),2);
+  assert.equal(await robot.getByRole('tablist',{name:'Robot workspace'}).getByRole('tab').count(),3);
   await robot.getByRole('button',{name:'Lift up',exact:true}).click();
   await robot.locator('.robot-servo-controls > summary').click();
   await robot.getByRole('button',{name:'Increase shoulder_pan',exact:true}).click();
   await page.waitForFunction(()=>window.__workspaceTest.calls.some(c=>c.args?.body?.name==='step_robot_joint'));
   assert.equal(await page.evaluate(()=>window.__workspaceTest.calls.some(c=>c.command==='install_package')),false,'Built-in driving never requests LeRobot installation');
+  await page.evaluate(()=>window.dispatchEvent(new Event('vulcan-open-teleoperator')));
+  await robot.getByRole('tab',{name:'Teleoperator',exact:true,selected:true}).waitFor();
+  await robot.getByText('Teleoperator requires GPT-6.3 Astra').waitFor();
+  assert.equal(await robot.getByRole('button',{name:'Preview'}).count(),0);
+  await robot.getByLabel('OpenAI API key').fill('fixture-only');
+  await robot.getByRole('button',{name:'Connect',exact:true}).click();
+  assert(await robot.getByRole('button',{name:'Start teleoperator'}).isDisabled());
+  await robot.getByRole('button',{name:'Preview',exact:true}).click();
+  await robot.getByText('Local preview').waitFor();
+  assert.equal(await page.evaluate(()=>window.__workspaceTest.camera.frames),0);
+  await robot.getByLabel('Wheel gestures').fill('Peace sign = turn left');
+  await page.screenshot({path:join(tmpdir(),'vulcan-teleoperator.png')});
+  await robot.getByRole('button',{name:'Start teleoperator'}).click();
+  await page.waitForFunction(()=>window.__workspaceTest.camera.frames>=2);
+  assert(await page.evaluate(()=>window.__workspaceTest.calls.some(c=>c.args.action==='frame'&&c.args.body.pose.length===768&&c.args.body.jpeg.startsWith('/9j/'))));
+  await robot.getByRole('button',{name:'Stop teleoperator'}).click();
+  await robot.getByLabel('Allow agent start via MCP').check();
+  await robot.getByRole('button',{name:'Allow agent start',exact:true}).click();
+  await robot.getByText('Waiting for agent').waitFor();
   await robot.getByRole('tab',{name:'Status',exact:true}).click();
+  await page.waitForFunction(()=>!window.__workspaceTest.camera.armed);
+  await robot.getByRole('tab',{name:'Teleoperator',exact:true}).click();
+  await robot.getByRole('button',{name:'Preview',exact:true}).click();
+  await robot.getByText('Local preview').waitFor();
+  await robot.getByRole('button',{name:'Start teleoperator'}).click();
+  await robot.getByRole('button',{name:'Stop teleoperator'}).waitFor();
+  await page.evaluate(()=>window.dispatchEvent(new Event('blur')));
+  await page.waitForFunction(()=>!window.__workspaceTest.camera.armed && !document.querySelector('.operator-video video').srcObject);
+  await robot.getByRole('tab',{name:'Status',exact:true}).click();
+  console.log('PASS Astra gate, local camera preview, frame sampling, delegation, blur and tab teardown');
   await robot.getByRole('tab',{name:'Observations',exact:true}).waitFor();
   await robot.getByText('12.50',{exact:true}).waitFor();
   await robot.getByRole('tab',{name:'Actions',exact:true}).click();
@@ -342,11 +379,10 @@ try {
   await robot.getByRole('button',{name:'Close robotics',exact:true}).click();
   console.log('PASS installed LeRobot teleop, replay, policy, and stop flows');
   await page.getByRole('button',{name:'Open navigation',exact:true}).click();
-  await page.getByRole('button', { name: 'LLMs' }).click();
+  await page.getByRole('button', { name: 'Agents', exact: true }).click();
   assert.equal(await page.getByRole('textbox', { name: /API key/ }).count(), 0);
-  await page.getByRole('radio',{name:'Local test model',exact:true}).check();
-  await page.getByRole('button', { name: 'Connect model', exact: true }).click();
-  assert.equal(await page.evaluate(()=>window.__workspaceTest.calls.find(c=>c.command==='workspace_request'&&c.args.action==='connect').args.body.model),'local-test');
+  await page.getByRole('button', { name: 'Connect Codex', exact: true }).click();
+  assert.equal(await page.evaluate(()=>window.__workspaceTest.calls.find(c=>c.command==='workspace_request'&&c.args.area==='ai'&&c.args.action==='connect').args.body.provider),'codex');
   await page.evaluate(()=>{
     const v={kind:'route',visualId:'chat-route',robotId:'lan-test',createdAt:Date.now(),ageSeconds:0,expiresAfterSeconds:1.5,evidenceAgeSeconds:.1,evidenceAgeBasis:'acquisition',previewOnly:true,coordinateFrame:'map',revision:2,goal:[1,2],pose:{x:0,y:0},path:[[0,0],[1,2]],robotAssociation:'verified',note:'Synthetic chat route'};
     window.__workspaceTest.visuals=[v];window.__workspaceTest.chatVisual=v;
@@ -365,4 +401,4 @@ try {
   await page.setViewportSize({ width: 840, height: 650 });
   assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
   console.log('PASS compact desktop layout');
-} catch(error) { console.error('Browser errors:',errors); await page.screenshot({path:join(tmpdir(), 'sourccey-robot-test-failure.png')}); throw error; } finally { await browser.close(); await new Promise(resolve => server.close(resolve)); }
+} catch(error) { console.error('Browser errors:',errors,await page.evaluate(()=>({calls:window.__workspaceTest.calls.filter(c=>c.args.area==='camera').map(c=>c.args.action).slice(-10),error:document.querySelector('.camera-operator [role=alert]')?.textContent,focus:document.hasFocus(),cam:window.__workspaceTest.camera}))); await page.screenshot({path:join(tmpdir(), 'sourccey-robot-test-failure.png')}); throw error; } finally { await browser.close(); await new Promise(resolve => server.close(resolve)); }
