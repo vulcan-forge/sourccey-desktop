@@ -21,7 +21,8 @@ export function RobotConnections({
   const [error, setError] = useState("");
   const [code, setCode] = useState("");
   const [token, setToken] = useState("");
-  const [scope,setScope]=useState("workspace:control");
+  const [scope,setScope]=useState("robots:read");
+  const [issuedScope,setIssuedScope]=useState("");
   const [copied, setCopied] = useState("");
   const [desktopOrigin, setDesktopOrigin] = useState("");
   useEffect(() => {
@@ -100,7 +101,7 @@ export function RobotConnections({
     try {
       const data = await call(action, action === "tokens" ? {scope} : body);
       if (action === "pairing") setCode(data.code);
-      if (action === "tokens") setToken(data.token);
+      if (action === "tokens") { setToken(data.token); setIssuedScope(scope); }
       if (action === "revoke") setToken("");
       if (action === "unpair")
         setBridges((old) =>
@@ -208,7 +209,7 @@ export function RobotConnections({
         <div className="connected-providers">
           <h3>Agent access</h3>
           <p className="provider-note">
-            Connect LLMs through API or MCP tools.
+            Create a read-only token for Gemini CLI or Grok Build setup templates. Full tool access can control hardware.
           </p>
           <label className="agent-endpoint">
             MCP endpoint<code>{origin}/mcp</code>
@@ -248,6 +249,23 @@ export function RobotConnections({
                 </button>
               </div>
               {copied === "token" && <small>Copied</small>}
+              {issuedScope==="robots:read" && <details>
+                <summary>Gemini CLI and Grok Build setup</summary>
+                <p>Use the account signed in to your external client. Merge the template into its private MCP settings. Templates omit your token. Restarting Desktop changes the endpoint and ends access.</p>
+                {(["Gemini CLI","Grok Build"] as const).map(client=>{
+                  const gemini=client==="Gemini CLI";
+                  const config=JSON.stringify({mcpServers:{vulcan:{
+                    [gemini?"httpUrl":"url"]:origin+"/mcp",
+                    headers:{Authorization:gemini?"Bearer REPLACE_WITH_READ_TOKEN":"Bearer ${env:VULCAN_MCP_TOKEN}"},
+                    ...(gemini?{includeTools:["get_robot_status","discover_robots","list_bridges"]}:{})
+                  }}},null,2);
+                  return <div key={client}>
+                    <p>{gemini?"In your private Gemini settings.json, replace REPLACE_WITH_READ_TOKEN with the read-only token.":"Set VULCAN_MCP_TOKEN in the Grok Build process environment and merge into mcp.json."}</p>
+                    <button type="button" className="local-check-button" onClick={()=>void copy(config,client)}>{copied===client?"Copied":'Copy '+client+' template'}</button>
+                  </div>
+                })}
+                <p>Keep tokens out of chats and shared repositories. Robot tool calls can count toward Vulcan usage.</p>
+              </details>}
             </div>
           )}
           <button

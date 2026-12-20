@@ -1,7 +1,8 @@
 # App tools, API and MCP
 
-Open **Settings → Robot connections → Agent access**. New tokens default to
-`workspace:control`; choose `robots:read` explicitly for inspection only. The desktop
+Open **Settings → Robot connections → Agent access**. The UI defaults to
+`robots:read` and offers setup templates for Gemini CLI and Grok Build.
+Choose `workspace:control` only for a trusted controller. The desktop
 service binds to loopback and credentials remain workspace-scoped. Full tool access
 does not grant token administration or pairing privileges. Existing reader tokens
 retain their permissions. Revoke tokens from Robot connections.

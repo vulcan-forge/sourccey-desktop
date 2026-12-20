@@ -1,4 +1,9 @@
 "use client";
+import { BackButton } from "./back-button";
+import { workspaceFetch } from "../lib/transport";
+import { DesktopConsole } from "./desktop-console";
+import { intent } from "./operator";
+import { useCallback } from "react";
 import { HarnessTrace } from "@/workspace/harness/trace";
 import { AIConnections } from "@/workspace/components/ai-connections";
 import {
@@ -152,8 +157,30 @@ export function Workspace() {
     w.setRightOpen(true);
     setToolsOpen(false);
   };
+  useEffect(() => {
+    if (!w.selected || !isTauri()) return;
+    return () => {
+      void workspaceFetch("/api/robots/companion", {method:"POST", body:JSON.stringify({robot:null})}).catch(()=>{});
+    };
+  }, [w.selected]);
+  const localCommand = useRef<((v:string)=>void) | null>(null);
+  const subscribe = useCallback((fn:(v:string)=>void)=>{
+    localCommand.current=fn;
+    return ()=>{localCommand.current=null};
+  },[]);
   const sendMessage = async () => {
     const text = w.draft.trim();
+    const command = intent(text);
+    if (command==="stop" && w.selected && !localCommand.current) {
+      w.setDraft("");
+      void w.runtime.run("stop_robot");
+      return;
+    }
+    if (command && localCommand.current) {
+      localCommand.current(command);
+      w.setDraft("");
+      return;
+    }
     if (!text || !available || !selection || ai.pending) return;
     const id = w.chatId || w.newChat();
     w.setChatModel(id, selection);
@@ -400,6 +427,13 @@ export function Workspace() {
                   aria-label="Robot discovery"
                 >
                   <div className="connect-box-title">
+                    {(w.fromRobots || w.transport !== "offline" || w.chatId || w.selected || w.error) && (
+                      <BackButton
+                        label="Back from robot discovery"
+                        disabled={!!w.connecting}
+                        onClick={w.backFromDiscovery}
+                      />
+                    )}
                     <Wifi size={23} />
                     <h1>{noRobots ? "No robots found" : "Connect a robot"}</h1>
                   </div>
@@ -529,6 +563,9 @@ export function Workspace() {
               </div>
             ) : null}
           </div>
+          {w.selected && w.connected.includes(w.selected) && !w.rightOpen && !w.discover && (
+            <DesktopConsole key={w.selected} id={w.selected} name={w.active?.name || w.selected} subscribe={subscribe} more={openControls}/>
+          )}
           {ai.connection && (
             <div className="composer-area">
               {!available && (
@@ -558,7 +595,7 @@ export function Workspace() {
                   rows={2}
                   maxLength={4000}
                   onKeyDown={(e) => {
-                    if (e.key === "Enter" && !e.shiftKey) {
+                    if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
                       e.preventDefault();
                       void sendMessage();
                     }

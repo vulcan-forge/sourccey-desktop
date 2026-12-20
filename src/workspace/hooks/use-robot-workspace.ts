@@ -60,6 +60,7 @@ export function useRobotWorkspace(defaultAI?: AISelection) {
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [discover, setDiscover] = useState(true);
+  const [fromRobots, setFromRobots] = useState(false);
   const [leftOpen, setLeftOpen] = useState(false);
   const [rightOpen, setRightOpen] = useState(false);
   const [controls, setControls] = useState(false);
@@ -163,14 +164,36 @@ export function useRobotWorkspace(defaultAI?: AISelection) {
       ),
     );
   };
+  const scanRevision = useRef(0);
+  const backFromDiscovery = () => {
+    ++scanRevision.current;
+    setError("");
+    if (!connected.length) {
+      if (timeout.current) clearTimeout(timeout.current);
+      const ws = socket.current;
+      socket.current = null;
+      if (ws) {
+        ws.onopen = ws.onclose = ws.onerror = ws.onmessage = null;
+        ws.close();
+      }
+      setRobots([]);
+      setTransport("offline");
+    }
+    setDiscover(!selected && !chatId);
+    if (fromRobots) setRightOpen(true);
+    setFromRobots(false);
+  };
   const scan = async () => {
+    const revision = ++scanRevision.current;
     try {
       const response = await workspaceFetch("/api/robots/session", {
         headers: { "x-vulcan-request": "1" },
         credentials: "same-origin",
       });
+      if (revision !== scanRevision.current) return;
       if (!response.ok) throw new Error();
     } catch {
+      if (revision !== scanRevision.current) return;
       setError("The robot workspace is unavailable. Try again shortly.");
       return;
     }
@@ -195,7 +218,11 @@ export function useRobotWorkspace(defaultAI?: AISelection) {
     }
     let socketUrl: string;
     try { socketUrl = await socketEndpoint(url.toString()); }
-    catch { setError("The desktop connection could not start. Restart the app and try again."); return; }
+    catch {
+      if (revision === scanRevision.current) setError("The desktop connection could not start. Restart the app and try again.");
+      return;
+    }
+    if (revision !== scanRevision.current) return;
     if (socket.current) {
       socket.current.onclose = null;
       socket.current.close();
@@ -233,6 +260,7 @@ export function useRobotWorkspace(defaultAI?: AISelection) {
         if (connectingTimer.current) clearTimeout(connectingTimer.current);
         setConnecting(null);
         setConnected((prev) => [...new Set([...prev, data.robotId!])]);
+        setFromRobots(false);
         setSelected(data.robotId);
         setLastSeen((prev) => ({ ...prev, [data.robotId!]: Date.now() }));
         setNow(Date.now());
@@ -431,6 +459,8 @@ export function useRobotWorkspace(defaultAI?: AISelection) {
     notice,
     setNotice,
     discover,
+    fromRobots,
+    setFromRobots,
     setDiscover,
     leftOpen,
     setLeftOpen,
@@ -451,6 +481,7 @@ export function useRobotWorkspace(defaultAI?: AISelection) {
     transmit,
     newChat,
     scan,
+    backFromDiscovery,
     connect,
     request,
     stop,

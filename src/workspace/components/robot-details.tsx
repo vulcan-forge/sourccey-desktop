@@ -138,7 +138,7 @@ function RobotPackages({ w, onPackages }: { w: Workspace; onPackages: () => void
   </section>;
 }
 export function RobotDetails({w,onPackages,onLLMs,onMCP}:{w:Workspace;onPackages:()=>void;onLLMs:()=>void;onMCP:()=>void}) {
-  if (!w.selected || !w.connected.includes(w.selected)) return w.rightOpen ? <RobotRequired onClose={()=>w.setRightOpen(false)} onDiscover={()=>{w.setRightOpen(false);w.setDiscover(true);}} onLLMs={()=>{w.setRightOpen(false);onLLMs();}} onMCP={()=>{w.setRightOpen(false);onMCP();}}/> : null;
+  if (!w.selected || !w.connected.includes(w.selected)) return w.rightOpen ? <RobotRequired onClose={()=>w.setRightOpen(false)} onDiscover={()=>{w.setFromRobots(true);w.setRightOpen(false);w.setDiscover(true);}} onLLMs={()=>{w.setRightOpen(false);onLLMs();}} onMCP={()=>{w.setRightOpen(false);onMCP();}}/> : null;
   return <ConnectedRobotDetails w={w} onPackages={onPackages}/>;
 }
 function ConnectedRobotDetails({ w, onPackages }: { w: Workspace; onPackages: () => void }) {
@@ -182,7 +182,7 @@ function ConnectedRobotDetails({ w, onPackages }: { w: Workspace; onPackages: ()
     if(!manual)return;
     const keys:Record<string,string>={w:"forward",s:"backward",a:"left",d:"right",z:"turn_left",x:"turn_right",ArrowUp:"forward",ArrowDown:"backward",ArrowLeft:"left",ArrowRight:"right",PageUp:"up",PageDown:"down",q:"up",e:"down"};
     const down=(event:KeyboardEvent)=>{
-      if(event.repeat||event.ctrlKey||event.metaKey||event.altKey||(event.target as HTMLElement)?.closest('input,textarea,select,[contenteditable="true"],[role="tablist"]'))return;
+      if(event.isComposing||event.shiftKey||document.querySelector('dialog[open]')||event.repeat||event.ctrlKey||event.metaKey||event.altKey||(event.target as HTMLElement)?.closest('input,textarea,select,[contenteditable="true"],[role="tablist"]'))return;
       const direction=keys[event.key];
       if(direction && (["up","down"].includes(direction)?liftReady:baseReady)){event.preventDefault();hold(direction);}
     };

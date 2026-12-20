@@ -1,4 +1,5 @@
 mod ai;
+mod companion;
 mod astra;
 mod camera_teleop;
 mod app_tools;
@@ -161,6 +162,7 @@ mod tests {
 
 /// Credentials live in Rust memory for this app session; never in browser storage.
 pub struct DesktopWorkspace {
+    companion: companion::Companion,
     origin: String,
     robot_token: String,
     client: reqwest::Client,
@@ -172,7 +174,9 @@ pub async fn start(dev_origin: Option<String>) -> Result<DesktopWorkspace, Strin
         .map_err(|e| format!("Could not start the desktop workspace: {e}"))?;
     let port = listener.local_addr().map_err(|e| e.to_string())?.port();
     let origin = format!("http://127.0.0.1:{port}");
+    let companion = companion::Companion::default();
     let router = Router::new()
+        .merge(companion.clone().router(origin.clone()))
         .route("/ws", get(upgrade))
         .nest("/ai", ai::router(origin.clone()))
         .merge(registry::router())
@@ -201,6 +205,7 @@ pub async fn start(dev_origin: Option<String>) -> Result<DesktopWorkspace, Strin
         .to_owned();
     registry::trust_native_owner(&robot_token);
     Ok(DesktopWorkspace {
+        companion,
         origin,
         robot_token,
         client,
@@ -220,6 +225,11 @@ pub async fn workspace_request(
     action: String,
     body: Option<Value>,
 ) -> Result<Value, String> {
+    if area == "robots" && action == "companion" {
+        let id = body.as_ref().and_then(|v| v["robot"].as_str());
+        let data = state.companion.issue(&state.robot_token, id);
+        return Ok(json!({"ok":data.get("error").is_none(),"data":data}));
+    }
     if area == "camera" {
         let data = camera_teleop::native(&state.robot_token, &action, &body.unwrap_or(Value::Null)).await;
         return Ok(match data {
