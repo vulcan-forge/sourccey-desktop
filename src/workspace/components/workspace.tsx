@@ -1,9 +1,8 @@
 "use client";
+import { CircleUserRound, PanelRight, PanelRightClose } from "lucide-react";
+import { robotCommand } from "./robot-sections";
 import { BackButton } from "./back-button";
 import { workspaceFetch } from "../lib/transport";
-import { DesktopConsole } from "./desktop-console";
-import { intent } from "./operator";
-import { useCallback } from "react";
 import { HarnessTrace } from "@/workspace/harness/trace";
 import { AIConnections } from "@/workspace/components/ai-connections";
 import {
@@ -13,14 +12,12 @@ import {
   Bot,
   BrainCircuit,
   ChevronDown,
-  ChevronRight,
   Menu,
   Plus,
   Radio,
   Settings2,
   Sparkles,
   Square,
-  SquarePen,
   Star,
   Wifi,
   X,
@@ -75,10 +72,12 @@ export function Workspace() {
   const [packagesOpen, setPackagesOpen] = useState(false);
   const [updatesOpen, setUpdatesOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [accountMode, setAccountMode] = useState(false);
   const [aiOpen, setAiOpen] = useState(false);
+  const [externalOnly, setExternalOnly] = useState(false);
   const [robotConnectionsOpen, setRobotConnectionsOpen] = useState(false);
   const { setDiscover, setError } = w;
-  const { setLeftOpen, setRightOpen } = w;
+  const { setLeftOpen, setRightOpen, setRobotView, setCamera } = w;
   useEffect(() => {
     if (!isTauri()) return;
     const panel = listen<string>("workspace-panel", ({ payload }) => {
@@ -89,15 +88,15 @@ export function Workspace() {
       setUpdatesOpen(false);
       setRobotConnectionsOpen(false);
       if (payload === "llms") setAiOpen(true);
-      if (payload !== "teleoperator" && payload !== "robots") setRightOpen(false);
-      if (payload === "teleoperator") {
-        setRightOpen(true);
-        window.dispatchEvent(new Event("vulcan-open-teleoperator"));
-      }
-      if (payload === "robots") {
-        setDiscover(true);
+      setRightOpen(false);
+      if (["status","cameras","lidar","drive","teleoperator","qa","calibration","images"].includes(payload)) {
+        setRobotView(payload);
+        setCamera("all");
         setRightOpen(true);
       }
+      if (payload === "navigation") setLeftOpen(true);
+      if (payload === "robots") setDiscover(true);
+      if (payload === "chat") setDiscover(false);
       if (payload === "settings") setSettingsOpen(true);
       if (payload === "packages") setPackagesOpen(true);
       if (payload === "updates") setUpdatesOpen(true);
@@ -109,7 +108,7 @@ export function Workspace() {
       void panel.then((stop) => stop());
       void error.then((stop) => stop());
     };
-  }, [setLeftOpen, setDiscover, setRightOpen, setError]);
+  }, [setLeftOpen, setDiscover, setRightOpen, setError, setRobotView, setCamera]);
 
   const [modelPickerOpen, setModelPickerOpen] = useState(false);
   const [modelFilter, setModelFilter] = useState<AIProviderId | null>(null);
@@ -149,11 +148,13 @@ export function Workspace() {
   const openAI = (
     provider: AIProviderId = ai.connection?.provider || "codex"
   ) => {
+    setAccountMode(false);
     setAiProvider(provider);
     setAiOpen(true);
   };
   const openControls = () => {
-    w.setControls(!w.active?.readOnly);
+    w.setControls(false);
+    w.setRobotView("drive");
     w.setRightOpen(true);
     setToolsOpen(false);
   };
@@ -163,25 +164,26 @@ export function Workspace() {
       void workspaceFetch("/api/robots/companion", {method:"POST", body:JSON.stringify({robot:null})}).catch(()=>{});
     };
   }, [w.selected]);
-  const localCommand = useRef<((v:string)=>void) | null>(null);
-  const subscribe = useCallback((fn:(v:string)=>void)=>{
-    localCommand.current=fn;
-    return ()=>{localCommand.current=null};
-  },[]);
   const sendMessage = async () => {
     const text = w.draft.trim();
-    const command = intent(text);
-    if (command==="stop" && w.selected && !localCommand.current) {
+    if (!text || ai.pending) return;
+    const command = robotCommand(text);
+    if (command && w.selected && w.connected.includes(w.selected)) {
       w.setDraft("");
-      void w.runtime.run("stop_robot");
+      if (command.view === "stop") {
+        void w.runtime.run("stop_robot");
+      } else {
+        w.setControls(false);
+        w.setCamera(command.camera);
+        w.setRobotView(command.view);
+        w.setRightOpen(true);
+      }
       return;
     }
-    if (command && localCommand.current) {
-      localCommand.current(command);
-      w.setDraft("");
+    if (!available || !selection) {
+      openAI();
       return;
     }
-    if (!text || !available || !selection || ai.pending) return;
     const id = w.chatId || w.newChat();
     w.setChatModel(id, selection);
     const history = (w.chat?.messages || [])
@@ -264,50 +266,18 @@ export function Workspace() {
           </button>
         </div>
         <div className="app-header-status">
-          {ai.connection && (
-            <button
-              className="icon-button"
-              aria-label="New chat"
-              onClick={() => w.newChat()}
-            >
-              <SquarePen size={18} />
+          {w.selected && w.connected.includes(w.selected) && !w.discover && (
+            <button className="icon-button inspector-toggle" title="Robot details"
+              aria-label={w.rightOpen ? "Hide robot details" : "Show robot details"}
+              aria-expanded={w.rightOpen}
+              onClick={() => {w.setControls(false); w.setRightOpen(!w.rightOpen);}}>
+              {w.rightOpen ? <PanelRightClose size={20}/> : <PanelRight size={20}/>}
             </button>
           )}
-          {(
-            <button
-              className="model-trigger"
-              aria-label="AI connection settings"
-              onClick={() => openAI()}
-            >
-              <BrainCircuit size={15} />
-              <span>Agents</span>
-              <ChevronDown size={13} />
-            </button>
-          )}
-          <button
-            className="icon-button"
-            aria-label="Open robotics"
-            aria-expanded={w.rightOpen}
-            aria-controls="robot-panel"
-            onClick={() => w.setRightOpen((value) => !value)}
-          >
-            <Bot size={20} />
+          <button className="account-avatar" aria-label="Vulcan account" title="Sign in or sign up"
+            onClick={() => {setAccountMode(true); setAiOpen(true);}}>
+            <CircleUserRound size={23} strokeWidth={1.6}/>
           </button>
-          {w.selected && (
-            <>
-              <span className="header-robot-name">
-                {w.active?.name}
-                <span className={`status-dot ${w.ready ? "online" : ""}`} />
-              </span>
-              <button
-                className="icon-button"
-                aria-label="Show robot details"
-                onClick={() => w.setRightOpen((v) => !v)}
-              >
-                <Settings2 size={18} />
-              </button>
-            </>
-          )}
         </div>
       </header>
       <Updates
@@ -339,9 +309,11 @@ export function Workspace() {
       />
       <RobotConnections
         open={robotConnectionsOpen}
+        externalOnly={externalOnly}
         onClose={() => {
           setRobotConnectionsOpen(false);
-          setSettingsOpen(true);
+          if(externalOnly){setExternalOnly(false);setAiOpen(true);}
+          else setSettingsOpen(true);
         }}
       />
       {modelPickerOpen && (
@@ -356,13 +328,17 @@ export function Workspace() {
       )}
       <AIConnections
         ai={ai}
+        accountOnly={accountMode}
+        onExternal={()=>{setExternalOnly(true);setRobotConnectionsOpen(true);}}
         open={aiOpen}
         initialProvider={aiProvider}
         onClose={() => setAiOpen(false)}
         onModels={(provider) => browseModels(provider)}
         onConnected={(connected) => {
-          if (!w.chat)
-            w.newChat(w.selected, {
+          if (w.chatId) {
+            w.setChatModel(w.chatId, {provider:connected.provider,model:connected.model});
+            w.setDiscover(false);
+          } else w.newChat(w.selected, {
               provider: connected.provider,
               model: connected.model,
             });
@@ -378,13 +354,18 @@ export function Workspace() {
           aria-label="Workspace navigation"
         >
           <SimpleNavigation
+            robots={w.connected.map(id => ({id, name:w.robots.find(r=>r.id===id)?.name || id}))}
+            selected={w.selected}
+            onSelect={w.selectRobot}
+            onNewChat={() => w.newChat()}
             onLLMs={() => {
               w.setLeftOpen(false);
               openAI();
             }}
             onRobots={() => {
+              w.setDiscover(true);
+              w.setRightOpen(false);
               w.setLeftOpen(false);
-              w.setRightOpen(true);
             }}
             onSettings={() => {
               w.setLeftOpen(false);
@@ -397,6 +378,9 @@ export function Workspace() {
             {w.error && (
               <div className="notification error" role="alert">
                 <span>{w.error}</span>
+                  {w.error.includes("Link Vulcan") && (
+                    <button type="button" onClick={() => { w.setError(""); openAI(); }}>Open Agents</button>
+                  )}
                 <button
                   className="icon-button"
                   aria-label="Dismiss error"
@@ -430,7 +414,7 @@ export function Workspace() {
                     {(w.fromRobots || w.transport !== "offline" || w.chatId || w.selected || w.error) && (
                       <BackButton
                         label="Back from robot discovery"
-                        disabled={!!w.connecting}
+                        disabled={!!w.connecting && !!w.connected.length}
                         onClick={w.backFromDiscovery}
                       />
                     )}
@@ -460,6 +444,7 @@ export function Workspace() {
                         </span>
                         <button
                           className="icon-button"
+                          disabled={!!w.connecting}
                           aria-label="Scan again"
                           onClick={w.scan}
                         >
@@ -469,17 +454,17 @@ export function Workspace() {
                       {w.robots.map((robot) => (
                         <div className="robot-result" key={robot.id}>
                           <Bot size={18} />
-                          <strong>{robot.name}</strong>
+                          <strong>{robot.name}{robot.kioskVersion && <small> · v{robot.kioskVersion}</small>}</strong>
                           <button
                             className="connect-button"
                             disabled={!!w.connecting}
-                            onClick={() => w.connect(robot)}
+                            onClick={() => w.connected.includes(robot.id) ? w.selectRobot(robot.id) : w.connect(robot)}
                           >
                             {w.connecting === robot.id ? (
-                              <span className="spinner" />
+                              <><span className="spinner" /> Connecting…</>
                             ) : (
                               <>
-                                Connect
+                                {w.connected.includes(robot.id) ? "Open" : "Connect"}
                                 <ArrowRight size={14} />
                               </>
                             )}
@@ -507,16 +492,6 @@ export function Workspace() {
                     </button>
                   )}
                 </section>
-              </div>
-            ) : !ai.connection ? (
-              <div className="ai-empty">
-                <Wifi size={25} />
-                <span>{w.active?.name || "Robot"} connected</span>
-                <button onClick={() => openAI()}>
-                  <BrainCircuit size={16} />
-                  Connect AI
-                  <ChevronRight size={14} />
-                </button>
               </div>
             ) : w.chat?.messages.length ? (
               <div className="message-column">
@@ -563,12 +538,9 @@ export function Workspace() {
               </div>
             ) : null}
           </div>
-          {w.selected && w.connected.includes(w.selected) && !w.rightOpen && !w.discover && (
-            <DesktopConsole key={w.selected} id={w.selected} name={w.active?.name || w.selected} subscribe={subscribe} more={openControls}/>
-          )}
-          {ai.connection && (
+          {!w.discover && (w.selected || ai.connection) && (
             <div className="composer-area">
-              {!available && (
+              {ai.connection && !available && (
                 <p className="model-unavailable" role="status">
                   This chat’s model is disconnected. Choose another model to
                   continue.
@@ -588,7 +560,7 @@ export function Workspace() {
               >
                 <textarea
                   aria-label="Message your robot"
-                  placeholder="Message…"
+                  placeholder={ai.connection ? "Message…" : "Ask for status, cameras or controls…"}
                   value={w.draft}
                   onChange={(e) => w.setDraft(e.target.value)}
                   disabled={ai.pending}
@@ -669,7 +641,11 @@ export function Workspace() {
                       </div>
                     )}
                   </div>
-                  <div className="chat-model-picker">
+                  {!ai.connection ? (
+                    <button type="button" className="agent-inline" onClick={() => openAI()}>
+                      <BrainCircuit size={16}/>Connect an agent
+                    </button>
+                  ) : <div className="chat-model-picker">
                     <button
                       type="button"
                       className="model-picker-trigger"
@@ -724,7 +700,7 @@ export function Workspace() {
                         fill={isDefault ? "currentColor" : "none"}
                       />
                     </button>
-                  </div>
+                  </div>}
                   {ai.pending ? (
                     <button
                       type="button"
@@ -745,7 +721,7 @@ export function Workspace() {
                     <button
                       className="send-button"
                       aria-label="Send message"
-                      disabled={!w.draft.trim() || !available}
+                      disabled={!w.draft.trim() || (!!ai.connection && !available)}
                     >
                       <ArrowUp size={20} />
                     </button>

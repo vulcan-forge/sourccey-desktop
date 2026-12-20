@@ -42,6 +42,7 @@ pub(super) fn find_client(name: &str) -> Option<PathBuf> {
     dirs.into_iter()
         .map(|dir| dir.join(name))
         .find(|path| path.is_file())
+        .or_else(|| super::setup::managed(name).filter(|p|p.is_file()))
 }
 pub(super) fn command(binary: &Path) -> Command {
     let mut c = Command::new(binary);

@@ -1,4 +1,6 @@
 "use client";
+import { DesktopConsole } from "./desktop-console";
+import { Diagnostics, SectionTabs } from "./robot-sections";
 import { HarnessPanel } from "../harness/panel";
 import { Teleoperator } from "./teleoperator";
 import { RobotRequired } from "./robot-required";
@@ -21,7 +23,7 @@ function navigateTabs(event: React.KeyboardEvent<HTMLDivElement>, tabs: string[]
   const next=event.key==="Home"?tabs[0]:event.key==="End"?tabs.at(-1):tabs[(index+(event.key==="ArrowRight"?1:tabs.length-1))%tabs.length];
   if (!next) return; select(next); event.currentTarget.querySelector<HTMLButtonElement>(`[data-tab="${next}"]`)?.focus();
 }
-function CameraFeed({ id, name, active }: { id: string; name: string; active: boolean }) {
+function CameraFeed({ id, name, active, still=false }: { id: string; name: string; active: boolean; still?:boolean }) {
   const [frame, setFrame] = useState<{ jpegBase64: string; observedAt: number } | null>(null);
   const [error, setError] = useState("");
   useEffect(() => {
@@ -34,10 +36,10 @@ function CameraFeed({ id, name, active }: { id: string; name: string; active: bo
         const data = await robotTool<{ jpegBase64: string; observedAt: number }>(id, "get_robot_camera", { camera: name }, controller.signal);
         if (!controller.signal.aborted) { setFrame(data); setError(""); }
       } catch (e) { if (!controller.signal.aborted) setError(e instanceof Error ? e.message : String(e)); }
-      finally { if (!controller.signal.aborted) timer = setTimeout(() => void next(), 500); }
+      finally { if (!still && !controller.signal.aborted) timer = setTimeout(() => void next(), 500); }
     };
     void next(); return () => { controller.abort(); clearTimeout(timer); };
-  }, [id, name, active]);
+  }, [id, name, active, still]);
   return <article className="robot-camera-tile" aria-label={`${label(name)} camera`}>
     {frame ? <Image fill unoptimized sizes="(max-width: 700px) 50vw, 480px" src={`data:image/jpeg;base64,${frame.jpegBase64}`} alt={`${label(name)} robot camera`} /> : <div className="robot-camera-placeholder"><Camera size={26} /><span>{active ? "Waiting for a frame" : "Camera paused"}</span></div>}
     <span className="robot-camera-name"><Camera size={12} />{label(name)}</span>
@@ -143,15 +145,9 @@ export function RobotDetails({w,onPackages,onLLMs,onMCP}:{w:Workspace;onPackages
 }
 function ConnectedRobotDetails({ w, onPackages }: { w: Workspace; onPackages: () => void }) {
   const panel = useRef<HTMLElement>(null);
-  const [section, setSection] = useState("drive"); const [statusTab, setStatusTab] = useState("observations");
-  const [preview, setPreview] = useState(false); const [feed, setFeed] = useState("all"); const [arm,setArm] = useState("left");
+  const {robotView:section,setRobotView:setSection,camera:feed,setCamera:setFeed}=w; const [photo,setPhoto]=useState(0); const [statusTab, setStatusTab] = useState("observations");
+  const [preview, setPreview] = useState(false);  const [arm,setArm] = useState("left");
   const { runtime, rightOpen, setRightOpen } = w;
-  useEffect(() => {
-    const open = () => setSection("teleoperator");
-    window.addEventListener("vulcan-open-teleoperator", open);
-    return () => window.removeEventListener("vulcan-open-teleoperator", open);
-  }, []);
-
   useEffect(()=>{
     if(!rightOpen)return;
     const previous=document.activeElement as HTMLElement | null; panel.current?.querySelector<HTMLButtonElement>("[data-robot-close]")?.focus();
@@ -206,8 +202,22 @@ function ConnectedRobotDetails({ w, onPackages }: { w: Workspace; onPackages: ()
         <div className="robot-link-status"><span><i className={runtime.fresh?"is-live":""}/>{runtime.fresh?"Connected":w.selected?"Waiting for observations":"No robot connected"}</span>{w.selected?<button onClick={w.disconnect}><Unplug size={14}/>Disconnect</button>:<button onClick={()=>{w.setDiscover(true);w.setRightOpen(false);}}>Discover robots<ArrowRight size={14}/></button>}</div>
         {runtime.error&&<p className="robot-error" role="alert">{runtime.error}</p>}
         {runtime.unavailable&&<p className="robot-note" role="status">Observation service is unavailable. Last received values are retained; movement is paused.</p>}
-        <div className="robot-workspace-tabs" role="tablist" aria-label="Robot workspace" onKeyDown={event=>navigateTabs(event,["drive","status","teleoperator"],section,setSection)}>{[["drive","Drive",Eye],["status","Status",Activity],["teleoperator","Teleoperator",Camera]].map(([id,name,Icon])=>{const TabIcon=Icon as typeof Eye;return <button key={id as string} role="tab" data-tab={id as string} tabIndex={section===id?0:-1} aria-selected={section===id} aria-controls={`robot-${id}-panel`} id={`robot-${id}-tab`} onClick={()=>setSection(id as string)}><TabIcon size={17}/>{name as string}</button>;})}</div>
-        {section==="drive"&&<section id="robot-drive-panel" role="tabpanel" aria-labelledby="robot-drive-tab">
+        <SectionTabs desktop value={section} onChange={next=>{setSection(next);setFeed("all");setArmed(false)}}/>
+        {(section==="cameras"||section==="images")&&<section>
+          <div className="robot-driving-heading">
+            <select value={feed} aria-label="Camera feed" onChange={e=>setFeed(e.target.value)}><option value="all">All cameras</option>
+              {cameras.map(item=><option key={item.name} value={item.name}>{label(item.name)}</option>)}
+            </select>
+            {section==="images"&&<button className="robot-subtle" disabled={!runtime.fresh} onClick={()=>setPhoto(v=>v+1)}>Refresh snapshots</button>}
+          </div>
+          {!cameras.some(c=>feed==="all"||feed===c.name)&&<p className="robot-note">No matching camera reported.</p>}
+          <div className="robot-camera-grid">{cameras.filter(c=>feed==="all"||feed===c.name).map(c=>
+            <CameraFeed key={section+c.name+photo} id={w.selected!} name={c.name} active={runtime.fresh&&c.imageAvailable} still={section==="images"}/>
+          )}</div>
+        </section>}
+        {section==="lidar"&&(lidar?<LidarView value={lidar} fresh={runtime.fresh}/>:<p className="robot-note">Waiting for a LiDAR scan.</p>)}
+        {(section==="qa"||section==="calibration")&&<Diagnostics key={section} calibration={section==="calibration"} fresh={runtime.fresh} caps={capabilities} cameras={cameras.map(c=>({name:c.name,ok:c.imageAvailable}))} lidar={(lidar as {healthy?:boolean}|undefined)?.healthy}/>}
+        {section==="drive"&&<section id="robot-drive-panel" aria-label="Full controls">
           <div className="robot-driving-heading"><select aria-label="Driving camera" value={feed} onChange={e=>setFeed(e.target.value)}><option value="all">All feeds</option>{cameras.map(c=><option key={c.name} value={c.name}>{label(c.name)}</option>)}<option value="lidar">LiDAR</option></select><button className="robot-subtle" aria-pressed={preview} onClick={()=>setPreview(v=>!v)}>{preview?<Pause size={14}/>:<Play size={14}/>} {preview?"Pause":"Start view"}</button></div>
           {!preview?<div className="robot-driving-placeholder"><Camera size={30} strokeWidth={1}/><strong>Driver View</strong><p>Start for live cameras. Observations remain available in Status.</p></div>:!cameras.length&&!lidar?<div className="robot-driving-placeholder"><Camera size={28}/><p>No camera advertised in the latest observation.</p></div>:<div className="robot-camera-grid">{(feed==="all"||feed==="lidar")&&!!lidar&&<LidarView value={lidar} fresh={runtime.fresh}/>} {cameras.filter(c=>feed==="all"||c.name===feed).map(c=><CameraFeed key={`${w.selected}:${c.name}`} id={w.selected!} name={c.name} active={preview&&runtime.fresh&&c.imageAvailable}/>)}</div>}
           <section className="robot-manual-controls"><header><div><h3>Drive controls <span className="robot-built-in">Built in</span></h3><p>Hold a direction or use WASD / arrows. Z/X rotate; Q/E move the lift.</p></div><button className="robot-stop" disabled={!w.selected} onClick={()=>void runtime.run("stop_robot")}><Square size={12} fill="currentColor"/>Stop</button></header>
@@ -218,14 +228,15 @@ function ConnectedRobotDetails({ w, onPackages }: { w: Workspace; onPackages: ()
           </section>
         </section>}
         {section==="teleoperator"&&w.selected&&<Teleoperator id={w.selected} available={available && runtime.snapshot?.robotId===w.selected} connection={connection} installed={!!runtime.snapshot?.lerobotInstalled}/>}
-        {section==="status"&&<section id="robot-status-panel" role="tabpanel" aria-labelledby="robot-status-tab">
-          <div className="robot-status-summary"><div><Radio size={15}/><span>Protocol<strong>{connection?.protocolVersion??"—"}</strong></span></div><div><Camera size={15}/><span>Cameras<strong>{cameras.length} reported</strong></span></div><div><Activity size={15}/><span>Observations<strong>{connection?.observationsReceived??0}</strong></span></div><div><Gauge size={15}/><span>Control<strong>{runtime.fresh&&connection?.commandsEnabled?"Manual ready":"Observe only"}</strong></span></div></div>
-          <div className="robot-state-tabs" role="tablist" aria-label="Robot telemetry" onKeyDown={event=>navigateTabs(event,["observations","actions","events"],statusTab,setStatusTab)}>{["observations","actions","events"].map(tab=><button key={tab} role="tab" data-tab={tab} tabIndex={statusTab===tab?0:-1} aria-selected={statusTab===tab} id={`robot-${tab}-tab`} aria-controls={`robot-${tab}-content`} onClick={()=>setStatusTab(tab)}>{label(tab)}</button>)}</div>
+        {section==="status"&&<section id="robot-status-panel" aria-label="Robot status">
+          <div className="robot-status-summary"><div><Radio size={15}/><span>Kiosk<strong>{w.active?.kioskVersion ? "v"+w.active.kioskVersion : "Unknown"}</strong></span></div><div><Camera size={15}/><span>Cameras<strong>{cameras.length} reported</strong></span></div><div><Activity size={15}/><span>Observations<strong>{connection?.observationsReceived??0}</strong></span></div><div><Gauge size={15}/><span>Control<strong>{runtime.fresh&&connection?.commandsEnabled?"Manual ready":"Observe only"}</strong></span></div></div>
+          <details className="telemetry-details"><summary>Telemetry and history</summary><div className="robot-state-tabs" role="tablist" aria-label="Robot telemetry" onKeyDown={event=>navigateTabs(event,["observations","actions","events"],statusTab,setStatusTab)}>{["observations","actions","events"].map(tab=><button key={tab} role="tab" data-tab={tab} tabIndex={statusTab===tab?0:-1} aria-selected={statusTab===tab} id={`robot-${tab}-tab`} aria-controls={`robot-${tab}-content`} onClick={()=>setStatusTab(tab)}>{label(tab)}</button>)}</div>
           <div role="tabpanel" id={`robot-${statusTab}-content`} aria-labelledby={`robot-${statusTab}-tab`}>{statusTab==="observations"?<Observations connection={connection}/>:<History kind={statusTab==="actions"?"Actions":"Events"} entries={(statusTab==="actions"?runtime.snapshot?.actions:runtime.snapshot?.events)||[]}/>}</div>
-          <details className="robot-connection-details"><summary>Connection details</summary><dl><div><dt>Address</dt><dd>{w.active?.ipAddress||"—"}</dd></div><div><dt>Commands / observations</dt><dd>{connection?.commandPort??w.active?.commandPort??"—"} / {connection?.observationPort??w.active?.observationPort??"—"}</dd></div><div><dt>Active operation</dt><dd>{runtime.snapshot?.activeOperation||"None"}</dd></div></dl></details>
+          </details><details className="robot-connection-details"><summary>Connection details</summary><dl><div><dt>Protocol</dt><dd>{connection?.protocolVersion??"—"}</dd></div><div><dt>Address</dt><dd>{w.active?.ipAddress||"—"}</dd></div><div><dt>Commands / observations</dt><dd>{connection?.commandPort??w.active?.commandPort??"—"} / {connection?.observationPort??w.active?.observationPort??"—"}</dd></div><div><dt>Active operation</dt><dd>{runtime.snapshot?.activeOperation||"None"}</dd></div></dl></details>
         </section>}
-        {w.selected && <HarnessPanel key={`harness-${w.selected}`} robotId={w.selected} cameras={cameras} />}
-        <RobotPackages key={w.selected} w={w} onPackages={onPackages}/>
+        {section==="status" && w.selected && <DesktopConsole id={w.selected} name={w.active?.name||w.selected}/>}
+        {section==="images" && w.selected && <HarnessPanel key={`harness-${w.selected}`} robotId={w.selected} cameras={cameras} />}
+        {section==="drive" && <RobotPackages key={w.selected} w={w} onPackages={onPackages}/>}
       </div>
       <footer className="robot-panel-footer"><span><i className={runtime.fresh?"is-live":""}/>{runtime.fresh?"Live robot observations":"Waiting for fresh observations"}</span><button className="robot-stop" disabled={!w.selected} onClick={()=>void runtime.run("stop_robot")}><Square size={12} fill="currentColor"/>Stop robot</button></footer>
     </aside>

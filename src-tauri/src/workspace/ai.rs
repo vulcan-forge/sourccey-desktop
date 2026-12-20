@@ -1,6 +1,7 @@
 mod account;
 mod codex;
 mod subscription;
+pub(crate) mod setup;
 pub(super) use account::claim;
 pub(super) async fn delegated(id: &str) -> Result<(), Error> {
     let token = account::session().await;

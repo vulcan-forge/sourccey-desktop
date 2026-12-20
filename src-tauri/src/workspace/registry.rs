@@ -351,6 +351,13 @@ async fn dispatch(a: &Access, name: &str, args: &Value, native_token: Option<&st
             .as_str()
             .ok_or_else(|| error(StatusCode::BAD_REQUEST, "robot_id is required"))?;
         let robot = robot_for_access(a, id)?;
+        // Delegated tools are already checked by metered_dispatch. Only the
+        // native owner can open a local observation link without an account.
+        if name == "connect_robot" && a.admin
+            && !(native_workspace(a) && a.tool_budget.is_none() && robot["bridgeId"] == "desktop-lan")
+        {
+            super::ai::claim(id).await.map_err(|msg| error(StatusCode::PAYMENT_REQUIRED, &msg))?;
+        }
         return super::execution::execute(&robot, name, args)
             .await
             .map_err(|message| error(StatusCode::BAD_REQUEST, &message));

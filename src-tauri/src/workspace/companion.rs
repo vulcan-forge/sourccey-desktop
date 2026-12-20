@@ -80,6 +80,11 @@ async fn call(state: &Companion, origin: &str, input: Value) -> Value {
             return json!({"error":"Pair again in Desktop."});
         };
         if op == "pair" && !g.paired {
+            if let Some(expected) = input["expectedRobot"].as_str() {
+                if expected != g.robot {
+                    return json!({"error":"This code belongs to another robot. Select the same robot in Desktop."});
+                }
+            }
             g.key = Uuid::new_v4().to_string();
             g.paired = true;
             g.expires = Instant::now() + Duration::from_secs(3600);
@@ -148,6 +153,8 @@ mod tests {
             paired: false,
         });
         let pair = json!({"key":"test","op":"pair"});
+        let mismatch = json!({"key":"test","op":"pair","expectedRobot":"different"});
+        assert!(call(&c, "", mismatch).await["error"].is_string());
         let session = call(&c, "", pair.clone()).await;
         assert!(session["key"].is_string());
         assert!(call(&c, "", pair).await["error"].is_string());

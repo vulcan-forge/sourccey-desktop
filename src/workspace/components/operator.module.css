@@ -47,10 +47,21 @@
   cursor: pointer;
   touch-action: none;
 }
-.panel button[aria-pressed="true"],
-.shell button:hover,
-.panel button:hover {
-  background: #a34621;
+.panel button,
+.shell button {
+  transition: filter 140ms ease, border-color 140ms ease;
+}
+.panel button[aria-pressed="true"] {
+  background: #42352f;
+  border-color: #ec985e;
+}
+.shell button:enabled:hover,
+.panel button:enabled:hover {
+  filter: brightness(1.09);
+}
+.shell button:enabled:active,
+.panel button:enabled:active {
+  filter: brightness(0.96);
 }
 .panel button:disabled,
 .shell button:disabled {

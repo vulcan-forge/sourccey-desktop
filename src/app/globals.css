@@ -164,19 +164,6 @@ h1 {
     filter 0.2s,
     transform 0.2s;
 }
-.discover-button:hover {
-  filter: brightness(1.1);
-  transform: translateY(-1px);
-}
-.discover-button:active {
-  transform: translateY(0);
-}
-.discover-button > svg {
-  transition: transform 0.2s;
-}
-.discover-button:hover > svg {
-  transform: translateX(3px);
-}
 .connection-settings {
   margin: 20px auto 0;
   font-size: 11px;
@@ -304,10 +291,6 @@ h1 {
   padding: 9px 11px;
   min-width: 90px;
   white-space: nowrap;
-}
-.connect-button:hover {
-  background: #fb923c18;
-  border-color: #fb923c80;
 }
 .spinner {
   display: inline-block;
@@ -1343,9 +1326,23 @@ h1 {
   font-size: 12px;
   font-weight: 600;
 }
-.discover-button:hover,
-.connect-button:hover {
-  filter: brightness(1.08);
+.discover-button,
+.connect-button {
+  transition: filter 140ms ease, box-shadow 140ms ease;
+}
+.discover-button:enabled:hover,
+.connect-button:enabled:hover {
+  filter: brightness(1.035);
+}
+.discover-button:enabled:active,
+.connect-button:enabled:active {
+  filter: brightness(0.97);
+  box-shadow: inset 0 1px 3px #57290024;
+}
+.discover-button:focus-visible,
+.connect-button:focus-visible {
+  outline: 2px solid #ffceb0;
+  outline-offset: 3px;
 }
 .connect-button {
   background: var(--brand-gradient);
@@ -3122,3 +3119,83 @@ body {
 .agent-settings button:disabled {opacity:.5}
 .agent-settings [role=alert] {color:#ffb399}
 .remote-history {max-height:40vh; overflow:auto; white-space:pre-wrap; overflow-wrap:anywhere}
+
+/* Workspace chrome */
+.app-header-status { display:flex; align-items:center; gap:10px; }
+.account-avatar { display:grid; place-items:center; width:36px; height:36px; border-radius:50%; color:#dfebf4; background:#ffffff08; border:1px solid #ffffff20; transition:background .15s; }
+.account-avatar:hover { background:#ffffff10; }
+.app-header-status .vulcan-access { position:relative; background:none; padding:0; margin:0; width:auto; }
+.app-header-status .vulcan-access form { position:absolute; z-index:90; right:0; top:calc(100% + 10px); display:flex; align-items:stretch; flex-direction:column; gap:12px; width:min(330px,90vw); background:#121c27; border:1px solid #ffffff20; border-radius:16px; padding:20px; box-shadow:0 16px 42px #0007; max-height:75dvh; overflow:auto; text-align:left; font-size:14px; }
+.vulcan-access form button { padding:9px; border-radius:9px; background:#ffffff0d; }
+.vulcan-access form button.connect-button { background:var(--brand-gradient); color:#211203; }
+.chat-sidebar.is-open { width:236px; }
+.workspace .simple-navigation { width:100%; padding:16px 10px; }
+.simple-navigation nav { overflow:auto; flex:1; min-height:0; align-content:start; grid-template-columns:minmax(0,1fr); gap:4px; }
+.simple-navigation nav button { min-height:42px; padding:10px 12px; }
+.composer-bottom > .agent-inline { margin-right:auto; }
+.workspace .composer-bottom { min-width:0; }
+.workspace .robot-camera-grid:has(> .robot-camera-tile:only-child) { max-height:none; }
+@media(max-width:520px){
+  .workspace .robot-observation-state { grid-template-columns:minmax(0,1fr); }
+  .workspace .composer-bottom { gap:5px; }
+  .workspace .agent-inline { gap:4px; }
+}
+.simple-navigation nav h2 { margin:22px 12px 6px; color:#91a2b6; font-weight:500; font-size:11px; letter-spacing:.05em; text-transform:uppercase; }
+.simple-navigation .connected-row { color:#dce6f0; }
+.simple-navigation .connected-row[aria-current] { background:#fb923c0f; color:#ffbb82; }
+.connected-row span { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.connected-row svg, .connected-row i { flex:none; }
+.connected-row i { margin-left:auto; width:6px; height:6px; border-radius:50%; background:#74c69d; }
+@media(min-width:901px) {
+  .workspace-body .chat-sidebar.is-open { position:relative; flex:0 0 236px; inset:auto; box-shadow:none; border-right:1px solid #ffffff10; }
+  .navigation-scrim,.simple-navigation-header { display:none; }
+}
+.workspace .connect-box { margin-top:0; }
+.workspace .connect-stage { padding:18px; }
+.workspace .composer-area { width:100%; max-width:820px; margin:0 auto; }
+.agent-inline { display:inline-flex; align-items:center; gap:7px; padding:7px 11px; border:1px solid #fb923c30; border-radius:99px; font-size:13px; color:#ffba83; background:#fb923c08; transition:background .15s; }
+.agent-inline:hover { background:#fb923c15; }
+.workspace .robot-panel[data-connected="true"],.workspace .robot-details.robot-cloud-panel { width:min(560px,100vw); inset:0 0 0 auto; box-shadow:-14px 0 56px #0005; border-left:1px solid #ffffff15; }
+.section-tabs { display:flex; flex-wrap:wrap; gap:6px; padding:14px 0; margin-bottom:10px; border-bottom:1px solid #ffffff14; }
+.robot-cloud-panel > .section-tabs { padding:12px 18px; margin:0; }
+.section-tabs button,.robot-diagnostics button { display:flex; align-items:center; gap:7px; padding:9px 11px; font-size:13px; font-weight:500; color:#afbdcc; border-radius:9px; background:#ffffff04; transition:background .15s; }
+.section-tabs button:hover,.robot-diagnostics button:hover { background:#ffffff0a; }
+.section-tabs button[aria-pressed=true] { background:#ffac6916; color:#ffb67e; }
+.robot-diagnostics { font-size:14px; padding:14px 0; }
+.robot-diagnostics p { color:#b6c2d0; line-height:1.55; margin:10px 0; }
+.robot-diagnostics dl { margin:12px 0; }
+.robot-diagnostics dl div { display:flex; justify-content:space-between; padding:10px; border-bottom:1px solid #ffffff12; text-transform:capitalize; }
+.robot-diagnostics button { color:#ffb67e; border:1px solid #ffac6930; }
+.robot-panel .robot-status-summary { grid-template-columns:repeat(2,minmax(0,1fr)); }
+.robot-panel .robot-camera-grid,.robot-cloud-panel .robot-live-cameras { grid-template-columns:1fr; }
+.robot-panel .robot-drive-layout { flex-wrap:wrap; }
+.robot-panel .robot-manual-controls > header { flex-wrap:wrap; }
+.robot-panel .robot-status-summary > div { min-width:0; }
+.robot-panel .robot-driving-heading { flex-wrap:wrap; }
+.robot-panel .robot-driving-heading select { max-width:100%; }
+.robot-panel .robot-status-tabs { overflow-x:auto; }
+.robot-panel .robot-arm-state,.robot-panel .robot-base-state,.robot-panel .robot-sensor-state { min-width:0; }
+.robot-lidar-view svg { display:block; width:100%; max-height:380px; }
+.robot-lidar-grid { stroke:#455568; stroke-width:.45; fill:none; }
+.robot-lidar-return { fill:#fbb16b; }
+.robot-lidar-origin { fill:#d2e7f3; }
+.robot-lidar-view text { font-size:6px; fill:#a1afc0; }
+.robot-lidar-view header { display:flex; gap:15px; align-items:center; }
+@media(max-width:600px) {
+  .chat-sidebar.is-open { width:min(270px,100vw); }
+  .section-tabs button { font-size:12px; padding:9px 8px; }
+  .agent-inline { font-size:12px; padding:6px 8px; }
+  .workspace .composer-area { padding:10px; }
+}
+
+
+.pose-reference { display:grid; gap:12px; grid-template-columns: minmax(0,1fr) minmax(0,1.6fr); align-items:end; }
+.pose-reference figure { margin:0; text-align:center; font-size:12px; color:#bbc7d5; }
+.pose-reference img { width:100%; height:auto; border-radius:10px; margin-bottom:8px; }
+
+.robot-section-picker {width:100%; padding:12px 14px; color:inherit; background:#15202b; border:1px solid #ffffff25; border-radius:12px; font:inherit; cursor:pointer}
+.robot-cloud-panel > .robot-section-picker {width:calc(100% - 36px); margin:8px 18px}
+.telemetry-details summary,.pair-options summary {padding:14px 0; cursor:pointer; color:#bbc8d4;font-size:14px}
+
+.agent-option small {display:block;color:#a2b3c4;margin-top:4px;font-size:13px;line-height:1.4}
+.agent-option button {transition:background-color .15s,border-color .15s}

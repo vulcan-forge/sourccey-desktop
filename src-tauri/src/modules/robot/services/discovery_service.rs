@@ -37,7 +37,10 @@ const DISCOVERY_PORT: u16 = 42111;
 const SOURCCEY_COMMAND_PORT: u16 = 5555;
 const SOURCCEY_OBSERVATION_PORT: u16 = 5556;
 const DISCOVERY_TIMEOUT_MS: u64 = 2_500;
-const DISCOVERY_READ_TIMEOUT_MS: u64 = 250;
+const DISCOVERY_READ_TIMEOUT_MS: u64 = 50;
+// Keep the full search window on quiet networks. After the third broadcast
+// allow a final response window, extended for each newly found host.
+const DISCOVERY_QUIET_MS: u64 = 200;
 const DISCOVERY_SEND_INTERVAL_MS: u64 = 200;
 const DISCOVERY_MAX_SEND_ATTEMPTS: usize = 3;
 
@@ -47,6 +50,7 @@ pub struct DiscoveredLanRobotHost {
     pub device_id: Option<String>,
     pub ip_address: String,
     pub host_running: bool,
+    pub kiosk_version: Option<String>,
     pub command_port: u16,
     pub observation_port: u16,
     pub source: String,
@@ -75,8 +79,10 @@ struct SourcceyDiscoveredRobot {
     device_id: Option<String>,
     id: Option<String>,
     discovery_magic: String,
+    protocol: Option<String>,
     robot_type: String,
     host_running: Option<bool>,
+    kiosk_version: Option<String>,
     command_port: Option<u16>,
     observation_port: Option<u16>,
     battery_data: Option<BatteryData>,
@@ -126,6 +132,7 @@ fn broadcast_discover(local_ip: Ipv4Addr) -> Result<Vec<DiscoveredLanRobotHost>,
     let mut send_attempts = 0usize;
     let mut last_send_at = Instant::now() - Duration::from_millis(DISCOVERY_SEND_INTERVAL_MS);
     let deadline = Instant::now() + Duration::from_millis(DISCOVERY_TIMEOUT_MS);
+    let mut last_new_host = None;
     let mut found: HashMap<String, DiscoveredLanRobotHost> = HashMap::new();
 
     while Instant::now() < deadline {
@@ -139,12 +146,21 @@ fn broadcast_discover(local_ip: Ipv4Addr) -> Result<Vec<DiscoveredLanRobotHost>,
             last_send_at = Instant::now();
         }
 
-        let mut buf = [0_u8; 1024];
+        if send_attempts == DISCOVERY_MAX_SEND_ATTEMPTS
+            && last_send_at.elapsed() >= Duration::from_millis(DISCOVERY_QUIET_MS)
+            && last_new_host
+                .is_some_and(|t: Instant| t.elapsed() >= Duration::from_millis(DISCOVERY_QUIET_MS))
+        {
+            break;
+        }
+        let mut buf = [0_u8; 8192];
         match socket.recv_from(&mut buf) {
             Ok((size, src)) => {
                 let payload = String::from_utf8_lossy(&buf[..size]).trim().to_string();
                 if let Some(entry) = parse_discovery_response(&payload, src.ip()) {
-                    found.insert(entry.ip_address.clone(), entry);
+                    if found.insert(entry.ip_address.clone(), entry).is_none() {
+                        last_new_host = Some(Instant::now());
+                    }
                 }
             }
             Err(error) => {
@@ -166,7 +182,14 @@ fn broadcast_discover(local_ip: Ipv4Addr) -> Result<Vec<DiscoveredLanRobotHost>,
 
 fn parse_discovery_response(payload: &str, source_ip: IpAddr) -> Option<DiscoveredLanRobotHost> {
     let parsed = serde_json::from_str::<SourcceyDiscoveredRobot>(payload).ok()?;
-    if parsed.discovery_magic.trim() != DISCOVERY_MAGIC {
+    if parsed.discovery_magic.trim() != DISCOVERY_MAGIC
+        || parsed
+            .protocol
+            .as_deref()
+            .is_some_and(|p| p != "sourccey-lan/v1")
+        || parsed.command_port == Some(0)
+        || parsed.observation_port == Some(0)
+    {
         return None;
     }
     let robot_type = parsed.robot_type.trim();
@@ -181,10 +204,20 @@ fn parse_discovery_response(payload: &str, source_ip: IpAddr) -> Option<Discover
 
     Some(DiscoveredLanRobotHost {
         device_id: parsed.device_id.or(parsed.id).filter(|id| {
-            !id.is_empty() && id.len() <= 128 && id.bytes().all(|b| b.is_ascii_alphanumeric() || b"-_.".contains(&b))
+            !id.is_empty()
+                && id.len() <= 128
+                && id
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b"-_.".contains(&b))
         }),
         ip_address,
         host_running: parsed.host_running.unwrap_or(true),
+        kiosk_version: parsed.kiosk_version.filter(|v| {
+            !v.is_empty()
+                && v.len() <= 40
+                && v.bytes()
+                    .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'.' | b'-'))
+        }),
         command_port: parsed.command_port.unwrap_or(SOURCCEY_COMMAND_PORT),
         observation_port: parsed.observation_port.unwrap_or(SOURCCEY_OBSERVATION_PORT),
         source: "udp-discovery".to_string(),
@@ -382,13 +415,14 @@ mod tests {
 
     #[test]
     fn accepts_extended_discovery_payload_with_host_status() {
-        let payload = r#"{"discovery_magic":"SOURCCEY_DISCOVER_V1","robot_type":"sourccey","host_running":false,"id":"robot-01","command_port":5555,"observation_port":5556}"#;
+        let payload = r#"{"discovery_magic":"SOURCCEY_DISCOVER_V1","robot_type":"sourccey","host_running":false,"kiosk_version":"0.0.2-rc.1","id":"robot-01","command_port":5555,"observation_port":5556}"#;
         let parsed = parse_discovery_response(payload, IpAddr::V4(Ipv4Addr::new(192, 168, 1, 42)))
             .expect("expected discovery response");
 
         assert_eq!(parsed.ip_address, "192.168.1.42");
         assert_eq!(parsed.device_id.as_deref(), Some("robot-01"));
         assert!(!parsed.host_running);
+        assert_eq!(parsed.kiosk_version.as_deref(), Some("0.0.2-rc.1"));
         assert_eq!(parsed.command_port, 5555);
         assert_eq!(parsed.observation_port, 5556);
     }

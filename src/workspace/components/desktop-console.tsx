@@ -3,26 +3,14 @@ import { useCallback, useEffect, useState } from "react";
 import { confirm } from "@tauri-apps/plugin-dialog";
 import { isTauri } from "@tauri-apps/api/core";
 import { desktopInfo, workspaceFetch } from "../lib/transport";
-import { robotTool } from "../lib/robot-runtime";
-import { Operator } from "./operator";
+
 
 export function DesktopConsole({
   id,
   name,
-  more,
-  subscribe,
-}: {
-  id: string;
-  name: string;
-  more: () => void;
-  subscribe: (fn: (s: string) => void) => () => void;
-}) {
+}: {id:string; name:string}) {
   const [code, show] = useState("");
   const [error, fail] = useState("");
-  const call = useCallback(
-    (op: string, args?: Record<string, unknown>) => robotTool(id, op, args),
-    [id],
-  );
   const share = useCallback(async (robot: string | null) => {
     const r = await workspaceFetch("/api/robots/companion", {
       method: "POST",
@@ -38,8 +26,7 @@ export function DesktopConsole({
     return () => clearTimeout(t);
   }, [code]);
   return (
-    <div style={{ flex: "none", maxHeight: "65vh", overflow: "auto" }}>
-      <Operator robot={name} call={call} onMore={more} subscribe={subscribe} />
+    <div className="desktop-sharing">
       {isTauri() && (
         <div style={{ textAlign: "center", fontSize: 14, color: "#ffb27e" }}>
           <button

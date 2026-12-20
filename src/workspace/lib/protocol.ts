@@ -12,6 +12,7 @@ export type Robot = {
   commandPort?: number;
   observationPort?: number;
   hostRunning?: boolean;
+  kioskVersion?: string;
 };
 export type ServerEvent = {
   type: string;

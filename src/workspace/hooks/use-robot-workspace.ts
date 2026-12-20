@@ -62,6 +62,8 @@ export function useRobotWorkspace(defaultAI?: AISelection) {
   const [discover, setDiscover] = useState(true);
   const [fromRobots, setFromRobots] = useState(false);
   const [leftOpen, setLeftOpen] = useState(false);
+  const [robotView, setRobotView] = useState("status");
+  const [camera, setCamera] = useState("all");
   const [rightOpen, setRightOpen] = useState(false);
   const [controls, setControls] = useState(false);
   const [search, setSearch] = useState("");
@@ -77,6 +79,7 @@ export function useRobotWorkspace(defaultAI?: AISelection) {
   const pendingRequests = useRef(
     new Map<string, { chatId: string; robotId: string }>(),
   );
+  const connectingRequest = useRef<{id:string; robot:string} | null>(null);
   const connectingTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const active = robots.find((r) => r.id === selected);
   const runtime = useRobotRuntime(selected);
@@ -139,6 +142,23 @@ export function useRobotWorkspace(defaultAI?: AISelection) {
     setLeftOpen(false);
     return id;
   };
+  const selectRobot = (id: string) => {
+    if (!connected.includes(id)) return;
+    setControls(false);
+    setRightOpen(false);
+    setRobotView("status");
+    setCamera("all");
+    setSelected(id);
+    if (id !== selected) {
+      const existing = chats.find(c => c.robotId === id);
+      if (existing) {
+        setChatId(existing.id);
+        setDraft("");
+      } else newChat(id);
+    }
+    setDiscover(false);
+    setLeftOpen(window.innerWidth > 900);
+  };
   const setChatModel = (id: string, ai: AISelection) =>
     setChats((prev) => prev.map((c) => (c.id === id ? { ...c, ai } : c)));
   const setChatTools = (id: string, toolsEnabled: boolean) =>
@@ -167,6 +187,9 @@ export function useRobotWorkspace(defaultAI?: AISelection) {
   const scanRevision = useRef(0);
   const backFromDiscovery = () => {
     ++scanRevision.current;
+    if (connectingTimer.current) clearTimeout(connectingTimer.current);
+    connectingRequest.current = null;
+    setConnecting(null);
     setError("");
     if (!connected.length) {
       if (timeout.current) clearTimeout(timeout.current);
@@ -184,6 +207,18 @@ export function useRobotWorkspace(defaultAI?: AISelection) {
     setFromRobots(false);
   };
   const scan = async () => {
+    // Refresh the current socket without tearing down connected robots.
+    if (connected.length && socket.current?.readyState === WebSocket.OPEN) {
+      setTransport("scanning");
+      setError("");
+      if (timeout.current) clearTimeout(timeout.current);
+      timeout.current = setTimeout(() => {
+        setTransport("online");
+        setError("Discovery timed out. Your current connection is still open.");
+      }, 10000);
+      socket.current.send(JSON.stringify({type:"discover"}));
+      return;
+    }
     const revision = ++scanRevision.current;
     try {
       const response = await workspaceFetch("/api/robots/session", {
@@ -230,6 +265,7 @@ export function useRobotWorkspace(defaultAI?: AISelection) {
     clearRequests();
     if (timeout.current) clearTimeout(timeout.current);
     if (connectingTimer.current) clearTimeout(connectingTimer.current);
+    connectingRequest.current = null;
     setConnecting(null);
     setTransport("scanning");
     setError("");
@@ -257,6 +293,9 @@ export function useRobotWorkspace(defaultAI?: AISelection) {
         setRobots(data.robots!);
         setMode(data.mode || "local");
       } else if (data.type === "connected" && data.robotId) {
+        const attempt = connectingRequest.current;
+        if (!attempt || attempt.robot !== data.robotId || (data.requestId && data.requestId !== attempt.id)) return;
+        connectingRequest.current = null;
         if (connectingTimer.current) clearTimeout(connectingTimer.current);
         setConnecting(null);
         setConnected((prev) => [...new Set([...prev, data.robotId!])]);
@@ -265,6 +304,10 @@ export function useRobotWorkspace(defaultAI?: AISelection) {
         setLastSeen((prev) => ({ ...prev, [data.robotId!]: Date.now() }));
         setNow(Date.now());
         newChat(data.robotId);
+        setRobotView("status");
+        setCamera("all");
+        setRightOpen(false);
+        setLeftOpen(window.innerWidth > 900);
         setNotice("");
       } else if (data.type === "telemetry" && data.robot) {
         setRobots((prev) =>
@@ -282,7 +325,15 @@ export function useRobotWorkspace(defaultAI?: AISelection) {
         setDiscover(true);
         setControls(false);
       } else if (["reply", "ack", "error"].includes(data.type)) {
-        if (data.type === "error" && data.robotId) { setConnecting(null); if (connectingTimer.current) clearTimeout(connectingTimer.current); }
+        // Older bridges omit both identifiers when a discovery entry expires.
+        const attempt = connectingRequest.current;
+        if (data.type === "error" && attempt &&
+            (!data.requestId || data.requestId === attempt.id) &&
+            (!data.robotId || data.robotId === attempt.robot)) {
+          connectingRequest.current = null;
+          if (connectingTimer.current) clearTimeout(connectingTimer.current);
+          setConnecting(null);
+        }
         const request = data.requestId
           ? pendingRequests.current.get(data.requestId)
           : undefined;
@@ -331,7 +382,11 @@ export function useRobotWorkspace(defaultAI?: AISelection) {
       if (connectingTimer.current) clearTimeout(connectingTimer.current);
       clearRequests();
       setTransport("offline");
+      setSelected(null);
+      setRightOpen(false);
+      setDiscover(true);
       setConnected([]);
+      connectingRequest.current = null;
       setConnecting(null);
       setControls(false);
       setError("Connection closed. Discover robots to reconnect.");
@@ -339,15 +394,28 @@ export function useRobotWorkspace(defaultAI?: AISelection) {
   };
   const connect = (robot: Robot) => {
     setError("");
+    if (connectingRequest.current) return;
+    const requestId = uid();
+    connectingRequest.current = {id:requestId, robot:robot.id};
     setConnecting(robot.id);
-    if (!transmit({ type: "connect", robotId: robot.id })) {
+    if (!transmit({ type: "connect", robotId: robot.id, requestId })) {
+      connectingRequest.current = null;
       setConnecting(null);
       return;
     }
     connectingTimer.current = setTimeout(() => {
+      if (connectingRequest.current?.id !== requestId) return;
+      connectingRequest.current = null;
       setConnecting(null);
-      setError("The robot did not confirm the connection. Try again.");
-    }, 190000);
+      // Don't allow a late native reply to select a robot after a retry.
+      if (!connected.length && socket.current) {
+        socket.current.onclose = null;
+        socket.current.close();
+        socket.current = null;
+        setTransport("offline");
+      }
+      setError("Connection timed out. Check the robot host and your Vulcan account, then scan again.");
+    }, 25000);
   };
   const request = (type: "chat" | "command", value: string) => {
     if (!ready || !chat || pending) return;
@@ -412,6 +480,7 @@ export function useRobotWorkspace(defaultAI?: AISelection) {
     if (selected) transmit({ type: "disconnect", robotId: selected });
     setConnected((prev) => prev.filter((id) => id !== selected));
     setSelected(null);
+    setRightOpen(false);
     setDiscover(true);
     setRightOpen(false);
     setControls(false);
@@ -464,6 +533,7 @@ export function useRobotWorkspace(defaultAI?: AISelection) {
     setDiscover,
     leftOpen,
     setLeftOpen,
+    selectRobot, robotView, setRobotView, camera, setCamera,
     rightOpen,
     setRightOpen,
     controls,

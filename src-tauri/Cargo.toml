@@ -23,6 +23,9 @@ tauri-build = { version = "2", features = [] }
 
 [dependencies]
 base64 = "0.22"
+tar = "0.4"
+flate2 = "1"
+tempfile = "3"
 axum = { version = "0.8", features = ["ws"] }
 tauri = { version = "2", features = [] }
 tauri-plugin-opener = "2"

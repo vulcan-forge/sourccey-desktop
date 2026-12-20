@@ -503,6 +503,7 @@ fn main() {
             //----------------------------------------------------------//
             workspace::workspace_request,
             workspace::workspace_info,
+            workspace::ai::setup::agent_setup,
             packages::list_packages,
             packages::install_package,
             packages::slam::connect_slam_package,

@@ -498,7 +498,6 @@ async fn execute_inner(robot: &Value, name: &str, args: &Value) -> Result<Value,
         if robot["hostRunning"] == false {
             return Err("Start the robot host before connecting".into());
         }
-        super::ai::claim(id).await?;
         let result = super::robot_io::request(&app,"connect",json!({"ipAddress":ip,"commandPort":robot["commandPort"].as_u64().unwrap_or(5555),"observationPort":robot["observationPort"].as_u64().unwrap_or(5556)})).await?;
         {
             let mut h = history();

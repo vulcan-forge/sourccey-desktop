@@ -155,7 +155,7 @@ pub(super) async fn device(op: &str, body: &Value, agents: &[String]) -> ApiResu
 pub(in crate::workspace) async fn claim(id: &str) -> Result<(), String> {
     let token = session().await;
     if token.is_empty() {
-        return Err("Link Vulcan in Desktop agents to connect your first robot.".into());
+        return Err("Open the account menu to link Vulcan for remote access. Local connections work without signing in.".into());
     }
     post("robot", &token, json!({"robot":id}))
         .await

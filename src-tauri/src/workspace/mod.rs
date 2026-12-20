@@ -1,4 +1,4 @@
-mod ai;
+pub(crate) mod ai;
 mod companion;
 mod astra;
 mod camera_teleop;
@@ -83,6 +83,21 @@ async fn session(socket: WebSocket, token: String) {
         let _ = registry::browser_tool(&token, "disconnect_robot", &json!({"robot_id":id})).await;
     }
 }
+fn unique_robot<'a>(list: &'a Value, id: &str) -> Option<&'a Value> {
+    let mut matches = list.as_array()?.iter().filter(|r| r["id"] == id);
+    let robot = matches.next()?;
+    matches.next().is_none().then_some(robot)
+}
+
+fn matching_robot<'a>(previous: Option<&Value>, current: &'a Value, id: &str) -> Option<&'a Value> {
+    let previous = previous?;
+    let robot = unique_robot(current, id)?;
+    ["bridgeId", "ipAddress", "commandPort", "observationPort", "localId"]
+        .iter()
+        .all(|key| previous[*key] == robot[*key])
+        .then_some(robot)
+}
+
 async fn session_loop(mut socket: WebSocket, token: String, connected: &mut HashSet<String>) {
     let demo = simulator_enabled() && !registry::browser_allowed(&token);
     let connection_mode = if demo { "simulator" } else { "bridge" };
@@ -93,6 +108,7 @@ async fn session_loop(mut socket: WebSocket, token: String, connected: &mut Hash
             registry::browser_robots(&token)
         }
     };
+    let mut discovered = json!([]);
     let mut stopped = HashSet::<String>::new();
     let mut tick = tokio::time::interval(Duration::from_secs(2));
     loop {
@@ -112,14 +128,36 @@ async fn session_loop(mut socket: WebSocket, token: String, connected: &mut Hash
                 let kind = data["type"].as_str().unwrap_or("");
                 let request_id = data["requestId"].as_str().unwrap_or("");
                 let id = data["robotId"].as_str().unwrap_or("");
-                let valid = visible_robots().as_array().unwrap().iter().any(|r| r["id"] == id);
+
                 let reply = match kind {
-                    "discover" => {if !demo{let _=registry::browser_tool(&token,"discover_robots",&json!({})).await;}json!({"type":"discovered","robots":visible_robots(),"mode":connection_mode})},
-                    "connect" if valid => {
-                        let robot = visible_robots().as_array().unwrap().iter().find(|r|r["id"]==id).cloned().unwrap();
+                    "discover" => {
+                        if !demo {
+                            let _ = registry::browser_tool(&token,"discover_robots",&json!({})).await;
+                        }
+                        discovered = visible_robots();
+                        json!({"type":"discovered","robots":discovered,"mode":connection_mode})
+                    },
+                    "connect" => {
+                        let previous = unique_robot(&discovered, id);
+                        let mut current = visible_robots();
+                        // Discovery entries expire after 20 seconds. Refresh a stale LAN
+                        // selection once and never silently retarget an old Connect button.
+                        if !demo && connected.is_empty()
+                            && previous.is_some_and(|r| r["bridgeId"] == "desktop-lan")
+                            && unique_robot(&current, id).is_none()
+                        {
+                            let _ = scan_lan(&token).await;
+                            current = visible_robots();
+                        }
+                        let Some(robot) = matching_robot(previous, &current, id) else {
+                            let failure = json!({"type":"error","robotId":id,"requestId":request_id,
+                                "message":"This robot is no longer available at the discovered address. Scan again and select it."});
+                            if !send(&mut socket, failure).await { return; }
+                            continue;
+                        };
                         let result = if !demo && robot["bridgeId"]=="desktop-lan" { registry::browser_tool(&token,"connect_robot",&json!({"robot_id":id})).await } else if !demo { ai::claim(robot["localId"].as_str().unwrap_or(id)).await.map(|_| json!({})).unwrap_or_else(|error|json!({"error":error})) } else { json!({}) };
-                        if result.get("error").is_some() { json!({"type":"error","robotId":id,"message":result["error"]}) }
-                        else { connected.insert(id.into()); json!({"type":"connected","robotId":id,"mode":connection_mode}) }
+                        if result.get("error").is_some() { json!({"type":"error","robotId":id,"requestId":request_id,"message":result["error"]}) }
+                        else { connected.insert(id.into()); json!({"type":"connected","robotId":id,"requestId":request_id,"mode":connection_mode}) }
                     },
                     "disconnect" => { if !demo { let _=registry::browser_tool(&token,"disconnect_robot",&json!({"robot_id":id})).await; } connected.remove(id); json!({"type":"disconnected","robotId":id}) },
                     "ping" => json!({"type":"pong"}),
@@ -152,6 +190,17 @@ async fn session_loop(mut socket: WebSocket, token: String, connected: &mut Hash
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn connect_requires_the_same_unambiguous_discovery_target() {
+        let row = json!({"id":"a","bridgeId":"desktop-lan","ipAddress":"192.168.1.2","commandPort":5555,"observationPort":5556});
+        assert!(matching_robot(Some(&row), &json!([row]), "a").is_some());
+        assert!(matching_robot(None, &json!([row]), "a").is_none());
+        assert!(matching_robot(Some(&row), &json!([]), "a").is_none());
+        assert!(matching_robot(Some(&row), &json!([row,row]), "a").is_none());
+        let mut changed = row.clone();
+        changed["ipAddress"] = json!("192.168.1.3");
+        assert!(matching_robot(Some(&row), &json!([changed]), "a").is_none());
+    }
     #[test]
     fn demo_devices_require_explicit_opt_in() {
         assert_eq!(robot_catalog(false), json!([]));
@@ -215,7 +264,8 @@ pub async fn start(dev_origin: Option<String>) -> Result<DesktopWorkspace, Strin
 #[tauri::command]
 pub fn workspace_info(state: tauri::State<'_, DesktopWorkspace>) -> Value {
     let endpoint = state.origin.replacen("http:", "ws:", 1) + "/ws";
-    json!({"origin":state.origin,"endpoint":endpoint,"socketEndpoint":format!("{}?token={}",endpoint,state.robot_token)})
+    let staging = option_env!("VULCAN_APP_ORIGIN") == Some("https://app.staging.vulcanrobotics.ai");
+    json!({"staging":staging,"origin":state.origin,"endpoint":endpoint,"socketEndpoint":format!("{}?token={}",endpoint,state.robot_token)})
 }
 
 #[tauri::command]
@@ -296,7 +346,7 @@ async fn scan_lan(token: &str) -> Result<(), String> {
                     "model":host.robot_type.unwrap_or_else(||"Sourccey".into()),
                     "battery":null,"latency":null,"temperature":host.thermal_data.and_then(|t| t.temperature_celsius),
                     "signal":null,"readOnly":false,"bridgeId":"desktop-lan",
-                    "ipAddress":host.ip_address,"hostRunning":host.host_running,"commandPort":host.command_port,"observationPort":host.observation_port})
+                    "ipAddress":host.ip_address,"kioskVersion":host.kiosk_version,"hostRunning":host.host_running,"commandPort":host.command_port,"observationPort":host.observation_port})
             }).collect();
             registry::update_desktop_lan(token, robots);
             Ok(())

@@ -9,9 +9,11 @@ type Bridge = { id: string; name: string; online: boolean; robotCount: number };
 const subscribe = () => () => {};
 export function RobotConnections({
   open,
+  externalOnly = false,
   onClose,
 }: {
   open: boolean;
+  externalOnly?: boolean;
   onClose: () => void;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
@@ -142,12 +144,12 @@ export function RobotConnections({
          />
         <div>
           <Link2 size={19} />
-          <h2 id="robot-connections-title">Robot connections</h2>
+          <h2 id="robot-connections-title">{externalOnly?"External agents":"Robot connections"}</h2>
         </div>
 
       </div>
       <div className="ai-dialog-content">
-        <ConnectionIntro icon={<Link2 size={20}/>} title="Robot connections" subtitle="Pair devices and manage MCP access"/>
+        {!externalOnly && <><ConnectionIntro icon={<Link2 size={20}/>} title="Robot connections" subtitle="Pair devices and manage MCP access"/>
         <h3>Local bridges</h3>
         <p className="provider-note">
           Pair a bridge to add robots. LAN discovery also works directly.
@@ -206,6 +208,7 @@ export function RobotConnections({
             </p>
           </div>
         )}
+        </>}
         <div className="connected-providers">
           <h3>Agent access</h3>
           <p className="provider-note">
@@ -249,7 +252,7 @@ export function RobotConnections({
                 </button>
               </div>
               {copied === "token" && <small>Copied</small>}
-              {issuedScope==="robots:read" && <details>
+              {issuedScope==="robots:read" && <details open={externalOnly}>
                 <summary>Gemini CLI and Grok Build setup</summary>
                 <p>Use the account signed in to your external client. Merge the template into its private MCP settings. Templates omit your token. Restarting Desktop changes the endpoint and ends access.</p>
                 {(["Gemini CLI","Grok Build"] as const).map(client=>{

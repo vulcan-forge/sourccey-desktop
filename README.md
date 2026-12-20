@@ -59,19 +59,22 @@ process memory. The frontend uses Tauri IPC for API calls. WebSocket connections
 use an authenticated loopback endpoint. No cloud account or external relay is
 required to open the app.
 
-Open **Agents** and connect the current Codex CLI or Claude Code after signing in
-with `codex login` using ChatGPT or `claude auth login`. The executable must be
-available to the desktop app. Each client uses its signed-in default model.
+Open **Agents** to check the official Codex and Claude Code logins. Select
+**Connect** for a signed-in client, **Sign in** for an existing installation,
+or **Set up** to download and verify the pinned official package and start
+browser sign-in. Desktop installs missing clients in its local data directory
+without changing PATH. Provider usage limits apply. Use **External agents**
+for MCP client templates. Each built-in client uses its signed-in default model.
 Chat works without linking Vulcan when robot tools are off.
 Teleoperator uses a separate OpenAI API connection.
 
-For robot access, select **Sign in with Vulcan** in **Agents**, check the matching code and approve on the website. The allowance is one robot
+For metered agent tools, select **Sign in with Vulcan** in the top-right account menu, check the matching code and approve on the website. The allowance is one robot
 and 50 successful robot tasks per Vulcan account across all clients.
 Additional robots or tasks require an active subscription. Access is checked
 online. The system credential manager restores your session after restarting. Linux requires an unlocked Secret Service keyring.
 
 Web and phone requests are opt-in. Link the same account on each device, enable
-remote chat in **Agents**, then review the conversation and approve or decline
+web and phone requests in the account menu, then review the conversation and approve or decline
 each request on this desktop. The hosted app relays that conversation and reply.
 The desktop keeps the provider login local. The build uses `VULCAN_APP_ORIGIN`
 (default `https://app.vulcanrobotics.ai`) and `NEXT_PUBLIC_VULCAN_SITE`
@@ -245,4 +248,4 @@ is available; users choose when to download, install, and restart.
 
 ## Vulcan Plus
 
-Link the same Vulcan account in **Agents** and on each device. Upgrade and manage billing through **Account → Vulcan plan** on the website. Returning to the desktop refreshes usage. Sessions expire after 90 days of inactivity or when revoked under **Account → Devices**. The app checks official CLI login status on startup. Only provider names and the per-device sharing preference are saved in the webview. The subscription survives sign-out. Phone chat can share its task reservation with a paired desktop on the same account. Deploy the matching Vulcan app service first. See `vulcan-app/docs/subscriptions.md`.
+Link the same Vulcan account in the account menu and on each device. Upgrade and manage billing through **Account → Vulcan plan** on the website. Returning to the desktop refreshes usage. Sessions expire after 90 days of inactivity or when revoked under **Account → Devices**. The app checks official CLI login status on startup. Only provider names and the per-device sharing preference are saved in the webview. The subscription survives sign-out. Phone chat can share its task reservation with a paired desktop on the same account. Deploy the matching Vulcan app service first. See `vulcan-app/docs/subscriptions.md`.

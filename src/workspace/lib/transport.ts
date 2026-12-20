@@ -1,6 +1,6 @@
 import { invoke, isTauri } from "@tauri-apps/api/core";
 
-type WorkspaceInfo = { origin: string; endpoint: string; socketEndpoint: string };
+type WorkspaceInfo = { staging?: boolean; origin: string; endpoint: string; socketEndpoint: string };
 export const desktopInfo = () => invoke<WorkspaceInfo>("workspace_info");
 
 /** The static Tauri bundle has no Next API server. All credentials go through native IPC. */
