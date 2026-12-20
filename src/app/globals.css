@@ -3199,3 +3199,7 @@ body {
 
 .agent-option small {display:block;color:#a2b3c4;margin-top:4px;font-size:13px;line-height:1.4}
 .agent-option button {transition:background-color .15s,border-color .15s}
+
+.agent-steps ol {list-style:decimal; padding-left:18px; color:#a2b3c4; margin:12px 0 6px; font-size:14px; line-height:1.7}
+.agent-steps [aria-current=step] {color:#ffe1bc}
+.agent-steps button.agent-link {margin-top:12px; font-size:13px}

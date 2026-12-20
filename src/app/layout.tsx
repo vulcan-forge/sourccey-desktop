@@ -5,7 +5,7 @@ import Script from 'next/script';
 import './globals.css';
 
 export const metadata: Metadata = {
-    title: 'Sourccey Vulcan',
+    title: 'Vulcan Studio',
     description: 'Vulcan Studio is the #1 hub of robotics control. Command and control your fleet of Sourccey robots.',
 };
 

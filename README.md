@@ -60,9 +60,10 @@ use an authenticated loopback endpoint. No cloud account or external relay is
 required to open the app.
 
 Open **Agents** to check the official Codex and Claude Code logins. Select
-**Connect** for a signed-in client, **Sign in** for an existing installation,
-or **Set up** to download and verify the pinned official package and start
-browser sign-in. Desktop installs missing clients in its local data directory
+**Connect** for a signed-in client or **Set up** to see the steps.
+**Install** downloads and verifies the pinned official package when needed.
+**Open** starts browser sign-in. Use **Check again** after signing in elsewhere.
+Desktop installs missing clients in its local data directory
 without changing PATH. Provider usage limits apply. Use **External agents**
 for MCP client templates. Each built-in client uses its signed-in default model.
 Chat works without linking Vulcan when robot tools are off.

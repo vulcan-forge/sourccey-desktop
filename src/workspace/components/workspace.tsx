@@ -252,7 +252,7 @@ export function Workspace() {
           </button>
           <button
             className="brand"
-            aria-label="Vulcan home"
+            aria-label="Vulcan Studio home"
             onClick={() => w.setDiscover(true)}
           >
             <Image
@@ -262,7 +262,7 @@ export function Workspace() {
               alt=""
               priority
             />
-            <span>Vulcan Robotics</span>
+            <span>Vulcan Studio</span>
           </button>
         </div>
         <div className="app-header-status">

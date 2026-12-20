@@ -1,5 +1,4 @@
 "use client";
-import { DesktopConsole } from "./desktop-console";
 import { Diagnostics, SectionTabs } from "./robot-sections";
 import { HarnessPanel } from "../harness/panel";
 import { Teleoperator } from "./teleoperator";
@@ -234,7 +233,6 @@ function ConnectedRobotDetails({ w, onPackages }: { w: Workspace; onPackages: ()
           <div role="tabpanel" id={`robot-${statusTab}-content`} aria-labelledby={`robot-${statusTab}-tab`}>{statusTab==="observations"?<Observations connection={connection}/>:<History kind={statusTab==="actions"?"Actions":"Events"} entries={(statusTab==="actions"?runtime.snapshot?.actions:runtime.snapshot?.events)||[]}/>}</div>
           </details><details className="robot-connection-details"><summary>Connection details</summary><dl><div><dt>Protocol</dt><dd>{connection?.protocolVersion??"—"}</dd></div><div><dt>Address</dt><dd>{w.active?.ipAddress||"—"}</dd></div><div><dt>Commands / observations</dt><dd>{connection?.commandPort??w.active?.commandPort??"—"} / {connection?.observationPort??w.active?.observationPort??"—"}</dd></div><div><dt>Active operation</dt><dd>{runtime.snapshot?.activeOperation||"None"}</dd></div></dl></details>
         </section>}
-        {section==="status" && w.selected && <DesktopConsole id={w.selected} name={w.active?.name||w.selected}/>}
         {section==="images" && w.selected && <HarnessPanel key={`harness-${w.selected}`} robotId={w.selected} cameras={cameras} />}
         {section==="drive" && <RobotPackages key={w.selected} w={w} onPackages={onPackages}/>}
       </div>

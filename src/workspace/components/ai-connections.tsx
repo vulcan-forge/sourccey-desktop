@@ -61,45 +61,48 @@ export function AIConnections({
         }
         return ()=>{active=false;};
     },[open,accountOnly]);
-    function cancelSetup(){
+    const [expanded, setExpanded] = useState<AIProviderId>();
+    function cancelSetup() {
         attempt.current++;
-        if(progress) void setup(progress.id,'cancel').catch(()=>{});
+        if (progress) void setup(progress.id, 'cancel').catch(() => {});
         setProgress(undefined);
+        setExpanded(undefined);
         setChecks({});
         setError('');
         onClose();
     }
-    async function connect(id:AIProviderId){
-        const n=++attempt.current;
+    async function connect(id: AIProviderId, action: 'probe' | 'install' | 'login' | 'connect') {
+        const n = ++attempt.current;
         setError('');
+        setExpanded(id);
         try {
-            let phase=checks[id];
-            if (phase==='failed'){
-                setProgress({id,text:'Checking this computer…'});
-                phase=await setup(id,'probe');
-                setChecks(old=>({...old,[id]:phase}));
-                if(phase!=='ready')return;
+            if (action === 'install') {
+                setProgress({ id, text: 'Downloading and verifying…' });
+                const result = await setup(id, 'install');
+                if (attempt.current !== n || result === 'cancelled') return;
+                // A new client can reuse an existing login. Never open a browser here.
+                action = 'probe';
             }
-            if(phase==='missing'){
-                setProgress({id,text:'Downloading and verifying…'});
-                phase=await setup(id,'install');
-                if(attempt.current!==n || phase==='cancelled')return;
-                setChecks(old=>({...old,[id]:'login'}));
+            if (action !== 'connect') {
+                setProgress({ id, text: action === 'login' ? 'Finish sign-in in your browser…' : 'Checking this computer…' });
+                const phase = await setup(id, action);
+                if (attempt.current !== n || phase === 'cancelled') return;
+                setChecks(old => ({ ...old, [id]: phase }));
+                if (phase !== 'ready' || action === 'probe') return;
             }
-            if(phase==='login'||phase==='installed'){
-                setProgress({id,text:'Finish sign-in in your browser…'});
-                phase=await setup(id,'login');
-            }
-            if(attempt.current!==n || phase!=='ready')return;
-            setProgress({id,text:'Connecting…'});
-            const c=await ai.connectProvider(id);
-            if(attempt.current!==n)return;
-            if(c){setChecks({});onConnected(c);onClose();}
-            else setChecks(old=>({...old,[id]:'failed'}));
-        } catch(e) {
-            if(attempt.current===n)setError(String(e));
+            setProgress({ id, text: 'Connecting…' });
+            const c = await ai.connectProvider(id);
+            if (attempt.current !== n) return;
+            if (c) {
+                setExpanded(undefined);
+                setChecks({});
+                onConnected(c);
+                onClose();
+            } else setChecks(old => ({ ...old, [id]: 'failed' }));
+        } catch (e) {
+            if (attempt.current === n) setError(String(e));
         } finally {
-            if(attempt.current===n)setProgress(undefined);
+            if (attempt.current === n) setProgress(undefined);
         }
     }
     const ref = useRef<HTMLDialogElement>(null),
@@ -206,17 +209,49 @@ export function AIConnections({
                 <div className="ai-dialog-content agent-settings">
                     {!accountOnly ? <>
                         <p>Choose an agent to use with your subscription. Your plan’s usage limits apply.</p>
-                        {aiProviders.map(({id,name})=>{
-                            const linked=ai.connections.some(c=>c.provider===id);
-                            const phase=checks[id];
-                            const action=linked?'Disconnect':phase==='ready'?'Connect':phase==='missing'?'Set up':phase==='login'?'Sign in':phase==='failed'?'Retry':'Checking…';
-                            const label=id==='codex'?'ChatGPT':'Claude';
-                            const detail=progress?.id===id?progress.text:linked?'Connected':phase==='ready'?'Signed in':phase==='missing'?'Install on this computer':phase==='login'?'Sign in with '+label:phase==='failed'?'Unable to verify sign-in':'Checking this computer…';
+                        {aiProviders.map(({ id, name }) => {
+                            const linked = ai.connections.some(c => c.provider === id);
+                            const phase = checks[id];
+                            const show = expanded === id && !linked;
+                            const label = id === 'codex' ? 'ChatGPT' : 'Claude';
+                            const action = linked ? 'Disconnect' : phase === 'ready' ? 'Connect' :
+                                phase === 'failed' ? 'Retry' : !phase ? 'Checking…' :
+                                !show ? 'Set up' : phase === 'missing' ? 'Install' : 'Open';
+                            const detail = progress?.id === id ? progress.text : linked ? 'Connected' :
+                                phase === 'ready' ? 'Signed in' : phase === 'missing' ? 'Install on this computer' :
+                                phase === 'login' ? 'Sign in with ' + label : phase === 'failed' ?
+                                'Unable to verify sign-in' : 'Checking this computer…';
+                            function choose() {
+                                if (linked) return void ai.disconnect(id);
+                                if (phase === 'ready') return void connect(id, 'connect');
+                                if (phase === 'failed') return void connect(id, 'probe');
+                                if (!show) {
+                                    setError('');
+                                    setExpanded(id);
+                                    return;
+                                }
+                                void connect(id, phase === 'missing' ? 'install' : 'login');
+                            }
                             return <section className="agent-option" key={id}>
                                 <Bot size={20} aria-hidden="true"/>
-                                <div><strong>{name}</strong><small role="status">{detail}</small></div>
-                                <button disabled={locked || (!linked && !phase)} className={linked?'':'agent-connect'} aria-label={action+' '+name}
-                                    onClick={()=>linked?void ai.disconnect(id):void connect(id)}>{action}</button>
+                                <div>
+                                    <strong>{name}</strong>
+                                    <small role="status">{detail}</small>
+                                    {show && <div className="agent-steps">
+                                        <ol>
+                                            <li aria-current={phase === 'missing' ? 'step' : undefined}>
+                                                {phase === 'missing' ? 'Install ' + name : phase === 'failed' ? 'Check installation' : 'Installed'}
+                                            </li>
+                                            <li aria-current={phase === 'login' ? 'step' : undefined}>
+                                                {phase === 'ready' ? 'Signed in' : 'Sign in with ' + label}
+                                            </li>
+                                        </ol>
+                                        {phase === 'login' && !progress && <small>Open the sign-in page in your browser. Chat starts when your login is verified.</small>}
+                                        {!progress && <button className="agent-link" disabled={locked} onClick={() => void connect(id, 'probe')}>Check again</button>}
+                                    </div>}
+                                </div>
+                                <button disabled={locked || (!linked && !phase)} className={linked ? '' : 'agent-connect'}
+                                    aria-label={action + ' ' + name} onClick={choose}>{action}</button>
                             </section>;
                         })}
                         {progress && <button onClick={cancelSetup}>Cancel setup</button>}

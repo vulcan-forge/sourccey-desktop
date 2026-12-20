@@ -31,8 +31,8 @@ await page.addInitScript(({ frame }) => {
     invoke: async (command, args = {}) => {
       state.calls.push({ command, args });
       if (command === 'agent_setup') {
-        if(args.action==='probe')return args.provider==='codex'?'ready':'missing';
-        if(args.action==='install')return 'installed';
+        if(args.action==='probe')return args.provider==='codex'?'ready':state.claudeInstalled?'login':'missing';
+        if(args.action==='install'){state.claudeInstalled=true;return 'installed';}
         if(args.action==='login')throw 'Sign-in was not completed.';
         return 'cancelled';
       }
@@ -407,12 +407,21 @@ try {
   await robot.getByRole('button',{name:'Close robotics',exact:true}).click();
   console.log('PASS installed LeRobot teleop, replay, policy, and stop flows');
   if(!await page.locator('#workspace-navigation').isVisible()) await page.getByRole('button',{name:'Open navigation',exact:true}).click();
+  assert.equal(await page.title(),"Vulcan Studio");
+  await page.getByRole("button",{name:"Vulcan Studio home"}).waitFor();
   await page.getByRole('button', { name: 'Agents', exact: true }).click();
   assert.equal(await page.getByRole('textbox', { name: /API key/ }).count(), 0);
   assert.equal(await page.getByText('codex login').count(),0);
   await page.getByRole('button',{name:'Set up Claude Code'}).click();
+  await page.getByRole('button',{name:'Install Claude Code'}).click();
+  const openLogin=page.getByRole('button',{name:'Open Claude Code'});
+  await openLogin.waitFor();
+  await page.getByRole('button',{name:'Check again'}).click();
+  await page.waitForFunction(()=>window.__workspaceTest.calls.filter(c=>c.command==='agent_setup'&&c.args.provider==='claude'&&c.args.action==='probe').length>=3);
+  assert.equal(await page.evaluate(()=>window.__workspaceTest.calls.some(c=>c.command==='agent_setup'&&c.args.action==='login')),false);
+  await openLogin.click();
   await page.getByText('Sign-in was not completed.').waitFor();
-  await page.getByRole('button',{name:'Sign in Claude Code'}).waitFor();
+  await openLogin.waitFor();
   await page.getByRole('button', { name: 'Connect Codex', exact: true }).click();
   await page.getByRole('dialog',{name:'Desktop agents'}).waitFor({state:'hidden'});
   assert.equal(await page.evaluate(()=>window.__workspaceTest.calls.find(c=>c.command==='workspace_request'&&c.args.area==='ai'&&c.args.action==='connect').args.body.provider),'codex');
