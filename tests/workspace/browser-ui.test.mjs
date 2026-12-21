@@ -464,6 +464,8 @@ try {
   await page.getByRole('button',{name:'Close LiDAR'}).click();
   await robot.getByLabel('LiDAR observation').getByRole('img',{name:/1 metre radius/}).waitFor();
   await robot.locator('.robot-servo-controls > summary').click();
+  assert.equal(await robot.getByLabel('Joint step',{exact:true}).inputValue(),"100");
+  assert.deepEqual(await robot.locator(".joint-step button").allTextContents(),["1","10","25","100"]);
   await robot.getByLabel('Joint step',{exact:true}).fill('101');
   assert(await robot.getByLabel('Increase left shoulder_pan').isDisabled());
   await robot.getByRole('button',{name:'10',exact:true}).click();
@@ -557,7 +559,7 @@ try {
   // Separate commanded velocity from mechanical top speed: immediate
   // simulated servo, asynchronous encoder and native IPC polling.
   await page.evaluate(()=>{window.__workspaceTest.sim.trackJog=true;});
-  for(const speed of [1,10,100]){
+  for(const speed of [1,10,25,100]){
     await robot.getByRole("button",{name:String(speed),exact:true}).click();
     const beforeHold=(await simTrace()).length;
     await minus.hover();await page.mouse.down();
@@ -576,6 +578,33 @@ try {
     assert.equal((await simTrace()).length,held.length+beforeHold,"release must stop jogging");
   }
   await page.evaluate(()=>{window.__workspaceTest.sim.trackJog=false;});
+  // A loaded shoulder can only follow at 45 units/s with 80 ms encoder lag.
+  const liftUp=robot.getByLabel("Increase left shoulder_lift");
+  const liftDown=robot.getByLabel("Decrease left shoulder_lift");
+  const liftIndex=(await simTrace()).length;
+  await liftUp.hover();await page.mouse.down();
+  await page.waitForFunction(n=>window.__workspaceTest.sim.trace.length>=n+10,liftIndex);
+  assert.equal(await robot.locator(".arm-pair [data-jogging]:disabled").count(),0);
+  assert.equal(await robot.locator(".arm-pair .arm-adjust:disabled").count(),0);
+  assert(await goal.isEnabled() && await liftDown.isEnabled());
+  await page.mouse.up();
+  const liftTrace=(await simTrace()).slice(liftIndex);
+  assert(liftTrace.every((p,i)=>p.key==="left_shoulder_lift.pos" && p.goal-p.position<=16.01 &&
+    (!i || (p.goal>liftTrace[i-1].goal && p.goal-liftTrace[i-1].goal<=7.501))));
+  assert(liftTrace[0].goal<=1.1 && liftTrace[1].goal<6,"lift starts smoothly");
+  await page.waitForTimeout(400);
+  assert.equal((await simTrace()).length,liftIndex+liftTrace.length,"no delayed 100-unit click on release");
+  await liftDown.focus();await page.keyboard.down("Space");
+  await page.waitForFunction(n=>window.__workspaceTest.sim.trace.length>=n+3,liftIndex+liftTrace.length);
+  await liftUp.focus();await page.keyboard.down("Enter");
+  await page.keyboard.up("Space");
+  await page.waitForFunction(()=>document.querySelector('[aria-label="Increase left shoulder_lift"]')?.dataset.jogging==="true");
+  await page.keyboard.up("Enter");
+  const lifted=(await simTrace()).length;
+  await page.waitForTimeout(400);
+  assert.equal((await simTrace()).length,lifted);
+  await robot.getByLabel("left target joint").selectOption("shoulder_pan");
+  console.log("PASS loaded shoulder lift, live controls while jogging and release");
   const rightGoal=robot.getByLabel("right target position");
   await rightGoal.fill("0"); await rightGoal.press("Enter");
   await page.waitForFunction(()=>Math.abs(window.__workspaceTest.sim.feedback["right_shoulder_pan.pos"])<=.051);

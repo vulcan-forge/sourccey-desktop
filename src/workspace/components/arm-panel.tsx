@@ -69,7 +69,7 @@ const round=(value:number)=>Math.round(value*10000)/10000;
 export function ArmPanel(props:Props) {
   const {enabled,positions,available,busy,plan,desktop}=props;
   const feedback=useJointFeedback(positions,enabled);
-  const [size,setSize]=useState("1");
+  const [size,setSize]=useState("100");
   const step=Number(size);
   const stream=props.streaming!==false;
   // A still-open pre-upgrade bridge can accept at most five units per
@@ -79,6 +79,10 @@ export function ArmPanel(props:Props) {
   const [targets,fill]=useState({left:"",right:""});
   const [note,message]=useState("");
   const [running,setRunning]=useState<Motion>();
+  const targeting=running?.target!=null;
+  const heldButton=useRef<HTMLButtonElement|null>(null);
+  const heldKey=useRef<string|undefined>(undefined);
+  const tapButton=useRef<HTMLButtonElement|null>(null);
   const [lastStep,markStep]=useState(0);
   const details=useRef<HTMLDetailsElement>(null);
   const current=useRef(props);
@@ -274,11 +278,13 @@ export function ArmPanel(props:Props) {
       }
       // Step is units per second while held. Integrate even before the first
       // encoder tick, but bound tracking error and stop on a stalled joint.
-      const interval=stream?50:100;
+      const lift=stream && joint==="shoulder_lift";
+      const interval=stream?(lift?40:50):100;
       // Leave two encoder ticks of headroom for the bridge's independent
       // position check. A fast hold still advances at the selected rate.
       const leadLimit=stream?Math.min(16,Math.max(1,job.step*.16)):5;
-      let planned=initial, observed=initial, progressAt=performance.now(), tick=progressAt-interval;
+      const started=performance.now();
+      let planned=initial, observed=initial, progressAt=started, tick=started-interval;
       let sample=current.current.positions, sampledAt=progressAt;
       const limit=direction>0?100:low(joint);
       while (valid() && planned!==limit) {
@@ -296,8 +302,13 @@ export function ArmPanel(props:Props) {
         const stride=job.step*Math.min(stream?75:120,now-tick)/1000;
         tick=now;
         const lead=(planned-position)*direction;
-        const advance=round(Math.min(stride,leadLimit-lead));
-        if (advance<=.0001 || lead+advance<=0) {await pause(50);continue;}
+        // A loaded lift can lag the requested rate. Ease in over four ticks
+        // and use only part of the remaining headroom per tick so delayed
+        // encoder samples do not alternate bursts with long pauses.
+        const room=leadLimit-lead;
+        const ramp=lift?Math.min(1,(now-started+interval)/160):1;
+        const advance=round(Math.min(stride*ramp,lift?room*.5:room));
+        if (advance<=.0001 || lead+advance<=0) {await pause(interval);continue;}
         const next=clamp(planned+direction*advance);
         if ((next-planned)*direction<=0) break;
         if (!await send(side,joint,next,direction)) {
@@ -325,8 +336,9 @@ export function ArmPanel(props:Props) {
       return "Requested "+side+" "+label(joint)+" to "+target+". Check the reported position.";
   });
   function jog(side:Side,joint:string,sign:number) {
-    const begin=()=>{
+    const begin=(button:HTMLButtonElement,key?:string)=>{
       cancel();preview.current=null;suppress.current=false;
+      heldButton.current=button;heldKey.current=key;tapButton.current=null;
       press.current=setTimeout(()=>{
         suppress.current=true;
         const position=at(side,joint);
@@ -335,8 +347,17 @@ export function ArmPanel(props:Props) {
         void move({side,joint,step:jogRate,direction:sign});
       },170);
     };
-    const end=()=>{clearTimeout(press.current);press.current=undefined;if (motion.current?.target==null) cancel();};
-    const abort=()=>{suppress.current=true;end();};
+    // Focus can transfer to another joint before the old pointer is
+    // released. An old release must neither stop its successor nor become a tap.
+    const end=(button:HTMLButtonElement,aborted=false)=>{
+      if(heldButton.current!==button) return false;
+      heldButton.current=null;
+      if(aborted) suppress.current=true;
+      clearTimeout(press.current);press.current=undefined;
+      if(motion.current?.target==null) cancel();
+      return !suppress.current;
+    };
+    const abort=(e:React.SyntheticEvent<HTMLButtonElement>)=>{end(e.currentTarget,true);};
     return {
       onContextMenu:(e:React.MouseEvent)=>e.preventDefault(),
       onPointerDown:(e:React.PointerEvent<HTMLButtonElement>)=>{
@@ -345,22 +366,25 @@ export function ArmPanel(props:Props) {
         // button's blur release its gesture before starting the new timer.
         e.currentTarget.focus({preventScroll:true});
         e.currentTarget.setPointerCapture(e.pointerId);
-        begin();
+        begin(e.currentTarget);
       },
       onPointerUp:(e:React.PointerEvent<HTMLButtonElement>)=>{
         const r=e.currentTarget.getBoundingClientRect();
-        if(e.clientX<r.left || e.clientX>r.right || e.clientY<r.top || e.clientY>r.bottom) abort(); else end();
-      },onPointerCancel:abort,onLostPointerCapture:()=>{if(press.current || (motion.current && motion.current.target==null))abort();},onBlur:abort,
-      onKeyDown:(e:React.KeyboardEvent)=>{
+        if(heldKey.current===undefined && end(e.currentTarget,
+          e.clientX<r.left || e.clientX>r.right || e.clientY<r.top || e.clientY>r.bottom)) tapButton.current=e.currentTarget;
+      },onPointerCancel:abort,onLostPointerCapture:abort,onBlur:abort,
+      onKeyDown:(e:React.KeyboardEvent<HTMLButtonElement>)=>{
         if(e.key!=="Enter" && e.key!==" ")return;
-        e.preventDefault(); if(!e.repeat)begin();
+        e.preventDefault(); if(!e.repeat)begin(e.currentTarget,e.key);
       },
       onKeyUp:(e:React.KeyboardEvent<HTMLButtonElement>)=>{
         if(e.key!=="Enter" && e.key!==" ")return;
-        e.preventDefault();end();if(!suppress.current)e.currentTarget.click();
+        e.preventDefault();if(heldKey.current===e.key && end(e.currentTarget))e.currentTarget.click();
       },
-      onClick:()=>{
-        if(!suppress.current){
+      onClick:(e:React.MouseEvent<HTMLButtonElement>)=>{
+        if(e.detail>0 && tapButton.current!==e.currentTarget) return;
+        tapButton.current=null;
+        if(!heldButton.current && !suppress.current){
           message("");preview.current=null;
           const position=at(side,joint);
           if (position==null) return;
@@ -385,7 +409,7 @@ export function ArmPanel(props:Props) {
       const floor=low(joint);
       const entered=targets[side]!=="";
       const invalid=entered && (!Number.isFinite(target) || target<floor || target>100);
-      const canGo=live && !running && value!=null && entered && !invalid && Math.abs(target-value)>.05;
+      const canGo=live && !targeting && value!=null && entered && !invalid && Math.abs(target-value)>.05;
       const percent=(n:number)=>Math.max(0,Math.min(100,(n-floor)*100/(100-floor)))+"%";
       const adjust=(sign:number)=>{
         preview.current=null;message("");
@@ -396,17 +420,20 @@ export function ArmPanel(props:Props) {
         });
       };
       const adjustButton=(sign:number)=><TargetStep sign={sign} adjust={()=>adjust(sign)}
-        disabled={!!running || (!entered && (!live || value==null)) || !(step>=.1 && step<=100)}
+        disabled={targeting || (!entered && (!live || value==null)) || !(step>=.1 && step<=100)}
         name={(sign<0?"Decrease ":"Increase ")+side+" target"}/>;
       const go=()=>{
-        if (canGo && value!=null) void move({side,joint,step:2,target,direction:Math.sign(target-value)});
+        if (canGo && value!=null) {
+          cancel();
+          void move({side,joint,step:2,target,direction:Math.sign(target-value)});
+        }
       };
       return <section key={side} aria-label={side==="left"?"Left arm":"Right arm"}>
         <h4>{side==="left"?"Left arm":"Right arm"}{busy(side)&&<small>In use</small>}</h4>
         <div className="arm-go">
           <div className="arm-target-head">
             <div className="arm-select">
-              <select aria-label={side+" target joint"} value={joint} disabled={!!running}
+              <select aria-label={side+" target joint"} value={joint} disabled={targeting}
                 onChange={e=>{preview.current=null;message("");choose({...chosen,[side]:e.target.value});fill({...targets,[side]:""})}}>
                 {joints.map(j=><option key={j} value={j}>{label(j)}</option>)}
               </select>
@@ -428,7 +455,7 @@ export function ArmPanel(props:Props) {
             <label data-invalid={invalid}>
               <span>Target</span>
               <input type="number" aria-label={side+" target position"} placeholder={value?.toFixed(2)??"—"} step="any"
-                min={floor} max={100} value={targets[side]} disabled={!!running} aria-invalid={invalid}
+                min={floor} max={100} value={targets[side]} disabled={targeting} aria-invalid={invalid}
                 onKeyDown={e=>{
                   if(e.key==="Enter"){e.preventDefault();e.stopPropagation();if(!e.repeat&&!e.nativeEvent.isComposing)go();}
                 }}
@@ -448,8 +475,7 @@ export function ArmPanel(props:Props) {
           return <div key={j} data-selected={joint===j} className={desktop?"robot-servo-row":"robot-joint-row"}>
             <span>{label(j)}</span><strong>{position?.toFixed(2)??"—"}</strong>
             {[-1,1].map(sign=><button type="button" key={sign} title="Tap to step · Hold to jog" aria-label={(sign<0?"Decrease ":"Increase ")+side+" "+j}
-              disabled={!live || position==null || !(step>=0.1 && step<=100) ||
-                (!!running && (running.target!=null || !active || running.joint!==j || running.direction!==sign))}
+              disabled={!live || position==null || !(step>=0.1 && step<=100)}
               data-jogging={active && running?.target==null && running?.joint===j && running.direction===sign}
               {...jog(side,j,sign)}>{sign<0?<Minus size={15}/>:<Plus size={15}/>}</button>)}
           </div>;
