@@ -3850,3 +3850,10 @@ dialog.ai-dialog.model-dialog[open] {display:flex;flex-direction:column}
 .arm-pair :is(.robot-servo-row,.robot-joint-row) button:enabled:active {background:#ffb47836}
 
 .arm-pair .arm-jog-hint {display:block;margin:12px 0 5px;font-size:11px;line-height:1.5;color:#a4b4c7}
+
+.arm-presets {display:flex;align-items:center;flex-wrap:wrap;gap:8px;margin:4px 0 14px}
+.arm-presets .joint-step {margin:0}
+.arm-presets .arm-reset {margin-left:auto;min-height:34px;padding:0 12px;border:1px solid #ffffff24;border-radius:8px;color:#d6e0eb;background:#ffffff06;font-size:12px;touch-action:none;user-select:none}
+.arm-presets .arm-reset:enabled:hover {background:#ffffff0d}
+.arm-presets .arm-reset[aria-pressed=true] {color:#ffc18e;background:#ffb47818;border-color:#ffb47855}
+.arm-presets .arm-reset:disabled {opacity:.48}

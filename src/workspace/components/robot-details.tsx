@@ -217,7 +217,7 @@ function ConnectedRobotDetails({ w, onPackages }: { w: Workspace; onPackages: ()
   const connection=runtime.connection;
   const cameras=connection?.observation?.cameras||[];
   const lidar=connection?.observation?.telemetry.lidar;
-  const capabilities=connection?.observation?.telemetry.capabilities as {base_ready?:boolean;lift_ready?:boolean;joint_units?:string;arms?:Record<string,{ready?:boolean}>} | undefined;
+  const capabilities=connection?.observation?.telemetry.capabilities as {base_ready?:boolean;lift_ready?:boolean;joint_units?:string;calibration_pose?:Record<string,number>|null;arms?:Record<string,{ready?:boolean}>} | undefined;
   const drivers=connection?.hostControl?.drivers;
   const busy=(part:string)=>!!drivers?.[part] && drivers[part]!=="lan";
   const baseReady=capabilities?.base_ready===true && !busy("base");
@@ -332,6 +332,7 @@ function ConnectedRobotDetails({ w, onPackages }: { w: Workspace; onPackages: ()
             <div className="drive-hint" role="status">{hint}
             </div>
             <ArmPanel key={w.selected} streaming={connection?.jointStreaming===true} absolute={connection?.jointTargets===true} readFeedback={readFeedback} fault={connection?.linkEpoch} desktop control={w.studio.armControl} plan={w.studio.armPlan}
+              pose={capabilities?.calibration_pose} sequence={connection?.observationsReceived}
               enabled={manual} positions={connection?.observation?.state} busy={busy}
               available={side=>!busy(side) && capabilities?.arms?.[side]?.ready===true && capabilities.joint_units==="normalized"}
               send={async(side,joint,target,direction,signal)=>{

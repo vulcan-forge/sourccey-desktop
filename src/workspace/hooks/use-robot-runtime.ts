@@ -9,6 +9,7 @@ export function useRobotRuntime(robotId: string | null, liveView: boolean) {
   const current = useRef(robotId); current.current = robotId;
   const issued = useRef(0);
   const lost = useRef(false);
+  const lastGood = useRef(-Infinity);
   const applied = useRef(0);
   const refresh = useCallback(async (id = robotId, signal?: AbortSignal) => {
     if (!id) return;
@@ -18,9 +19,23 @@ export function useRobotRuntime(robotId: string | null, liveView: boolean) {
     const request = signal ? AbortSignal.any([signal, timeout]) : timeout;
     let data: RobotSnapshot;
     try {
-      data = await robotTool<RobotSnapshot>(id, "get_robot_capabilities", {}, request);
+      const read = () => robotTool<RobotSnapshot>(id, "get_robot_capabilities", {}, request);
+      try {
+        data = await read();
+      } catch (error) {
+        // Only retry transient metadata reads with recent feedback. Never
+        // extend the original deadline, repeat actions or retry stale links.
+        const transient = /timed? ?out|temporarily unavailable|failed to fetch|broken pipe|networkerror/i;
+        if (request.aborted || current.current !== id || lost.current ||
+            performance.now()-lastGood.current>1200 || !transient.test(String(error))) throw error;
+        await new Promise(resolve=>setTimeout(resolve,35));
+        request.throwIfAborted();
+        if (current.current !== id || revision<=applied.current) return;
+        data = await read();
+      }
       request.throwIfAborted();
     } catch (error) {
+      if (revision<=applied.current) return;
       if (!signal?.aborted && current.current === id && revision > applied.current) {
         applied.current = revision;
         lost.current = true;
@@ -37,11 +52,13 @@ export function useRobotRuntime(robotId: string | null, liveView: boolean) {
       const link=data.connection;
       setUnavailable(!link);
       lost.current = link?.status !== "connected" || (link.observationAgeSeconds ?? Infinity) >= 1;
+      if (!lost.current && link?.observationsFresh!==false) lastGood.current=performance.now();
       if (link?.status==="connected" && (link.observationAgeSeconds ?? Infinity)<1 && link.hostControl?.actions_enabled===false)
         setError(old=>old.startsWith("Stop could not be fully confirmed.") ? "" : old);
     }
   }, [robotId]);
   useEffect(() => {
+    lastGood.current=-Infinity;
     setSnapshot(null); setError(""); setPending(null); setUnavailable(false);
   }, [robotId]);
   useEffect(() => {
@@ -63,7 +80,12 @@ export function useRobotRuntime(robotId: string | null, liveView: boolean) {
     };
     void cycle();
     document.addEventListener("visibilitychange", poll);
-    return () => { controller.abort(); clearTimeout(timer); document.removeEventListener("visibilitychange", poll); };
+    window.addEventListener("online",poll);
+    return () => {
+      controller.abort(); clearTimeout(timer);
+      document.removeEventListener("visibilitychange", poll);
+      window.removeEventListener("online",poll);
+    };
   }, [robotId, refresh, liveView]);
   const run = useCallback(async (name: string, args: Record<string, unknown> = {}) => {
     const id = robotId;

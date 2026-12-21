@@ -34,7 +34,7 @@ export function JointStep({value, change}:{value:string;change:(step:string)=>vo
   return <div className="joint-step" role="group" aria-label="Arm joint step">
     <label>Step <input type="number" inputMode="decimal" aria-label="Joint step" min={0.1} max={100} step="any"
       value={value} onChange={e=>change(e.currentTarget.value)} /></label>
-    {[1,10,25,100].map(step=><button key={step} type="button" aria-pressed={Number(value)===step}
+    {[1,10,50,100].map(step=><button key={step} type="button" aria-pressed={Number(value)===step}
       onClick={()=>change(String(step))}>{step}</button>)}
     {!(Number(value)>=0.1 && Number(value)<=100) && <small role="alert">Choose 0.1–100</small>}
   </div>;

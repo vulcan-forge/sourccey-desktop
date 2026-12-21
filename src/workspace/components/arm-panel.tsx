@@ -1,6 +1,7 @@
 "use client";
 import {useEffect, useImperativeHandle, useLayoutEffect, useRef, useState} from "react";
 import {ArrowRight, ChevronDown, Minus, Plus, Square} from "lucide-react";
+import {completePose,returnToPose} from "./calibration-pose";
 import {JointStep, useJointFeedback} from "./manual-instruments";
 
 export const joints = ["shoulder_pan","shoulder_lift","elbow_flex","wrist_flex","wrist_roll","gripper"];
@@ -24,10 +25,11 @@ type Props = {
   readFeedback?:(signal:AbortSignal)=>Promise<void>;
   enabled:boolean; positions?:Record<string,number>; available:(side:Side)=>boolean;
   absolute?:boolean; streaming?:boolean;
+  pose?:Record<string,number>|null; sequence?:number;
   busy:(side:Side)=>boolean; send:(side:Side,joint:string,target:number,jogDirection?:number,signal?:AbortSignal)=>Promise<boolean>;
   plan?:ArmPlan; fault?:number|string; desktop?:boolean;
 };
-type Motion = {side:Side;joint:string;target?:number;direction:number;step:number};
+type Motion = {reset?:boolean;side:Side;joint:string;target?:number;direction:number;step:number};
 // Draft controls only edit text. No timer in this component has a motor callback.
 function TargetStep({name,disabled,adjust,sign}:{
   name:string; disabled:boolean; adjust:()=>void; sign:number
@@ -80,6 +82,8 @@ export function ArmPanel(props:Props) {
   const [note,message]=useState("");
   const [running,setRunning]=useState<Motion>();
   const targeting=running?.target!=null;
+  const canReset=enabled && stream && props.absolute!==false && sides.every(available)
+    && completePose(props.pose) && completePose(positions) && Number.isFinite(props.sequence);
   const heldButton=useRef<HTMLButtonElement|null>(null);
   const heldKey=useRef<string|undefined>(undefined);
   const tapButton=useRef<HTMLButtonElement|null>(null);
@@ -96,6 +100,7 @@ export function ArmPanel(props:Props) {
   const at=(side:Side,joint:string)=>current.current.positions?.[side+"_"+joint+".pos"];
   function cancel() {
     clearTimeout(press.current); press.current=undefined;
+    if (motion.current?.reset) message(old=>/^(Clear both arms|Resetting )/.test(old)?"Reset stopped":old);
     if (motion.current) markStep(performance.now());
     motion.current=undefined;
     if (sending.current) sending.current.abort();
@@ -147,12 +152,12 @@ export function ArmPanel(props:Props) {
     return ()=>{clearTimeout(timer);controller.abort();};
   },[enabled,running,lastStep,props.readFeedback]);
   useEffect(()=>{
-    if (!enabled || (running && !available(running.side))) {
+    if (!enabled || (running?.reset ? !canReset : running && !available(running.side))) {
       preview.current=null;
       suppress.current=true;
       cancel();
     }
-  },[enabled,available,running]);
+  },[enabled,available,running,canReset]);
   useEffect(()=>{
     if (!plan) return;
     cancel();
@@ -335,6 +340,34 @@ export function ArmPanel(props:Props) {
       void move({side,joint,step:2,target,direction:Math.sign(target-value)});
       return "Requested "+side+" "+label(joint)+" to "+target+". Check the reported position.";
   });
+  async function resetArms(){
+    if(!canReset || !props.pose || motion.current || press.current || heldButton.current || sending.current) return;
+    const job:Motion={side:"left",joint:"",step:0,direction:0,reset:true};
+    const epoch=current.current.fault;
+    const pose={...props.pose};
+    preview.current=null;motion.current=job;setRunning(job);message("Clear both arms · Empty grippers · Release to stop");
+    const active=()=>motion.current===job && current.current.fault===epoch && !document.hidden
+      && details.current?.open && current.current.enabled && sides.every(current.current.available);
+    try {
+      // A tap is inert. Focus loss, release or a link change cancels even during this delay.
+      await new Promise(resolve=>setTimeout(resolve,400));
+      if(!active()) return;
+      await returnToPose(pose,()=>active()?current.current:undefined,
+        (side,joint,target,direction)=>send(side,joint,target,direction),
+        label=>message("Resetting "+label+" · Release to stop"));
+      if(active()) {
+        fill({left:"",right:""});
+        message("Calibration pose reached");
+      }
+    } catch (error) {
+      if(active()) message(error instanceof Error?error.message:"Reset paused");
+    } finally {
+      if(motion.current===job)cancel();
+    }
+  }
+  const endReset=()=>{
+    if(motion.current?.reset){cancel();message("Reset stopped");}
+  };
   function jog(side:Side,joint:string,sign:number) {
     const begin=(button:HTMLButtonElement,key?:string)=>{
       cancel();preview.current=null;suppress.current=false;
@@ -399,17 +432,34 @@ export function ArmPanel(props:Props) {
   return <details ref={details} className={desktop?"robot-servo-controls":"robot-cloud-arms"}
     onToggle={e=>{if(!e.currentTarget.open)cancel()}}>
     <summary>Arm joints<ChevronDown size={14}/></summary>
-    <JointStep value={size} change={s=>{cancel();setSize(s)}}/>
+    <div className="arm-presets">
+      <JointStep value={size} change={s=>{cancel();setSize(s)}}/>
+      <button type="button" className="arm-reset" disabled={!canReset || targeting}
+        aria-label="Reset arms to calibration pose" aria-pressed={!!running?.reset}
+        title={!enabled?"Start the robot and enable controls":!canReset?"Both arms need live calibration data":
+          "Empty both grippers and clear the arms. Hold to return all joints to the calibration pose."}
+        onPointerDown={e=>{
+          if(e.button!==0 || !e.isPrimary)return;
+          e.currentTarget.focus({preventScroll:true});e.currentTarget.setPointerCapture(e.pointerId);
+          void resetArms();
+        }}
+        onPointerUp={endReset} onPointerCancel={endReset} onLostPointerCapture={endReset}
+        onBlur={endReset} onContextMenu={e=>e.preventDefault()}
+        onKeyDown={e=>{if(e.key===" " || e.key==="Enter"){e.preventDefault();if(!e.repeat)void resetArms();}}}
+        onKeyUp={e=>{if(e.key===" " || e.key==="Enter"){e.preventDefault();endReset();}}}>
+        {running?.reset?"Release to stop":"Hold to reset"}
+      </button>
+    </div>
     {!enabled?<small className="joint-feedback" role="status">Targets are editable. Enable live controls to move.</small>
       :note?<small className="joint-feedback" role="status">{note}</small>:feedback.note}
     <div className="arm-pair">{sides.map(side=>{
       const joint=chosen[side], value=positions?.[side+"_"+joint+".pos"], target=Number(targets[side]);
       const live=enabled && available(side);
-      const active=running?.side===side;
+      const active=!running?.reset && running?.side===side;
       const floor=low(joint);
       const entered=targets[side]!=="";
       const invalid=entered && (!Number.isFinite(target) || target<floor || target>100);
-      const canGo=live && !targeting && value!=null && entered && !invalid && Math.abs(target-value)>.05;
+      const canGo=live && !running?.reset && !targeting && value!=null && entered && !invalid && Math.abs(target-value)>.05;
       const percent=(n:number)=>Math.max(0,Math.min(100,(n-floor)*100/(100-floor)))+"%";
       const adjust=(sign:number)=>{
         preview.current=null;message("");
