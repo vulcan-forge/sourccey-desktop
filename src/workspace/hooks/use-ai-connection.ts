@@ -5,6 +5,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import type { AIConnection, AIReply, AIProviderId, AISelection } from '@/workspace/lib/ai';
 
 export function useAIConnection() {
+    const [checkingAgents,setCheckingAgents]=useState(true);
     const [connection, setConnection] = useState<AIConnection | null>(null);
     const [busy, setBusy] = useState(false);
     const [pending, setPending] = useState(false);
@@ -37,11 +38,13 @@ export function useAIConnection() {
         // their current official CLI login before advertising availability.
         async function restore() {
             let current = await call('connection');
-            if (current.connected || !live) return current;
+            if (!live || loadedRevision !== revision.current) return current;
+            if (current.connected) setConnection(current);
             const saved = localStorage.getItem('vulcan.desktop.agents');
-            if (saved === null) return call('discover');
+            if (saved === null) return current.connected ? current : call('discover', {});
             for (const provider of saved.split(',')) {
                 if (!live || loadedRevision !== revision.current) break;
+                if (current.connections?.some((c:AISelection)=>c.provider===provider)) continue;
                 if (provider === 'local') {
                     try {
                         const { port, model } = JSON.parse(localStorage.getItem(savedModel) ?? '{}');
@@ -61,6 +64,7 @@ export function useAIConnection() {
                         /* CLI unavailable */
                     }
                 }
+                if (live && loadedRevision === revision.current && current.connected) setConnection(current);
             }
             return current;
         }
@@ -68,7 +72,8 @@ export function useAIConnection() {
             .then((data) => {
                 if (live && loadedRevision === revision.current) setConnection(data.connected ? data : null);
             })
-            .catch(() => {});
+            .catch(() => {})
+            .finally(()=>{ if(live) setCheckingAgents(false); });
         return () => {
             live = false;
             invalidate();
@@ -216,6 +221,7 @@ export function useAIConnection() {
     return {
         connection,
         reload,
+        checkingAgents,
         connections: connection?.connections || [],
         busy,
         pending,

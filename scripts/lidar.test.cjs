@@ -45,3 +45,39 @@ test("one mixed edge beam does not unmask a matched arm",()=>{
   const obstacle=ray(351.9,221,130);
   assert.ok(!out.alcoveReturns([...rear,...arm.slice(0,-1),obstacle],0,0).has(obstacle));
 });
+
+test("measured neutral arm curves can shift together without hiding a nearby return",()=>{
+  const l=[229,229,228,227,226,224,222,220,219,219,220,222,224]
+    .map((d,i)=>ray(191.16+i*.70,d,i===11?197:75));
+  const r=[247,246,243,240,238,237,237,237,237,237,239,241,248]
+    .map((d,i)=>ray(343.104+i*.716,d,i===2?150:50));
+  for(const shift of [-.8,0,.5]){
+    const scene=[...rear,...[...l,...r].map(p=>({...p,angle:p.angle+shift}))];
+    assert.equal(out.alcoveReturns(scene,-.8,.85).size,scene.length);
+    const obstacle=ray(347,209,158);
+    assert.ok(!out.alcoveReturns([...scene,obstacle],-.8,.85).has(obstacle));
+  }
+});
+
+test("one small gap in a dense rear reference still anchors the neutral curves",()=>{
+  const scene=[...rear.slice(0,23),...rear.slice(26),...left,...right];
+  assert.equal(out.alcoveReturns(scene,0,0).size,scene.length);
+  assert.equal(out.alcoveReturns([...rear.slice(0,21),...rear.slice(26),...left,...right],0,0).size,0);
+});
+
+test("flat right-arm profiles require the measured intensity gradient",()=>{
+  const flat=[247,238,238,239,240,240,239,239,239,239,239,240]
+    .map((mm,i)=>ray(342.75+i*.76,mm,[48,119,149,91,79,71,65,58,58,55,56,60][i]));
+  const scene=[...rear,...flat];
+  assert.equal(out.alcoveReturns(scene,0,0).size,scene.length);
+  const wall=flat.map(p=>({...p,intensity:135}));
+  assert.equal(out.alcoveReturns([...rear,...wall],0,0).size,rear.length);
+  const close=ray(351.81,198,130);
+  assert.ok(!out.alcoveReturns([...scene,close],0,0).has(close));
+  const far=ray(351.81,279,25);
+  assert.ok(out.alcoveReturns([...scene,far],0,0).has(far));
+  const solid=ray(351.81,279,140);
+  assert.ok(!out.alcoveReturns([...scene,solid],0,0).has(solid));
+  const weak=ray(351.81,198,29);
+  assert.ok(out.alcoveReturns([...scene,weak],0,0).has(weak));
+});

@@ -19,19 +19,10 @@ import { useManualDrive } from "../hooks/use-manual-drive";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Activity, ArrowDown, ArrowLeft, ArrowRight, ArrowUp, Bot, Box, Camera, ChevronDown, Eye, Gauge, Pause, Play, Radio, RotateCcw, RotateCw, Settings2, Unplug } from "./icons";
 import type { useRobotWorkspace } from "../hooks/use-robot-workspace";
-import { robotTool, type RobotEvent, type RobotConnection } from "../lib/robot-runtime";
+import { robotTool } from "../lib/robot-runtime";
 
 type Workspace = ReturnType<typeof useRobotWorkspace>;
-const JOINTS = ["shoulder_pan", "shoulder_lift", "elbow_flex", "wrist_flex", "wrist_roll", "gripper"];
 const label = (value: string) => value.replaceAll("_", " ").replace(/^./, c => c.toUpperCase());
-const number = (value: unknown) => typeof value === "number" && Number.isFinite(value) ? value.toFixed(2) : "—";
-function navigateTabs(event: React.KeyboardEvent<HTMLDivElement>, tabs: string[], selected: string, select: (tab: string) => void) {
-  if (!["ArrowLeft","ArrowRight","Home","End"].includes(event.key)) return;
-  event.preventDefault();
-  const index=tabs.indexOf(selected);
-  const next=event.key==="Home"?tabs[0]:event.key==="End"?tabs.at(-1):tabs[(index+(event.key==="ArrowRight"?1:tabs.length-1))%tabs.length];
-  if (!next) return; select(next); event.currentTarget.querySelector<HTMLButtonElement>(`[data-tab="${next}"]`)?.focus();
-}
 function CameraFeed({ id, name, active, still=false }: { id: string; name: string; active: boolean; still?:boolean }) {
   const [frame, setFrame] = useState<{ jpegBase64: string; observedAt: number } | null>(null);
   const [error, setError] = useState("");
@@ -56,52 +47,6 @@ function CameraFeed({ id, name, active, still=false }: { id: string; name: strin
     <span className="robot-camera-name"><Camera size={12} />{label(name)}</span>
     <span className="robot-camera-freshness">{frame && quiet ? new Date(frame.observedAt * 1000).toLocaleTimeString() : frame && (error || !active) ? "Last frame · stale" : error ? "Feed unavailable" : !active ? "Paused" : frame ? new Date(frame.observedAt * 1000).toLocaleTimeString() : "Connecting"}</span>
   </article>;
-}
-function StatusHistory({id, tab}:{id:string; tab:string}) {
-  const [entries,setEntries] = useState<RobotEvent[]>();
-  const [failed,setFailed] = useState(false);
-  useEffect(()=>{
-    const controller = new AbortController();
-    let busy = false;
-    const read = async () => {
-      if (document.hidden || busy) return;
-      busy = true;
-      try {
-        const result = await robotTool<Record<string,RobotEvent[]>>(id,"get_robot_"+tab,{limit:50},controller.signal);
-        if (!controller.signal.aborted) {
-          setEntries(result[tab] ?? []);
-          setFailed(false);
-        }
-      } catch {
-        if (!controller.signal.aborted) setFailed(true);
-      } finally { busy=false; }
-    };
-    void read();
-    const timer=setInterval(read,5000);
-    return ()=>{ controller.abort(); clearInterval(timer); };
-  },[id,tab]);
-  if(failed) return <p role="status">History unavailable. Retrying…</p>;
-  if(!entries) return <p role="status">Loading…</p>;
-  return <History entries={entries} kind={tab==="actions"?"Actions":"Events"}/>;
-}
-function History({ entries, kind }: { entries: RobotEvent[]; kind: "Actions" | "Events" }) {
-  return <div className="robot-event-list" aria-label={`Robot ${kind.toLowerCase()}`}>
-    {!entries.length && <p className="robot-note">No {kind.toLowerCase()} recorded for this session yet.</p>}
-    {entries.map(entry => <details key={entry.id} className={`robot-event ${entry.status === "failed" ? "is-error" : ""}`}><summary><span>{label(entry.operation)}</span><small>{entry.status}</small><time>{new Date(entry.at).toLocaleTimeString()}</time></summary><pre>{JSON.stringify(entry.detail, null, 2)}</pre></details>)}
-  </div>;
-}
-function Observations({ connection }: { connection: RobotConnection | null | undefined }) {
-  const state = connection?.observation?.state || {};
-  const telemetry=connection?.observation?.telemetry;
-  const battery=telemetry?.battery as Record<string,unknown> | undefined;
-  const imu=telemetry?.imu as Record<string,unknown> | undefined;
-  return <div className="robot-observation-state">
-    <div className="robot-state-caption"><span>All reported positions</span><span>Host units</span></div>
-    {["left", "right"].map(side => <section className="robot-arm-state" key={side}><h4>{label(side)} arm</h4><dl>{JOINTS.map(joint => <div key={joint}><dt>{label(joint)}</dt><dd>{number(state[`${side}_${joint}.pos`])}</dd></div>)}</dl></section>)}
-    <section className="robot-base-state"><h4>Base & lift</h4><dl>{["x.vel", "y.vel", "theta.vel", "z.pos"].map(key => <div key={key}><dt>{key}</dt><dd>{number(state[key])}</dd></div>)}</dl></section>
-    <section className="robot-sensor-state"><h4>Battery & IMU</h4><dl>{[["Charge",battery?.state_of_charge,"%"],["Voltage",battery?.voltage,"V"],["Current",battery?.current_a,"A"],["IMU temperature",imu?.temperature_c,"°C"]].map(([name,value,unit])=><div key={String(name)}><dt>{String(name)}</dt><dd>{number(value)} {String(unit)}</dd></div>)}{[["accel_m_s2","Acceleration · m/s²"],["gyro_rad_s","Angular velocity · rad/s"],["mag_uT","Magnetic field · µT"]].map(([key,name])=><div key={key}><dt>{name}</dt><dd>{Array.isArray(imu?.[key!])?(imu[key!] as unknown[]).map(value=>number(value)).join(" / "):"—"}</dd></div>)}</dl></section>
-    <details className="robot-raw-state"><summary>All observations & sensors</summary><pre>{JSON.stringify(connection?.observation || {}, null, 2)}</pre></details>
-  </div>;
 }
 function LeRobotControls({ w }: { w: Workspace }) {
   const [mode, setMode] = useState("teleop");
@@ -159,7 +104,7 @@ function LeRobotControls({ w }: { w: Workspace }) {
       </fieldset>
     </form>
     {installed && mode!=="teleop" && <button className="robot-subtle" onClick={()=>void loadResources()}>Refresh datasets & policies</button>}
-    {active && <p className="robot-note" role="status">Running: {label(active)}. Process output appears in Events.</p>}
+    {active && <p className="robot-note" role="status">Running: {label(active)}.</p>}
     {active==="teleop" && <div className="robot-teleop-keyboard" aria-label="Teleop base keyboard">{["w","a","s","d","q","e","r","f"].map(key=><button key={key} disabled={!runtime.fresh} aria-label={`Teleop key ${key}`} onPointerDown={e=>{e.currentTarget.setPointerCapture(e.pointerId);void runtime.run("set_lerobot_teleop_keys",{keys:[key]});}} onPointerUp={()=>void runtime.run("set_lerobot_teleop_keys",{keys:[]})} onPointerCancel={()=>void runtime.run("set_lerobot_teleop_keys",{keys:[]})}>{key.toUpperCase()}</button>)}</div>}
   </section>;
 }
@@ -200,11 +145,11 @@ export function RobotDetails({w,onPackages,onLLMs,onMCP}:{w:Workspace;onPackages
 }
 function ConnectedRobotDetails({ w, onPackages }: { w: Workspace; onPackages: () => void }) {
   const panel = useRef<HTMLElement>(null);
-  const {robotView:section,setRobotView:setSection,camera:feed,setCamera:setFeed}=w; const [photo,setPhoto]=useState(0); const [statusTab, setStatusTab] = useState("observations");
-  const [expandedStatus,setExpandedStatus]=useState(false);
+  const {robotView:section,setRobotView:setSection,camera:feed,setCamera:setFeed}=w; const [photo,setPhoto]=useState(0);
+
   const [preview, setPreview] = useState(true);
   const { runtime, rightOpen, setRightOpen } = w;
-  useEffect(()=>{ if(!rightOpen || section!=="status") setExpandedStatus(false); },[section,rightOpen,w.selected]);
+
   useEffect(()=>{
     if(!rightOpen)return;
     const previous=document.activeElement as HTMLElement | null; panel.current?.querySelector<HTMLButtonElement>("[data-robot-close]")?.focus();
@@ -354,9 +299,7 @@ function ConnectedRobotDetails({ w, onPackages }: { w: Workspace; onPackages: ()
         </section>}
         {section==="status"&&<section id="robot-status-panel" aria-label="Robot status">
           <HardwareStatus telemetry={connection?.observation?.telemetry} fresh={runtime.fresh}/>
-          <details className="telemetry-details" onToggle={e=>setExpandedStatus(e.currentTarget.open)}><summary>Telemetry and history</summary>{expandedStatus && <><div className="robot-state-tabs" role="tablist" aria-label="Robot telemetry" onKeyDown={event=>navigateTabs(event,["observations","actions","events"],statusTab,setStatusTab)}>{["observations","actions","events"].map(tab=><button key={tab} role="tab" data-tab={tab} tabIndex={statusTab===tab?0:-1} aria-selected={statusTab===tab} id={`robot-${tab}-tab`} aria-controls={`robot-${tab}-content`} onClick={()=>setStatusTab(tab)}>{label(tab)}</button>)}</div>
-          <div role="tabpanel" id={`robot-${statusTab}-content`} aria-labelledby={`robot-${statusTab}-tab`}>{statusTab==="observations"?<Observations connection={connection}/>:<StatusHistory id={w.selected!} tab={statusTab} key={w.selected+":"+statusTab}/>}</div></>}
-          </details><details className="robot-connection-details"><summary>Connection details</summary><dl><div><dt>Protocol</dt><dd>{connection?.protocolVersion??"—"}</dd></div><div><dt>Address</dt><dd>{w.active?.ipAddress||"—"}</dd></div><div><dt>Commands / observations</dt><dd>{connection?.commandPort??w.active?.commandPort??"—"} / {connection?.observationPort??w.active?.observationPort??"—"}</dd></div><div><dt>Active operation</dt><dd>{runtime.snapshot?.activeOperation||"None"}</dd></div></dl></details>
+          <details className="robot-connection-details"><summary>Connection details</summary><dl><div><dt>Protocol</dt><dd>{connection?.protocolVersion??"—"}</dd></div><div><dt>Address</dt><dd>{w.active?.ipAddress||"—"}</dd></div><div><dt>Commands / observations</dt><dd>{connection?.commandPort??w.active?.commandPort??"—"} / {connection?.observationPort??w.active?.observationPort??"—"}</dd></div><div><dt>Active operation</dt><dd>{runtime.snapshot?.activeOperation||"None"}</dd></div></dl></details>
         </section>}
         {section==="calibration" && <RobotPackages key={w.selected} w={w} onPackages={onPackages}/>}
         {section==="images" && w.selected && <HarnessPanel key={`harness-${w.selected}`} robotId={w.selected} cameras={cameras} />}

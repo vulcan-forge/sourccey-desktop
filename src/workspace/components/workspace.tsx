@@ -420,7 +420,6 @@ export function Workspace() {
               provider: connected.provider,
               model: connected.model, effort: connected.effort, fast: connected.fast,
             });
-          w.setLeftOpen(false);
         }}
       />
       <div className="workspace-body">
@@ -737,9 +736,9 @@ export function Workspace() {
                       </div>
                     )}
                   </div>
-                  {!ai.connection ? (
+                  {!ai.connection && !ai.connections.length ? (
                     <button type="button" className="agent-inline" onClick={() => openAI()}>
-                      <BrainCircuit size={16}/>Connect an agent
+                      <BrainCircuit size={16}/>{ai.checkingAgents ? "Checking agents…" : "Connect an agent"}
                     </button>
                   ) : <div className="chat-model-picker">
                     <button

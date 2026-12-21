@@ -252,12 +252,12 @@ export function AIConnections({
                 <div className="ai-dialog-heading">
                     <div>
                         <BackButton label="Close AI connections" onClick={cancelSetup} />
-                        <h2>{accountOnly ? "Vulcan account" : "Connect an agent"}</h2>
+                        <h2>{accountOnly ? "Vulcan account" : ai.connections.length ? "Manage agents" : ai.checkingAgents ? "Agents" : "Connect an agent"}</h2>
                     </div>
                 </div>
                 <div className="ai-dialog-content agent-settings">
                     {!accountOnly ? <>
-                        <p>Choose a provider or connect a model on this computer.</p>
+                        <p>{ai.connections.length ? ai.connections.length+" connected · Switch models in chat or add another agent." : "Choose a provider or connect a model on this computer."}</p>
                         <h3 className="agent-group">Providers</h3>
                         {aiProviders.map(({ id, name }) => {
                             const linked = ai.connections.some(c => c.provider === id);

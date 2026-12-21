@@ -46,19 +46,22 @@ export function JointStep({value, change}:{value:string;change:(step:string)=>vo
 type Ray = {angle:number; d:number; intensity?:number};
 export function alcoveReturns(rays:Ray[], leftPan?:number, rightPan?:number) {
   const matches = new Set<Ray>();
-  function cluster(from:number,to:number,min:number,max:number,count:number,span:number) {
+  function cluster(from:number,to:number,min:number,max:number,count:number,span:number,rear=false) {
     const near=rays.filter(p=>p.angle>=from && p.angle<=to && p.d>=min && p.d<=max);
     if (near.length<count) return false;
     const angles=near.map(p=>p.angle).sort((a,b)=>a-b);
-    if (angles[angles.length-1]!-angles[0]!<span ||
-        angles.some((a,i)=>i>0 && a-angles[i-1]!>2.3)) return false;
+    if (angles[angles.length-1]!-angles[0]!<span) return false;
+    // A dense rear reference can lose three consecutive beams. Keep the
+    // tighter continuity check for all arm surfaces and incomplete scans.
+    const gaps=angles.slice(1).map((a,i)=>a-angles[i]!).filter(gap=>gap>2.3);
+    if(gaps.length && !(rear && near.length>=26 && gaps.length===1 && gaps[0]!<=2.95))return false;
     // A surface continuing beyond the expected edge is not a body match.
     if (rays.some(p=>p.d>=min && p.d<=max &&
         ((p.angle>=from-2 && p.angle<from) || (p.angle>to && p.angle<=to+2)))) return false;
     for (const ray of near) matches.add(ray);
     return true;
   }
-  if (!cluster(94,120,.022,.039,19,15)) return matches;
+  if (!cluster(94,120,.022,.039,19,15,true)) return matches;
   // Only suppress a weak edge ray alongside a matched cluster. Test the
   // original surface, never extend a match by walking along noisy points.
   function weakEdge(from:number,to:number,min:number,max:number) {
@@ -73,36 +76,49 @@ export function alcoveReturns(rays:Ray[], leftPan?:number, rightPan?:number) {
   // crosses 349°. Require a measured profile, not a wider blind sector.
   function neutralArm(pan:number|undefined, start:number, mm:number[]) {
     if (pan==null || !Number.isFinite(pan) || Math.abs(pan)>5) return false;
-    const end=start+mm.length;
-    const near=rays.filter(p=>p.angle>=start && p.angle<end && p.d>=.21 && p.d<=.27);
-    if(near.length<11 || near.length>18) return false;
-    const ordered=near.slice().sort((a,b)=>a.angle-b.angle);
-    if(ordered[0]!.angle>start+1.6 || ordered[ordered.length-1]!.angle<end-1.8 ||
-       ordered.some((p,i)=>i>0 && p.angle-ordered[i-1]!.angle>1.65))return false;
-    // Exclude an adjacent wall or an interrupted/occluded surface.
+    // Anchor the curved profile to the measured edges. A small change
+    // in bearing moves the entire return across fixed degree bins.
+    const end=start+12;
+    const left=start===190;
+    // A low-intensity mixed return at the right lip is allowed only as
+    // the terminal beam of a verified arm with a matching neighbor.
+    const weakLip=(p:Ray)=>!left && p.angle>=351 && p.angle<=352.5 &&
+      ((p.d>=.198 && p.d<.202) || (p.d>.275 && p.d<=.28)) && (p.intensity??0)>0 && (p.intensity??100)<=35;
+    const surface=rays.filter(p=>p.angle>=start && p.angle<end && ((p.d>=.202 && p.d<=.275)||weakLip(p)))
+      .sort((a,b)=>a.angle-b.angle);
+    if(surface.length<11 || surface.length>18) return false;
+    const first=surface[0]!, last=surface[surface.length-1]!;
+    const width=last.angle-first.angle;
+    if(first.angle>start+2.6 || width<7.5 || width>10.8)return false;
+    // At some scan phases the right arc is nearly flat. Its bright
+    // shoulder and dim trailing beams distinguish it from a plain wall.
+    const brightRight=!left && surface.length>=12 && (first.intensity??100)<=70 &&
+      (surface[1]!.intensity??0)>=105 && (surface[2]!.intensity??0)>=135 &&
+      surface.slice(-5).every(p=>(p.intensity??0)>0 && (p.intensity??100)<=68);
+    if(last.angle<end-(brightRight ? 3.6 : 3.3) || (weakLip(last) && !brightRight))return false;
+    const gaps=surface.slice(1).map((p,i)=>p.angle-surface[i]!.angle).filter(gap=>gap>1.65);
+    if(gaps.length && !(brightRight && gaps.length===1 && gaps[0]!<=2.2))return false;
     if(rays.some(p=>p.angle>=start-2 && p.angle<=end+2 &&
-      ((p.angle<start || p.angle>=end) ? p.d>=.21 && p.d<=.27 : p.d<.21)))return false;
-    const core=near.filter(p=>p.angle>=start+1.5 && p.angle<end-1.5);
-    if(!near.some(p=>(p.intensity??0)>=110) || core.length<8 ||
-       !core.some(p=>p.angle>=start+4 && p.angle<start+8 && p.d*1000<mm[2]!-3))return false;
-    for(const ray of near){
-      const bin=Math.floor(ray.angle-start);
-      const tolerance=bin===0 || bin===mm.length-1 ? 22 : bin===mm.length-2 && (ray.intensity??100)<=65 ? 14 : 10;
-      if(Math.abs(ray.d*1000-mm[bin]!)<=tolerance)continue;
-      // A single weak mixed-depth beam at the lip can disagree with
-      // the fitted surface. Require a strong match on the adjacent beam.
-      const first=ray===ordered[0] && start===191 && ray.angle<192;
-      const last=ray===ordered[ordered.length-1] && start===342 && bin>=mm.length-2;
-      const neighbor=first ? ordered[1]! : ordered[ordered.length-2]!;
-      if(!(first||last) || !ray.intensity || ray.intensity<1 || ray.intensity>60 ||
-          ray.d<.218 || ray.d>.268 || Math.abs(ray.angle-neighbor.angle)>.85 ||
-          Math.abs(neighbor.d*1000-mm[Math.floor(neighbor.angle-start)]!)>10)return false;
+      ((p.angle<start || p.angle>=end) ? p.d>=.202 && p.d<=.275 : p.d<.202 && !(p===last && brightRight && weakLip(p)))))return false;
+    const fraction=(p:Ray)=>(p.angle-first.angle)/width;
+    const error=(p:Ray)=>Math.abs(p.d*1000-mm[Math.round(fraction(p)*10)]!);
+    const core=surface.slice(1,-1);
+    const trough=core.filter(p=>fraction(p)>=.4 && fraction(p)<=.78);
+    const lip=core.slice(0,3).concat(core.slice(-2));
+    const tolerance=(p:Ray)=>left && p===core[core.length-1] && (p.intensity??0)>150 ? 18 : 12;
+    if(!core.some(p=>(p.intensity??0)>=110) || core.some(p=>error(p)>tolerance(p)) ||
+       !trough.length || (!brightRight && Math.max(...lip.map(p=>p.d))-Math.min(...trough.map(p=>p.d))<.0019))return false;
+    for(const p of core) matches.add(p);
+    // Only accept a mixed-depth edge if weak and next to a verified beam.
+    for(const edge of [first,last]){
+      const neighbor=edge===first ? core[0]! : core[core.length-1]!;
+      if(error(edge)<=(left && edge===last ? 22 : 15) || (edge.intensity && edge.intensity<=65 &&
+          Math.abs(edge.angle-neighbor.angle)<.86 && error(neighbor)<=12))matches.add(edge);
     }
-    for(const ray of near)matches.add(ray);
     return true;
   }
-  const rightNeutral=neutralArm(rightPan,342,[245,243,242,239,235,233,233,234,237,238,243]);
-  const leftNeutral=neutralArm(leftPan,191,[235,233,231,229,227,224,222,224,228,236,234]);
+  const rightNeutral=neutralArm(rightPan,342,[245,244,242,239,236,234,234,234,235,238,243]);
+  const leftNeutral=neutralArm(leftPan,190,[232,230,229,228,225,222,221,222,223,226,231]);
   if (!rightNeutral && cluster(336,349,.202,.245,7,5)) {
     // Weak mixed-depth samples at the last beam can extend to 262 mm.
     // Require a close neighbor on the original surface, never another fringe ray.
@@ -122,6 +138,28 @@ export function alcoveReturns(rays:Ray[], leftPan?:number, rightPan?:number) {
   return matches;
 }
 
+function scanGeometry(raw:unknown, leftPan?:number, rightPan?:number) {
+  const rays=(Array.isArray(raw)?raw.slice(0,1440):[]).flatMap(p=>{
+    if (!Array.isArray(p) || !Number.isFinite(p[0]) || !Number.isFinite(p[1]) || p[1]<=0) return [];
+    // The scanner is mounted 90° clockwise from robot forward.
+    const a=(p[0]+90)*Math.PI/180;
+    return [{angle:p[0] as number,intensity:Number.isFinite(p[2])?Number(p[2]):undefined,x:Math.sin(a)*p[1],y:-Math.cos(a)*p[1],d:p[1] as number}];
+  });
+  const echoes=alcoveReturns(rays,leftPan,rightPan);
+  const ahead=Math.min(...rays.filter(p=>-p.y>=p.d*Math.cos(Math.PI/12)).map(p=>p.d));
+  return {rays,echoes,ahead};
+}
+
+export function lidarSummary(value:unknown, state?:Record<string,number>) {
+  const lidar=value as {healthy?:boolean;scan?:{points?:unknown[]}}|undefined;
+  const {rays,echoes,ahead}=scanGeometry(lidar?.scan?.points,state?.["left_shoulder_pan.pos"],state?.["right_shoulder_pan.pos"]);
+  if(!rays.length || !lidar?.healthy)return null;
+  const display=rays.filter(p=>!echoes.has(p));
+  return {rawPoints:rays.length, forwardMeters:Number.isFinite(ahead)?ahead:null,
+    displayedNearPoints:display.filter(p=>p.d<.5).length,
+    displayedNearestMeters:display.length?Math.min(...display.map(p=>p.d)):null};
+}
+
 export function LidarView({value,fresh,zoom,leftPan,rightPan}:{value:unknown;fresh:boolean;zoom?:{range:number};leftPan?:number;rightPan?:number}) {
   const lidar=value as {healthy?:boolean;scan?:{points?:unknown[]}}|undefined;
   const [range,setRange]=useState(2);
@@ -130,17 +168,10 @@ export function LidarView({value,fresh,zoom,leftPan,rightPan}:{value:unknown;fre
   const [expanded,setExpanded]=useState(false);
   const raw=lidar?.scan?.points;
   const [showRaw,setRaw]=useState(false);
-  const rays=(Array.isArray(raw)?raw.slice(0,1440):[]).flatMap(p=>{
-    if (!Array.isArray(p) || !Number.isFinite(p[0]) || !Number.isFinite(p[1]) || p[1]<=0) return [];
-    // The scanner is mounted 90° clockwise from robot forward.
-    const a=(p[0]+90)*Math.PI/180;
-    return [{angle:p[0] as number,intensity:Number.isFinite(p[2])?Number(p[2]):undefined,x:Math.sin(a)*p[1],y:-Math.cos(a)*p[1],d:p[1] as number}];
-  });
-  const echoes=alcoveReturns(rays,leftPan,rightPan);
+  const {rays,echoes,ahead}=scanGeometry(raw,leftPan,rightPan);
   const points=showRaw?rays:rays.filter(p=>!echoes.has(p));
   const status=!rays.length?"No scan":fresh && lidar?.healthy?"Live":"Last scan";
   // Forward readout always uses the original scan.
-  const ahead=Math.min(...rays.filter(p=>-p.y>=p.d*Math.cos(Math.PI/12)).map(p=>p.d));
   const distance=Number.isFinite(ahead)?(ahead<1?Math.round(ahead*100)+" cm":ahead.toFixed(2)+" m"):"—";
   const close=points.filter(p=>p.d<.5).sort((a,b)=>a.d-b.d);
   const nearest=close[0];

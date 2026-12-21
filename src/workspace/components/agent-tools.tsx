@@ -84,11 +84,15 @@ export function useAgentTools(w:Workspace,enabled:boolean,model:string,epoch:unk
   function prompt(text:string){
     if(!scope||!robot)return text;
     const state=w.studioCommand.current({robot_id:robot,action:"inspect"});
-    const context=JSON.stringify(state).slice(0,1000);
+    const context=JSON.stringify(state);
     const last=previous.current;
     const detail=last && last.scope===scope && last.chat===w.chatId?"\nPrior tool data (may be stale): "+last.content:"";
-    const suffix="\n\n"+instruction+"\nCurrent Studio view: "+context+detail;
-    return text.length+suffix.length<=8000?text+suffix:text;
+    const suffix="\n\n"+instruction+"\nCurrent Studio view: "+context;
+    // Drop optional sections whole to keep the JSON parseable.
+    for(const extra of [suffix+detail,suffix,"\n\n"+instruction]){
+      if(new TextEncoder().encode(text+extra).length<=8000)return text+extra;
+    }
+    return text;
   }
   function check(chat:string) {
     if(!scope || latest.current.scope!==scope || latest.current.chat!==chat || document.hidden)

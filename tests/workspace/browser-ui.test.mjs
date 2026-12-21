@@ -323,6 +323,7 @@ try {
   assert.equal(await page.getByRole('button',{name:'Connect',exact:true}).isEnabled(),true);
   await page.getByRole('button',{name:'Connect',exact:true}).click();
   await page.getByRole('button',{name:'Connect an agent'}).waitFor();
+  assert.deepEqual(await page.evaluate(()=>window.__workspaceTest.calls.find(c=>c.command==='workspace_request'&&c.args.area==='ai'&&c.args.action==='discover')?.args.body),{});
   await page.locator('.connected-row').waitFor();
   await page.screenshot({path:join(tmpdir(),'desktop-chat.png')});
   await page.getByRole('button',{name:'Show robot details',exact:true}).click();
@@ -796,22 +797,12 @@ try {
   const callsFor = name=>page.evaluate(name=>window.__workspaceTest.calls.filter(c=>c.args?.body?.name===name).length,name);
   assert.equal(await callsFor("get_robot_actions"),0);
   assert.equal(await callsFor("get_robot_events"),0);
-  await robot.getByText("Telemetry and history").click();
-  await robot.getByRole('tab',{name:'Observations',exact:true}).waitFor();
-  await robot.getByText('12.50',{exact:true}).waitFor();
-  await robot.getByRole('tab',{name:'Actions',exact:true}).click();
-  await robot.getByText('Drive robot',{exact:true}).first().waitFor();
-  await robot.getByText('Step robot joint',{exact:true}).nth(1).waitFor();
-  assert.equal(await callsFor("get_robot_actions"),1);
-  await page.waitForTimeout(1700);
-  assert.equal(await callsFor("get_robot_actions"),1);
-  await page.waitForFunction(()=>window.__workspaceTest.calls.filter(c=>c.args?.body?.name==="get_robot_actions").length===2,null,{timeout:4500});
-  await robot.getByRole('tab',{name:'Events',exact:true}).click();
-  await robot.getByText('Drive robot',{exact:true}).first().waitFor();
-  await robot.getByText("Telemetry and history").click();
-  await page.waitForTimeout(5200);
-  assert.equal(await callsFor("get_robot_events"),1);
-  assert.equal(await callsFor("get_robot_actions"),2);
+  assert.equal(await robot.getByText("Telemetry and history").count(),0);
+  await robot.getByText("Connection details").click();
+  await robot.getByText("Commands / observations").waitFor();
+  assert.equal(await robot.locator(".station-health dd").count(),22);
+  assert.equal(await callsFor("get_robot_actions"),0);
+  assert.equal(await callsFor("get_robot_events"),0);
   await view("Controls");
   assert.equal(await robot.locator(".robot-camera-grid + .robot-manual-controls").count(),1);
   await robot.getByRole("button",{name:"Teleoperator",exact:true}).click();
@@ -892,7 +883,7 @@ try {
   await page.waitForFunction(()=>document.querySelectorAll('.harness-visual').length===0);
   console.log('PASS exact-frame marker UI, SLAM route renderer, clear, and no helper motion');
   await robot.getByRole('button',{name:'Close robotics',exact:true}).click();
-  console.log('PASS robot observations, cameras, actions/events, package gate, and stale-link controls');
+  console.log('PASS live hardware, connection details without history, cameras, package gate, and stale-link controls');
   if(!await page.locator('#workspace-navigation').isVisible()) await page.getByRole('button',{name:'Open navigation',exact:true}).click();
 
   await page.getByRole('button', { name: 'Settings', exact: true }).click();
@@ -1049,6 +1040,12 @@ try {
   await page.getByRole('dialog',{name:'Desktop agents'}).waitFor({state:'hidden'});
   await page.getByRole('combobox',{name:'Chat model'}).waitFor();
   const draft=page.getByRole('textbox', { name: 'Message your robot' });
+  assert.equal(await page.getByText("Connect an agent",{exact:true}).count(),0);
+  if(await page.getByRole("button",{name:"Open navigation",exact:true}).isVisible())
+    await page.getByRole("button",{name:"Open navigation",exact:true}).click();
+  await bottomNav.getByText("Agents",{exact:true}).click();
+  await agentDialog.getByRole("heading",{name:"Manage agents"}).waitFor();
+  await agentDialog.getByRole("button",{name:"Close AI connections"}).click();
   const beforeReview=await page.evaluate(()=>window.__workspaceTest.sim.trace.length);
   await draft.fill("Request paired reset");
   await page.getByRole('button',{name:'Send message'}).click();

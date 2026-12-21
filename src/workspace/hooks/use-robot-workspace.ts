@@ -1,4 +1,6 @@
 "use client";
+import {hardwareSnapshot,robotIdentity} from "../components/station-overview";
+import {lidarSummary} from "../components/manual-instruments";
 import {useStudioCommands} from "../components/studio-commands";
 import {useStudioTabs} from "../components/studio-tabs";
 import { useRobotActivity } from "../components/robot-activity";
@@ -87,11 +89,22 @@ export function useRobotWorkspace(defaultAI?: AISelection) {
   const connectingRequest = useRef<{id:string; robot:string} | null>(null);
   const connectingTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const active = robots.find((r) => r.id === selected);
-  const runtime = useRobotRuntime(selected, rightOpen && robotView !== "status");
+  const runtime = useRobotRuntime(selected, rightOpen, rightOpen && robotView === "status");
   const activity = useRobotActivity(selected, runtime.fresh && runtime.snapshot?.robotId === selected,
     runtime.snapshot?.robotId === selected ? runtime.connection?.hostControl : undefined);
   const studioCommand=useStudioCommands(studio,selected && connected.includes(selected)?selected:null,
-    robotView,rightOpen,camera,setCamera,activity.clear);
+    robotView,rightOpen,camera,setCamera,activity.clear,()=>{
+      const same=runtime.snapshot?.robotId===selected;
+      const link=same ? runtime.connection : undefined;
+      const fresh=same && runtime.fresh;
+      const obs=link?.observation;
+      return {...hardwareSnapshot(obs?.telemetry,fresh,obs?.state),identity:robotIdentity(active),
+        protocol:link?.protocolVersion,commandPort:link?.commandPort??active?.commandPort,
+        observationPort:link?.observationPort??active?.observationPort,
+        activeOperation:same ? runtime.snapshot?.activeOperation : null,
+        actionsEnabled:fresh ? link?.hostControl?.actions_enabled : null,
+        lidar:fresh ? lidarSummary(obs?.telemetry.lidar,obs?.state) : null};
+    });
   const chat = chats.find((c) => c.id === chatId);
   const isStopped = !!selected && stopped.includes(selected);
   const local = nativeLinks(isTauri(), robots, connected);

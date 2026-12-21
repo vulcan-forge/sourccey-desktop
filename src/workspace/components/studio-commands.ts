@@ -15,7 +15,8 @@ const speeds=["slow","medium","fast"];
 // A transport subscribes once. Each command runs synchronously against the
 // latest committed selection and mounted controls, never a queued render.
 export function useStudioCommands(studio:ReturnType<typeof useStudioTabs>, robot:string|null, view:string,
-  visible:boolean, camera:string, setCamera:(name:string)=>void, clearLogs:()=>void) {
+  visible:boolean, camera:string, setCamera:(name:string)=>void, clearLogs:()=>void,
+  snapshot:()=>Record<string,unknown>) {
   const handler=useRef<ArmHandler>(()=>({error:"Studio is not ready."}));
   useLayoutEffect(()=>{
     handler.current=(args)=>{
@@ -24,7 +25,7 @@ export function useStudioCommands(studio:ReturnType<typeof useStudioTabs>, robot
       const arms=studio.armAgent.current;
       const drive=studio.speedControl.current;
       if (action==="inspect") return {
-        status:"ok",robot_id:robot,panel:visible?view:"chat",camera,
+        ...snapshot(),status:"ok",robot_id:robot,panel:visible?view:"chat",camera,
         controlsEnabled:!!drive?.enabled,speed:drive?speeds[drive.level]:null,range:studio.zoom?.range,
         tabs:studio.owned.map(t=>t.layout.title),arms:arms?.(args)??null
       };

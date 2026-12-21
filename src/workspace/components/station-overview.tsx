@@ -49,7 +49,7 @@ export function motorHealth(sample:Sample|undefined,side:string) {
   });
 }
 
-export function HardwareStatus({ telemetry, fresh }: { telemetry?: Sample; fresh: boolean }) {
+function hardwareGroups(telemetry:Sample|undefined,fresh:boolean) {
   const sample = fresh ? telemetry : undefined;
   const audio = sample?.events?.audio_state;
   const arms = ["left", "right"].map(side => ({
@@ -66,6 +66,23 @@ export function HardwareStatus({ telemetry, fresh }: { telemetry?: Sample; fresh
     { name: "LiDAR", ok: sample?.lidar?.healthy },
     { name: "Battery", ok: batteryHealth(sample?.battery) },
   ] }];
+  return groups;
+}
+
+// Use the same checks as Status, including unknown readings. Only expose
+// the selected robot and allowlisted fields, never session tokens or logs.
+export function hardwareSnapshot(telemetry:Sample|undefined,fresh:boolean,state?:Record<string,number>) {
+  const hardware=Object.fromEntries(hardwareGroups(telemetry,fresh).map(({label,rows})=>
+    [label,Object.fromEntries(rows.map(({name,ok})=>[name,ok??null]))]));
+  const battery=fresh ? telemetry?.battery : undefined;
+  const positions=fresh && state ? Object.fromEntries(Object.entries(state).filter(([key,v])=>
+    /^(z|(left|right)_(shoulder_pan|shoulder_lift|elbow_flex|wrist_flex|wrist_roll|gripper))\.pos$/.test(key) && Number.isFinite(v))) : {};
+  return {fresh,hardware,positions,cameraNames:cameraKeys,
+    battery:battery?{voltage:battery.voltage,percent:battery.state_of_charge}:null};
+}
+
+export function HardwareStatus({ telemetry, fresh }: { telemetry?: Sample; fresh: boolean }) {
+  const groups=hardwareGroups(telemetry,fresh);
   const rows = groups.flatMap(g => g.rows);
   const connected = rows.filter(r => r.ok === true).length;
   const unknown = rows.filter(r => typeof r.ok !== "boolean").length;

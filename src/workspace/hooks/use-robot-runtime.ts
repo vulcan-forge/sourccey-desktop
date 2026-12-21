@@ -1,7 +1,7 @@
 "use client";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { robotTool, type RobotSnapshot } from "../lib/robot-runtime";
-export function useRobotRuntime(robotId: string | null, liveView: boolean) {
+export function useRobotRuntime(robotId: string | null, liveView: boolean, statusOpen=false) {
   const [snapshot, setSnapshot] = useState<RobotSnapshot | null>(null);
   const [error, setError] = useState("");
   const [pending, setPending] = useState<string | null>(null);
@@ -54,8 +54,8 @@ export function useRobotRuntime(robotId: string | null, liveView: boolean) {
         if (!compact || !latest || !prior?.observation || prior.linkEpoch!==data.connection.linkEpoch) return data;
         // Only carry display sensors forward. Never fill missing permissions
         // or state from an old sample, even during a partial reconnect.
-        const {lidar,battery,imu,cameras,video,events}=prior.observation.telemetry;
-        const telemetry={lidar,battery,imu,cameras,video,events,...latest.telemetry};
+        const {lidar,battery,imu,cameras,video,motors,events}=prior.observation.telemetry;
+        const telemetry={lidar,battery,imu,cameras,video,motors,events,...latest.telemetry};
         return {...data,connection:{...data.connection,observation:{...latest,telemetry}}};
       });
       const link=data.connection;
@@ -95,7 +95,7 @@ export function useRobotRuntime(robotId: string | null, liveView: boolean) {
       document.removeEventListener("visibilitychange", poll);
       window.removeEventListener("online",poll);
     };
-  }, [robotId, refresh, liveView]);
+  }, [robotId, refresh, liveView, statusOpen]);
   const run = useCallback(async (name: string, args: Record<string, unknown> = {}) => {
     const id = robotId;
     if (!id) return false;
