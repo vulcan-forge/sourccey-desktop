@@ -6,14 +6,21 @@ Discovery advertises the LAN command and observation ports (normally 5555/5556).
 The lightweight desktop worker connects without LeRobot. Opening a connection
 only subscribes to observations; it sends no motion commands.
 
-Start accepting actions on the robot. The first command claims the host's control
-source. Desktop motion requires `actions_enabled`, an unclaimed or `lan` owner,
+Start accepting actions on the robot. Desktop keeps ZeroMQ sockets open on
+the advertised ports (default 5555 for commands and 5556 for observations).
+The paired browser uses the relay. On hosts advertising control.drivers the
+browser and Desktop can operate separate parts at once. Wheels, lift and
+each arm have independent claims. Releasing wheels frees them immediately.
+On older hosts the first driver claims the full session. Desktop motion requires `actions_enabled`, an unclaimed or `lan` owner,
 fresh observations and protocol-1 expiry/stop capabilities. A kiosk or cloud
 owner keeps the desktop view-only until an explicit kiosk handover. Individual
 base, lift and arm controls also require their reported readiness; arm steps need
 normalized observed joints. Missing values remain unknown.
 
-In Drive, explicitly enable this window's controls, then hold a direction.
+In Controls, a newly started robot accepts manual input once it is ready.
+If the panel shows **Enable**, select it to re-enable manual input. Moving focus
+to chat stops a hold and keeps your Enable setting. Click inside Controls and
+press a fresh key to resume. A stale link or lost ownership requires re-enabling.
 WASD/arrows drive, Z/X rotate, Q/E or Page Up/Down move the lift. Keyboard shortcuts
 ignore text inputs and tabs. Commands renew every 140ms with a 350ms local lease
 and a 300ms deadline relative to the observed robot clock. Pointer release,

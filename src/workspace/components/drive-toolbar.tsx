@@ -1,0 +1,104 @@
+"use client";
+import { useEffect, useRef } from "react";
+
+export const driveLevels = [0.8, 0.9, 1] as const;
+
+// A new ready session accepts fresh input. A stale sample, local lock or
+// failed command never resumes a held key or automatically clears the lock.
+export function useDriveDefault(robot: string | null, visible: boolean, started: boolean | undefined,
+  ready: boolean, setEnabled: (value:boolean)=>void) {
+  const last = useRef<{robot:string} | null>(null);
+  useEffect(() => {
+    if (!robot || !visible || started === false) {
+      last.current = null;
+      setEnabled(false);
+      return;
+    }
+    if (!ready || !started) {
+      setEnabled(false);
+      return;
+    }
+    if (last.current?.robot !== robot) {
+      last.current = {robot};
+      setEnabled(true);
+    }
+  }, [robot,visible,started,ready,setEnabled]);
+}
+
+export function DriveToolbar({level,select,locked,ready,toggle}:{
+  level:number; select:(level:number)=>void; locked:boolean; ready:boolean; toggle:()=>void;
+}) {
+  return <div className="studio-drive-tools">
+    <h3>Manual controls</h3>
+    <div role="group" aria-label="Drive speed">
+      {["Slow","Medium","Fast"].map((name,i) =>
+        <button key={name} type="button" aria-pressed={level===i} title={name+" · "+driveLevels[i]?.toFixed(1)}
+          onClick={()=>select(i)}>{name}</button>)}
+    </div>
+    <button type="button" className="studio-drive-lock" aria-label={locked?"Enable controls":"Disable controls"}
+      title={locked?"Enable controls":"Disable controls"} aria-pressed={!locked}
+      disabled={!ready} onClick={toggle}>
+      <span>{locked?"Enable":"Disable"}</span>
+    </button>
+  </div>;
+}
+
+const shortcuts: Record<string, string> = {
+  ArrowUp:"w", ArrowDown:"s", ArrowLeft:"a", ArrowRight:"d", PageUp:"q", PageDown:"e",
+  KeyW:"w", KeyS:"s", KeyA:"a", KeyD:"d", KeyZ:"z", KeyX:"x", KeyQ:"q", KeyE:"e",
+};
+
+export function useDriveKeyboard(panel: React.RefObject<HTMLElement | null>, enabled: boolean,
+  drive: (key:string, pressed:boolean)=>void) {
+  useEffect(() => {
+    if (!enabled) return;
+    const inside = (target: EventTarget | null) => target instanceof HTMLElement &&
+      panel.current?.contains(target) && !target.isContentEditable &&
+      !target.closest('input,textarea,select,[role="textbox"],[role="combobox"],[role="tablist"]');
+    // A disabled Start button or an unmounted control can return focus to body.
+    // Only accept that fallback if the last interaction was inside the drive panel.
+    let scoped = inside(document.activeElement);
+    let active = "";
+    const cancel = () => {
+      active = "";
+      drive("", false);
+    };
+    const track = (event: Event) => {
+      scoped = inside(event.target);
+      if (!scoped || (active && event.type === "pointerdown")) cancel();
+    };
+    const keyId = (event: KeyboardEvent) => event.code || event.key.toLowerCase();
+    const down = (event: KeyboardEvent) => {
+      if (event.defaultPrevented || event.isComposing || event.repeat || event.altKey ||
+          event.ctrlKey || event.metaKey || event.shiftKey || document.hidden ||
+          document.querySelector('dialog[open],[aria-modal="true"]') ||
+          !(inside(event.target) || (event.target === document.body && scoped))) return;
+      const key = shortcuts[event.code || event.key] ??
+        (/^[wasdzxqe]$/i.test(event.key) ? event.key.toLowerCase() : undefined);
+      if (!key) return;
+      event.preventDefault();
+      if (active && active !== keyId(event)) cancel();
+      active = keyId(event);
+      drive(key, true);
+    };
+    const up = (event: KeyboardEvent) => {
+      if (active && active === keyId(event)) cancel();
+    };
+    const hidden = () => { if (document.hidden) cancel(); };
+    document.addEventListener("focusin", track, true);
+    document.addEventListener("pointerdown", track, true);
+    document.addEventListener("visibilitychange", hidden);
+    window.addEventListener("blur", cancel);
+    window.addEventListener("keydown", down);
+    window.addEventListener("keyup", up, true);
+    return () => {
+      document.removeEventListener("focusin", track, true);
+      document.removeEventListener("pointerdown", track, true);
+      document.removeEventListener("visibilitychange", hidden);
+      window.removeEventListener("blur", cancel);
+      window.removeEventListener("keydown", down);
+      window.removeEventListener("keyup", up, true);
+      cancel();
+    };
+  }, [panel, enabled, drive]);
+}

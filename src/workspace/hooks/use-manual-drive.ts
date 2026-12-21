@@ -9,14 +9,22 @@ export function useManualDrive(robotId: string | null, enabled: boolean, speed: 
     const c = control.current;
     if (!c.direction) return;
     c.direction = "";
+    // The next press starts its own request even if the previous reply is pending.
+    c.inFlight = false;
     void robotTool(c.robotId, "release_robot", { controller_id: c.id, sequence: ++c.sequence }).catch(() => {});
   }, []);
   const renew = useCallback(() => {
     const c = control.current, state = current.current;
     if (!state.enabled || !c.direction || c.inFlight || state.robotId !== c.robotId) return;
     c.inFlight = true;
-    void robotTool(c.robotId, "drive_robot", { direction: c.direction, speed: state.speed, duration_ms: 350, controller_id: c.id, sequence: ++c.sequence })
-      .catch(error => { release(); state.onError(String(error)); }).finally(() => { c.inFlight = false; });
+    const sequence = ++c.sequence;
+    void robotTool(c.robotId, "drive_robot", { direction: c.direction, speed: state.speed, duration_ms: 350, controller_id: c.id, sequence })
+      .catch(error => {
+        // Release advances the sequence. An older reply cannot cancel a new hold.
+        if (sequence !== c.sequence || !c.direction || current.current.robotId !== c.robotId) return;
+        release();
+        current.current.onError(String(error));
+      }).finally(() => { if (sequence === c.sequence) c.inFlight = false; });
   }, [release]);
   const hold = useCallback((direction: string) => {
     const state = current.current, c = control.current;

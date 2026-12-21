@@ -20,6 +20,12 @@ export function robotCommand(value: string) {
         .replace(/^(please |can you )/, '')
         .replace(/^(show( me)? |open |check |test |run )?(the )?/, '');
     const shortcuts: Record<string, string> = {
+    "start robot": "drive", "start the robot": "drive", "enable actions": "drive",
+    "robot settings": "settings", "settings": "settings", "teleop": "drive",
+    "connect teleoperator": "drive", "find teleoperator": "drive",
+    "sensors": "cameras",
+    "cameras and lidar": "cameras",
+    "live view": "cameras",
         'robot status': 'status',
         battery: 'status',
         'how is my robot doing': 'status',
@@ -47,13 +53,37 @@ export function robotCommand(value: string) {
     return view ? { view, camera: 'all' } : null;
 }
 
-export function SectionTabs({ value, onChange, desktop = false }: { value: string; onChange: (v: string) => void; desktop?: boolean }) {
-    return (
-        <select aria-label="Robot section" className="robot-section-picker" value={value} onChange={e=>onChange(e.target.value)}>
-            {views.filter(([id]) => desktop || id !== "teleoperator").map(([id,name])=><option key={id} value={id}>{name}</option>)}
-        </select>
-    );
+export function SectionTabs({value,onChange,desktop=false,children}: {
+  children?:React.ReactNode;
+  value:string; onChange:(value:string)=>void; desktop?:boolean;
+}) {
+  const primary = [
+    ["drive","Controls",Gamepad2],
+    ["status","Status",Activity],["settings","Settings",Settings2],
+  ] as const;
+  const settings = !value.startsWith("studio:") && !["drive","cameras","status"].includes(value);
+  return <>
+    <nav className="station-nav" aria-label="Robot views">
+      {primary.map(([id,title,Icon]) =>
+        <button key={id} type="button" aria-pressed={id==="settings" ? settings : value===id}
+          onClick={()=>onChange(id)}>
+          <Icon size={15}/>{title}
+        </button>)}
+      {children}
+    </nav>
+    {value==="settings" && <section className="station-settings">
+      <h3>Robot settings</h3>
+      {views.filter(([id])=>!["status","drive","cameras"].includes(id) && (desktop||id!=="teleoperator"))
+        .map(([id,label,Icon])=><button type="button" key={id} onClick={()=>onChange(id)}>
+          <Icon size={18}/><span><strong>{id==="teleoperator"?"Camera teleoperator":label}</strong>
+          <small>{({qa:"Hardware checks and a snapshot of current readings",calibration:"Arm alignment and calibration readiness",images:"Inspect and capture camera images",lidar:"Full-size live scan",teleoperator:"Local preview, manual controls and optional AI gestures"} as Record<string,string>)[id]}</small></span>
+          <span aria-hidden>›</span>
+        </button>)}
+    </section>}
+    {settings && value!=="settings" && <button type="button" className="settings-back" onClick={()=>onChange("settings")}>‹ Robot settings</button>}
+  </>;
 }
+
 type Capabilities = { base_ready?: boolean; lift_ready?: boolean; arms?: Record<string, { ready?: boolean }> };
 export function Diagnostics({
     calibration,

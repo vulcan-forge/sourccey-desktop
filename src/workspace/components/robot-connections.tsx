@@ -127,7 +127,7 @@ export function RobotConnections({
   return (
     <dialog
       ref={dialog}
-      className="ai-dialog robot-connections-dialog"
+      className={externalOnly ? "ai-dialog robot-connections-dialog external-manager" : "ai-dialog robot-connections-dialog"}
       aria-labelledby="robot-connections-title"
       onCancel={(e) => {
         if (busy) e.preventDefault();

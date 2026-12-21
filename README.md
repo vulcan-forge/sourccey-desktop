@@ -3,7 +3,7 @@
 A desktop workspace for discovering robots and chatting with an LLM. The opening
 screen matches the Sourccey web app: **Discover robots**, AI connections in the
 sidebar, and chat once a provider is connected. The sidebar contains **Agents**, **Robots**,
-and **Settings** at the bottom. Open **Agents** to connect Codex or Claude Code. Navigation starts closed at every
+and **Settings** at the bottom. Open **Agents** to connect a provider or local model. Navigation starts closed at every
 window size; the hamburger button toggles it. Navigation shifts the main content on desktop
 and fills the screen below the header on small displays. The fullscreen robot panel starts closed too. No account, robot runtime download,
 or setup wizard is required to open the workspace.
@@ -59,15 +59,39 @@ process memory. The frontend uses Tauri IPC for API calls. WebSocket connections
 use an authenticated loopback endpoint. No cloud account or external relay is
 required to open the app.
 
-Open **Agents** to check the official Codex and Claude Code logins. Select
-**Connect** for a signed-in client or **Set up** to see the steps.
-**Install** downloads and verifies the pinned official package when needed.
-**Open** starts browser sign-in. Use **Check again** after signing in elsewhere.
-Desktop installs missing clients in its local data directory
-without changing PATH. Provider usage limits apply. Use **External agents**
-for MCP client templates. Each built-in client uses its signed-in default model.
-Chat works without linking Vulcan when robot tools are off.
-Teleoperator uses a separate OpenAI API connection.
+Open **Agents** and select **Set up**. **Install** downloads a checksum-pinned client.
+For Codex, Grok Build and Google Antigravity, select **Open** to complete provider sign-in
+in your browser. Provider terms, availability, usage limits and charges apply.
+For Claude Code, set `VULCAN_CLAUDE_API_KEY` in the environment used to start Desktop,
+restart the app and choose **Connect**. This uses separately billed Anthropic API access.
+Keep the key out of source control, browser storage and chat.
+
+### Codex chat settings
+
+Open the model name in the chat bar to see models reported by the installed Codex client.
+Select a model, choose a supported reasoning effort and click **Apply**. **Fast mode**
+starts off and appears only on supported models. Enabling it can increase plan usage.
+Star the selection to use it for new chats. Studio passes these settings for each turn
+without editing the Codex configuration file.
+
+### Local models
+
+1. Start a trusted OpenAI-compatible server on IPv4 loopback. The presets are Ollama (11434),
+   LM Studio (1234), llama.cpp (8080), vLLM (8000) and SGLang (30000).
+   Studio uses unauthenticated `GET /v1/models` and `POST /v1/chat/completions`.
+2. Load a compatible model. For [Inkling 2 Mini](https://huggingface.co/thinkingmachines/Inkling-2-Mini),
+   use a current llama.cpp build with a compatible GGUF file. Check the license
+   and available memory for your specific model.
+3. Open **Agents → Local model → Set up**, select the server, choose a model and click
+   **Connect model**. Disconnect to change the server or model. Desktop remembers the port
+   and model ID and checks availability after restart.
+4. Start a chat. Local models, Antigravity and Grok Build support text only. Codex
+   and Claude Code can use read-only robot tools. Use **External MCP clients** for
+   separate tool setup. Only AI gestures require a separate OpenAI API connection.
+
+Local desktop chat works without a Vulcan account. A local server may forward requests
+to another service. Check its configuration before sharing private information.
+Web and phone requests always travel through the Vulcan relay and require approval on Desktop.
 
 For metered agent tools, select **Sign in with Vulcan** in the top-right account menu, check the matching code and approve on the website. The allowance is one robot
 and 50 successful robot tasks per Vulcan account across all clients.
@@ -84,13 +108,14 @@ and website access services before testing linked devices.
 
 **Discover robots** scans the desktop LAN using the existing Sourccey discovery
 protocol and combines observations with paired bridges. No LeRobot installation
-is needed for discovery. The robot drawer follows the Inkling 2 Mini workspace pattern in Vulcan colors:
-**Drive**, **Status** and **Teleoperator** are the main views. A separate, collapsed **Packages**
-section contains LeRobot, with teleop, replay, and AI policy controls shown only
-when that package is installed. Camera previews, LiDAR, all reported joint/base
-state, sensor payloads, and separate Actions/Events histories work without LeRobot.
-Driver previews start paused. Native observation polling continues while the drawer
-is closed, so freshness and execution logs remain current.
+is needed for discovery. Open **Controls** for cameras, LiDAR, and manual
+driving. The default speed is **Medium** (0.9). **Enable** and **Disable** control
+manual input. To clear the displayed log history, open **Robot logs** and select
+**Clear**. New entries still appear and the robot retains its logs.
+
+**Status** samples the visible data every five seconds. Expand a history to
+load it. Closing the history or leaving Status stops those requests. The live
+connection continues monitoring robot state for driving and safety.
 
 Connecting a robot verifies both its advertised command and observation sockets.
 A small embedded Python worker speaks the Sourccey wire protocol directly; it uses
@@ -102,15 +127,19 @@ development. The worker/protocol source lives in `scripts/robot_bridge`. See
 
 Hold-to-drive base/lift controls and arm-joint steps require fresh observations and advertised
 host support for protocol 1, command expiry, and stop. Commands are bounded; a sent
-command is not evidence that physical movement completed. Enable controls explicitly,
-then hold a direction; release/blur stops that movement while keeping robot actions
-enabled. Stop disarms actions, requiring explicit re-enabling on the robot. Control
+command is not evidence that physical movement completed. If controls are disabled,
+select **Enable**. Hold a direction to move. Releasing the button or losing
+focus stops the movement. Stop disarms actions, requiring explicit re-enabling on the robot. Control
 owned by another source remains view-only. Legacy protocol 0 remains
 observable. A Stop action remains available when observations go stale.
 
 ### Camera teleoperation
 
-Connect a desktop LAN robot and open **Robots → Teleoperator**. Enter an OpenAI API
+Connect a LAN robot and open **Controls → Teleoperator → Camera teleoperator**.
+**Manual** mode works without an account or API key. Use the drive pad and
+choose **Preview** if you want to see your local camera.
+
+For optional gesture recognition, select **AI gestures** and enter an OpenAI API
 key with access to `gpt-6.3-astra`. The native process verifies the model and holds
 the key in memory until **Disconnect AI** or app exit. Chat settings stay unchanged.
 

@@ -1,17 +1,18 @@
 'use client';
-import { Bot, BrainCircuit, Settings2, SquarePen, Plus } from 'lucide-react';
+import { Activity, Gamepad2, Bot, BrainCircuit, Settings2, SquarePen, Plus } from 'lucide-react';
 export function SimpleNavigation({
     robots,
     selected,
-    onSelect,
+    onView, onSelect,
     onNewChat,
     onLLMs,
     onRobots,
     onSettings,
 }: {
-    robots: { id: string; name: string }[];
+    robots: { id: string; name: string; ip?: string }[];
     selected: string | null;
-    onSelect: (id: string) => void;
+    onView?: (view: string) => void;
+  onSelect: (id: string) => void;
     onNewChat: () => void;
     onLLMs: () => void;
     onRobots: () => void;
@@ -36,22 +37,27 @@ export function SimpleNavigation({
                                 onClick={() => onSelect(robot.id)}
                             >
                                 <Bot size={18} />
-                                <span>{robot.name}</span>
+                                <span>{robot.name}{robot.ip && <small style={{display:"block",color:"#97aabe",marginTop:3}}>{robot.ip}</small>}</span>
                                 <i />
                             </button>
                         ))}
+            {onView && <div className="station-shortcuts">
+              <button onClick={()=>onView("drive")}><Gamepad2 size={15}/>Controls</button>
+              <button onClick={()=>onView("status")}><Activity size={15}/>Status</button>
+              <button onClick={()=>onView("settings")}><Settings2 size={15}/>Robot settings</button>
+            </div>}
                     </>
                 )}
                 <button onClick={onRobots}>
                     <Plus size={18} />
                     <span>Connect a robot</span>
                 </button>
+            </nav>
+            <div className="simple-navigation-bottom">
                 <button onClick={onLLMs}>
                     <BrainCircuit size={18} />
                     <span>Agents</span>
                 </button>
-            </nav>
-            <div className="simple-navigation-bottom">
                 <button onClick={onSettings}>
                     <Settings2 size={19} />
                     <span>Settings</span>

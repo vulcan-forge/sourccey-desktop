@@ -1,4 +1,6 @@
 "use client";
+import { ModelControls, modelChoice, modelName } from "./model-controls";
+import { AgentLogo } from "./agent-logo";
 import {
 BrainCircuit,
 Check,
@@ -29,6 +31,9 @@ export function ModelPicker({
 }) {
   const dialog = useRef<HTMLDialogElement>(null),
     search = useRef<HTMLInputElement>(null);
+  const codex = ai.connections.find(c => c.provider === "codex");
+  const [draft, setDraft] = useState<AISelection | null>(selection);
+  const draftModel = draft?.provider === "codex" ? codex?.models.find(m => m.id === draft.model) : undefined;
   const [query, setQuery] = useState("");
   const [filter, setFilter] = useState<AIProviderId | null>(initialProvider);
   useEffect(() => {
@@ -45,7 +50,7 @@ export function ModelPicker({
       ...c,
       name: aiProviders.find((p) => p.id === c.provider)!.name,
       models: c.models.filter((m) =>
-        `${m.name} ${m.id} ${c.provider}`
+        `${modelName(m.name)} ${m.id} ${c.provider}`
           .toLowerCase()
           .includes(query.trim().toLowerCase()),
       ),
@@ -59,6 +64,7 @@ export function ModelPicker({
       aria-labelledby="model-picker-title"
       onCancel={close}
       onKeyDown={(e) => {
+        if (e.target instanceof HTMLSelectElement) return;
         if (e.key === "Escape") e.stopPropagation();
         if (
           ["ArrowDown", "ArrowUp", "Home", "End"].includes(e.key) &&
@@ -124,6 +130,7 @@ export function ModelPicker({
             aria-pressed={filter === c.provider}
             onClick={() => setFilter(c.provider)}
           >
+            <AgentLogo provider={c.provider} size={18} />
             {aiProviders.find((p) => p.id === c.provider)?.name}
             <span>{c.models.length}</span>
           </button>
@@ -145,10 +152,12 @@ export function ModelPicker({
             </div>
             {c.models.map((m) => {
               const active =
-                selection?.provider === c.provider && selection.model === m.id;
+                draft?.provider === c.provider && draft.model === m.id;
               const isDefault =
                 ai.connection?.provider === c.provider &&
-                ai.connection.model === m.id;
+                ai.connection.model === m.id &&
+                (!active || ((draft?.effort ?? undefined) === (ai.connection.effort ?? undefined)
+                 && !!draft?.fast === !!ai.connection.fast));
               return (
                 <div
                   className={`model-option-row ${active ? "is-selected" : ""}`}
@@ -160,6 +169,10 @@ export function ModelPicker({
                     aria-pressed={active}
                     disabled={ai.pending || ai.busy}
                     onClick={() => {
+                      if (c.provider === "codex" && (m.efforts?.length || m.supportsFast)) {
+                        setDraft(modelChoice(m, active ? draft : selection));
+                        return;
+                      }
                       onSelect({ provider: c.provider, model: m.id });
                       close();
                     }}
@@ -168,12 +181,12 @@ export function ModelPicker({
                       {active ? (
                         <Check size={16} />
                       ) : (
-                        <BrainCircuit size={16} />
+                        <AgentLogo provider={c.provider} size={16} />
                       )}
                     </span>
                     <span className="model-option-name">
-                      <strong>{m.name}</strong>
-                      {m.name !== m.id && <small>{m.id}</small>}
+                      <strong>{modelName(m.name)}</strong>
+                      {m.recommended ? <small>Provider default</small> : m.id !== "default" && m.name !== m.id && <small>{m.id}</small>}
                     </span>
                     {isDefault && (
                       <span className="model-default-badge">Default</span>
@@ -189,7 +202,7 @@ export function ModelPicker({
                     }
                     disabled={isDefault || ai.pending || ai.busy}
                     onClick={() =>
-                      void ai.setDefault({ provider: c.provider, model: m.id })
+                      void ai.setDefault(c.provider === "codex" ? modelChoice(m, draft) : { provider: c.provider, model: m.id })
                     }
                   >
                     <Star
@@ -219,6 +232,11 @@ export function ModelPicker({
           </div>
         )}
       </div>
+      {draft && draftModel && (!filter || filter === "codex") && (draftModel.efforts?.length || draftModel.supportsFast) ? (
+        <ModelControls model={draftModel} value={modelChoice(draftModel, draft)}
+          disabled={ai.pending || ai.busy} change={setDraft}
+          apply={() => { onSelect(modelChoice(draftModel, draft)); close(); }} />
+      ) : null}
       <footer className="model-picker-footer">
         <button
           onClick={() => {

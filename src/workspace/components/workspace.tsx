@@ -1,4 +1,8 @@
 "use client";
+import {studioPrompt} from "./studio-tabs";
+import { effortName, modelName } from "./model-controls";
+import { robotIdentity } from "./station-overview";
+import { AgentLogo } from "./agent-logo";
 import { CircleUserRound, PanelRight, PanelRightClose } from "lucide-react";
 import { robotCommand } from "./robot-sections";
 import { BackButton } from "./back-button";
@@ -46,11 +50,17 @@ export function Workspace() {
   const mobileNavigation = useMobileNavigation();
   const ai = useAIConnection();
   const w = useRobotWorkspace(ai.connection || undefined);
-  const selection =
+  const requested =
     w.chat?.ai ||
     (ai.connection
-      ? { provider: ai.connection.provider, model: ai.connection.model }
+      ? { provider: ai.connection.provider, model: ai.connection.model, effort: ai.connection.effort, fast: ai.connection.fast }
       : null);
+  const codex = ai.connections.find(c => c.provider === "codex");
+  // Resolve legacy "default" chats against this computer's actual model list.
+  const selection = requested?.provider === "codex" && requested.model === "default" &&
+    codex && codex.model !== "default"
+    ? {provider: codex.provider, model: codex.model, effort: codex.effort, fast: codex.fast}
+    : requested;
   const available =
     !!selection &&
     ai.connections.some(
@@ -61,13 +71,16 @@ export function Workspace() {
   const isDefault =
     !!selection &&
     selection.provider === ai.connection?.provider &&
-    selection.model === ai.connection?.model;
+    selection.model === ai.connection?.model &&
+    (selection.effort ?? undefined) === (ai.connection?.effort ?? undefined) &&
+    !!selection.fast === !!ai.connection?.fast;
   const chooseModel = (choice: AISelection) => {
-    const id = w.chatId || w.newChat();
+    const id = w.chatId || w.newChat(w.selected,choice,true);
     w.setChatModel(id, choice);
     w.setLeftOpen(false);
     w.setError("");
   };
+  const welcome = w.transport !== "online";
   const noRobots = w.transport === "online" && w.robots.length === 0;
   const [packagesOpen, setPackagesOpen] = useState(false);
   const [updatesOpen, setUpdatesOpen] = useState(false);
@@ -78,6 +91,14 @@ export function Workspace() {
   const [robotConnectionsOpen, setRobotConnectionsOpen] = useState(false);
   const { setDiscover, setError } = w;
   const { setLeftOpen, setRightOpen, setRobotView, setCamera } = w;
+  const installTab = w.studio.install;
+  useEffect(()=>{
+    if(!isTauri()) return;
+    const subscription=listen<{robot_id:string;layout:unknown}>("studio-tab",({payload})=>{
+      if(payload.robot_id===w.selected) installTab(payload.layout,!document.querySelector("dialog[open],.studio-drive-lock[aria-pressed=true]"));
+    });
+    return ()=>{void subscription.then(remove=>remove());};
+  },[installTab,w.selected]);
   useEffect(() => {
     if (!isTauri()) return;
     const panel = listen<string>("workspace-panel", ({ payload }) => {
@@ -121,7 +142,12 @@ export function Workspace() {
   const providerName = aiProviders.find(
     (p) => p.id === selection?.provider
   )?.name;
-  const toolsEnabled = w.chat?.toolsEnabled ?? Boolean(w.selected);
+  const effort = effortName(selection?.effort || selectedModel?.defaultEffort);
+  const displayModel = modelName(selectedModel?.name || selection?.model || "Choose a model");
+  const speed = selectedModel?.supportsFast ? (selection?.fast ? "Fast" : "Standard") : "";
+  const settingsLabel = [effort, speed].filter(Boolean).join(" · ");
+  const chatOnly = selection?.provider === "local" || selection?.provider === "grok" || selection?.provider === "antigravity";
+  const toolsEnabled = !chatOnly && (w.chat?.toolsEnabled ?? Boolean(w.selected));
   const browseModels = (provider: AIProviderId | null = null) => {
     setModelFilter(provider);
     setModelPickerOpen(true);
@@ -129,6 +155,15 @@ export function Workspace() {
   const [aiProvider, setAiProvider] = useState<AIProviderId>("codex");
   const [toolsOpen, setToolsOpen] = useState(false);
   const bottom = useRef<HTMLDivElement>(null);
+  const panelVisible = w.rightOpen && !!w.selected && w.connected.includes(w.selected);
+  useEffect(() => {
+    if (!panelVisible) return;
+    const compact = window.matchMedia("(max-width: 900px)");
+    const closeNavigation = () => { if (compact.matches) setLeftOpen(false); };
+    closeNavigation();
+    compact.addEventListener("change", closeNavigation);
+    return () => compact.removeEventListener("change", closeNavigation);
+  }, [panelVisible, setLeftOpen]);
   const messageCount = w.chat?.messages.length;
   useEffect(() => {
     const container = bottom.current?.closest(".messages");
@@ -136,7 +171,7 @@ export function Workspace() {
   }, [messageCount]);
   useEffect(() => {
     const escape = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
+      if (e.key === "Escape" && !e.defaultPrevented && !document.querySelector("dialog[open]")) {
         setLeftOpen(false);
         setRightOpen(false);
         setToolsOpen(false);
@@ -164,16 +199,34 @@ export function Workspace() {
       void workspaceFetch("/api/robots/companion", {method:"POST", body:JSON.stringify({robot:null})}).catch(()=>{});
     };
   }, [w.selected]);
+  useEffect(() => {
+    if (!isTauri() || !w.selected) return;
+    const link = listen<{robot:string;panel:string}>("show-controls",({payload})=>{
+      if(payload.robot !== w.selected || w.discover || w.runtime.snapshot?.activeOperation ||
+          document.querySelector("dialog[open]") || document.querySelector('[aria-pressed="true"].robot-subtle:not(.robot-driving-heading button)')) return;
+      setCamera("all");
+      setRobotView("drive");
+      setRightOpen(true);
+      void import("@tauri-apps/api/window").then(({getCurrentWindow})=>getCurrentWindow().setFocus()).catch(()=>{});
+      window.setTimeout(()=>window.dispatchEvent(new CustomEvent("studio-setup",{detail:payload})),200);
+    });
+    return ()=>{void link.then(stop=>stop());};
+  },[w.selected,w.discover,w.runtime.snapshot?.activeOperation,setRobotView,setRightOpen,setCamera]);
   const sendMessage = async () => {
     const text = w.draft.trim();
     if (!text || ai.pending) return;
     const command = robotCommand(text);
     if (command && w.selected && w.connected.includes(w.selected)) {
       w.setDraft("");
+      w.setDiscover(false);
       if (command.view === "stop") {
         void w.runtime.run("stop_robot");
       } else {
         w.setControls(false);
+        if (/^(?:please )?(?:start (?:the )?robot|enable actions|find teleoperator|connect teleoperator|teleop)[?.!]*$/i.test(text)){
+          const detail={robot:w.selected,panel:/teleop/i.test(text)?"leaders":"start"};
+          window.setTimeout(()=>window.dispatchEvent(new CustomEvent("studio-setup",{detail})),200);
+        }
         w.setCamera(command.camera);
         w.setRobotView(command.view);
         w.setRightOpen(true);
@@ -196,7 +249,7 @@ export function Workspace() {
     w.setNotice("");
     try {
       const reply = await ai.send(
-        [...history, { role: "user", content: text }],
+        [...history, { role: "user", content: w.selected && w.connected.includes(w.selected) ? studioPrompt(text) : text }],
         selection,
         toolsEnabled
       );
@@ -211,6 +264,11 @@ export function Workspace() {
         )
       )
         void ai.reload();
+      const answer = w.studio.consume(text,reply.message,target=>{
+        if(target==="agents") openAI();
+        if(target==="preferences") setSettingsOpen(true);
+        if(target==="chat") w.setRightOpen(false);
+      });
       w.appendMessages(id, [
         ...reply.tools.map((tool) => ({
           role: "tool" as const,
@@ -223,7 +281,7 @@ export function Workspace() {
               ? `data:image/jpeg;base64,${tool.result.jpegBase64}`
               : undefined,
         })),
-        { role: "assistant", text: reply.message, model: selection.model },
+        { role: "assistant", text: answer, model: selection.model },
       ]);
     } catch (error) {
       if (error instanceof DOMException && error.name === "AbortError") {
@@ -239,6 +297,7 @@ export function Workspace() {
   };
   return (
     <div className="workspace chat-mode">
+      {w.activity.toast && <div className="studio-toast" role="status">{w.activity.toast}</div>}
       <header className="app-header">
         <div className="app-header-brand">
           <button
@@ -253,7 +312,7 @@ export function Workspace() {
           <button
             className="brand"
             aria-label="Vulcan Studio home"
-            onClick={() => w.setDiscover(true)}
+            onClick={() => {w.setRightOpen(false);w.setDiscover(true);}}
           >
             <Image
               src="/brand/vulcan-robotics.png"
@@ -336,11 +395,11 @@ export function Workspace() {
         onModels={(provider) => browseModels(provider)}
         onConnected={(connected) => {
           if (w.chatId) {
-            w.setChatModel(w.chatId, {provider:connected.provider,model:connected.model});
+            w.setChatModel(w.chatId, {provider:connected.provider,model:connected.model,effort:connected.effort,fast:connected.fast});
             w.setDiscover(false);
           } else w.newChat(w.selected, {
               provider: connected.provider,
-              model: connected.model,
+              model: connected.model, effort: connected.effort, fast: connected.fast,
             });
           w.setLeftOpen(false);
         }}
@@ -354,12 +413,21 @@ export function Workspace() {
           aria-label="Workspace navigation"
         >
           <SimpleNavigation
-            robots={w.connected.map(id => ({id, name:w.robots.find(r=>r.id===id)?.name || id}))}
+            robots={w.connected.map(id => {
+              const r=w.robots.find(r=>r.id===id);
+              const info=robotIdentity(r);
+              return {id,name:r ? info.name : id,ip:info.ip};
+            })}
             selected={w.selected}
             onSelect={w.selectRobot}
+            onView={!panelVisible && !w.discover && w.selected ? (view) => {
+              w.setControls(false);
+              w.setRobotView(view);
+              w.setCamera("all");
+              w.setRightOpen(true);
+            } : undefined}
             onNewChat={() => w.newChat()}
             onLLMs={() => {
-              w.setLeftOpen(false);
               openAI();
             }}
             onRobots={() => {
@@ -368,12 +436,12 @@ export function Workspace() {
               w.setLeftOpen(false);
             }}
             onSettings={() => {
-              w.setLeftOpen(false);
               setSettingsOpen(true);
             }}
           />
         </aside>
         <main className="chat-main" inert={mobileNavigation && w.leftOpen} aria-hidden={mobileNavigation && w.leftOpen}>
+          {panelVisible && <div className="docked-chat-heading">Chat</div>}
           <div className="chat-notifications">
             {w.error && (
               <div className="notification error" role="alert">
@@ -405,9 +473,9 @@ export function Workspace() {
           </div>
           <div className="messages" aria-label="Chat">
             {w.discover || (!ai.connection && !w.selected) ? (
-              <div className="connect-stage">
+              <div className="connect-stage" data-chat={!!ai.connection}>
                 <section
-                  className={`connect-box ${w.transport === "scanning" ? "is-scanning" : ""}`}
+                  className={`connect-box ${welcome ? "welcome" : ""} ${w.transport === "scanning" ? "is-scanning" : ""}`}
                   aria-label="Robot discovery"
                 >
                   <div className="connect-box-title">
@@ -418,9 +486,14 @@ export function Workspace() {
                         onClick={w.backFromDiscovery}
                       />
                     )}
-                    <Wifi size={23} />
+                    {welcome ? (
+                      <div className="discovery-beacon" aria-hidden="true">
+                        <i /><i /><Bot size={34} strokeWidth={1.6} />
+                      </div>
+                    ) : <Wifi size={23} />}
                     <h1>{noRobots ? "No robots found" : "Connect a robot"}</h1>
                   </div>
+                  {welcome && <p className="discovery-hint">{w.transport === "scanning" ? "Looking for nearby robots…" : "Find robots on your local network."}</p>}
                   {noRobots ? (
                     <div className="discovery-empty" role="status">
                       <p>
@@ -454,14 +527,17 @@ export function Workspace() {
                       {w.robots.map((robot) => (
                         <div className="robot-result" key={robot.id}>
                           <Bot size={18} />
-                          <strong>{robot.name}{robot.kioskVersion && <small> · v{robot.kioskVersion}</small>}</strong>
+                          <strong className="discovery-name">
+                            {robotIdentity(robot).name}
+                            <small>{[robot.ipAddress, robot.kioskVersion && "Firmware v" + robot.kioskVersion].filter(Boolean).join(" · ")}</small>
+                          </strong>
                           <button
                             className="connect-button"
-                            disabled={!!w.connecting}
-                            onClick={() => w.connected.includes(robot.id) ? w.selectRobot(robot.id) : w.connect(robot)}
+                            disabled={!!w.connecting && w.connecting!==robot.id}
+                            onClick={() => w.connecting===robot.id ? w.cancelConnection() : w.connected.includes(robot.id) ? w.selectRobot(robot.id) : w.connect(robot)}
                           >
                             {w.connecting === robot.id ? (
-                              <><span className="spinner" /> Connecting…</>
+                              <><span className="spinner" aria-hidden="true" /> Cancel</>
                             ) : (
                               <>
                                 {w.connected.includes(robot.id) ? "Open" : "Connect"}
@@ -538,7 +614,7 @@ export function Workspace() {
               </div>
             ) : null}
           </div>
-          {!w.discover && (w.selected || ai.connection) && (
+          {(ai.connection || (!w.discover && w.selected)) && (
             <div className="composer-area">
               {ai.connection && !available && (
                 <p className="model-unavailable" role="status">
@@ -599,7 +675,7 @@ export function Workspace() {
                             role="switch"
                             aria-label="Robot tools"
                             checked={toolsEnabled}
-                            disabled={ai.pending}
+                            disabled={chatOnly || ai.pending}
                             onChange={(e) => {
                               const id = w.chatId || w.newChat();
                               w.setChatTools(id, e.target.checked);
@@ -651,6 +727,7 @@ export function Workspace() {
                       className="model-picker-trigger"
                       role="combobox"
                       aria-label="Chat model"
+                      aria-description={[displayModel, settingsLabel].filter(Boolean).join(" · ")}
                       aria-haspopup="dialog"
                       aria-expanded={modelPickerOpen}
                       aria-controls="chat-model-picker"
@@ -661,17 +738,16 @@ export function Workspace() {
                       onClick={() => browseModels()}
                       title={
                         selection
-                          ? `${providerName} · ${selection.model}`
+                          ? [providerName, displayModel, settingsLabel].filter(Boolean).join(" · ")
                           : "Choose a model"
                       }
                     >
                       <span className="model-provider-mark">
-                        {providerName?.slice(0, 1) || "?"}
+                        {selection ? <AgentLogo provider={selection.provider} size={16} /> : "?"}
                       </span>
-                      <span>
-                        {selectedModel?.name ||
-                          selection?.model ||
-                          "Choose a model"}
+                      <span className="model-choice">
+                        <span>{displayModel}</span>
+                        {(effort || selection?.fast) && <small data-fast={!!selection?.fast}>{[effort, selection?.fast && "Fast"].filter(Boolean).join(" · ")}</small>}
                       </span>
                       <ChevronDown size={13} />
                     </button>

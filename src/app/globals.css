@@ -3203,3 +3203,539 @@ body {
 .agent-steps ol {list-style:decimal; padding-left:18px; color:#a2b3c4; margin:12px 0 6px; font-size:14px; line-height:1.7}
 .agent-steps [aria-current=step] {color:#ffe1bc}
 .agent-steps button.agent-link {margin-top:12px; font-size:13px}
+
+.agent-logo {display:inline-block;flex:none;vertical-align:middle;object-fit:contain}
+
+/* Shared workspace and connection surfaces */
+.workspace.chat-mode {
+  --studio-accent:#ffb478;
+  --studio-fg:#f2f5f9;
+  --studio-subtle:#a1afc0;
+  color:var(--studio-fg);
+  font-family:"Segoe UI Variable Text","Segoe UI",system-ui,sans-serif;
+}
+.workspace .app-header {background:#0c1119;border-color:#ffffff0d}
+.workspace .app-header .brand {gap:8px}
+.workspace .app-header .brand img {width:32px;height:36px}
+.workspace .app-header .brand > span {font-size:19px;letter-spacing:-.55px;font-weight:600}
+.workspace .connect-stage {grid-template-columns:minmax(0,1fr);background:radial-gradient(ellipse 480px 340px at 50% 44%,#16243877,transparent)}
+.workspace .connect-box {width:min(100%,430px);padding:24px;border-radius:20px;background:#111a25;border-color:#ffffff14}
+.workspace .connect-box-title h1 {font-size:21px;font-weight:600;letter-spacing:-.5px}
+.workspace .connect-box-title > svg {color:var(--studio-accent)}
+.workspace .connect-box.welcome {position:relative;text-align:center;background:none;border:none;box-shadow:none;padding:0 0 5vh}
+.welcome .connect-box-title {display:flex;justify-content:center;flex-direction:column;gap:18px;margin-bottom:8px}
+.welcome .connect-box-title > button {position:absolute;left:0;top:32px}
+.workspace .welcome .connect-box-title h1 {font-size:clamp(26px,4vw,32px);line-height:1.2;letter-spacing:-1px}
+.welcome .discovery-hint {margin:0 0 26px;color:var(--studio-subtle);font-size:15px;line-height:1.55;text-wrap:balance}
+.discovery-beacon {display:grid;place-items:center;position:relative;width:122px;height:122px;border-radius:50%;border:1px solid #ffb4781c;background:radial-gradient(#ffad6815,transparent 70%)}
+.discovery-beacon::before,.discovery-beacon::after {content:"";position:absolute;border-radius:50%;inset:14px;border:1px solid #ffb47830}
+.discovery-beacon::after {inset:29px;border-color:#ffb47840;background:#ffb4780a;box-shadow:0 0 30px #ffa8600a}
+.discovery-beacon i {width:6px;height:6px;border-radius:50%;background:#ffb478;position:absolute;top:18px;left:79px;box-shadow:0 0 10px #ff9b4199}
+.discovery-beacon i + i {top:92px;left:7px;width:4px;height:4px;opacity:.75}
+.discovery-beacon svg {color:var(--studio-accent)}
+.workspace .connect-stage .discover-button,.workspace .connect-button {
+  background:#ffb478;color:#26180e;font-weight:600;font-size:14px;letter-spacing:-.1px;
+  border:1px solid #ffffff1c;box-shadow:0 2px 7px #0002;transition:background .16s,transform .16s;
+}
+.workspace .connect-stage .discover-button {margin-inline:auto;min-height:46px;border-radius:13px}
+.workspace .welcome .discover-button {width:min(100%,242px)}
+.workspace .connect-stage .discover-button:enabled:hover,.workspace .connect-button:enabled:hover {background:#ffbf8e;filter:none}
+.workspace .connect-stage .discover-button:enabled:active,.workspace .connect-button:enabled:active {background:#f4aa71;transform:translateY(1px)}
+.workspace .robot-result {background:#ffffff04;border:1px solid #ffffff10;border-radius:13px;gap:12px}
+.workspace .robot-result strong {overflow-wrap:anywhere}
+.workspace .robot-result strong small {font-weight:400;color:var(--studio-subtle)}
+.workspace .chat-sidebar {background:#0d141e}
+.workspace .simple-navigation nav button {border-radius:10px}
+.workspace .composer {background:#131c27;border:1px solid #ffffff1a;box-shadow:0 8px 24px #0002;border-radius:19px;transition:border-color .16s}
+.workspace .composer:focus-within {border-color:#ffb47866}
+.workspace .composer textarea {font-size:15px;line-height:1.5}
+.workspace .composer-area {padding-bottom:clamp(16px,3.2vh,34px)}
+.workspace .agent-inline {gap:8px}
+.workspace .agent-inline button {transition:background-color .16s,border-color .16s}
+.workspace .agent-inline button:hover {background:#ffffff0b}
+.workspace :is(.connect-box,.agent-manager,.composer) :is(button,summary,select):focus-visible {outline:2px solid #ffb478;outline-offset:3px}
+
+/* Keep the agent directory centered even when native settings use a full-screen dialog. */
+dialog.ai-dialog.agent-manager,dialog.ai-dialog.external-manager {
+  position:fixed;inset:0;margin:auto;width:min(496px,calc(100vw - 28px));height:fit-content;
+  max-height:calc(100dvh - 36px);overflow:hidden;padding:0;border-radius:21px;
+  background:#111923;border:1px solid #ffffff1c;color:#f2f5f9;
+  box-shadow:0 24px 90px #0008;font-family:"Segoe UI Variable Text","Segoe UI",system-ui,sans-serif;
+}
+dialog.ai-dialog:is(.agent-manager,.external-manager)[open] {display:flex;flex-direction:column}
+dialog.ai-dialog:is(.agent-manager,.external-manager)::backdrop {background:#03080eb0;backdrop-filter:blur(8px)}
+.agent-manager .ai-dialog-heading {flex:none;padding:18px 22px 15px;border-bottom:1px solid #ffffff0e}
+.agent-manager .ai-dialog-heading h2 {font-size:19px;letter-spacing:-.5px;font-weight:600}
+.agent-manager .ai-dialog-heading button {width:34px;height:34px;border-radius:10px;background:#ffffff05;border-color:#ffffff14}
+.agent-manager .ai-dialog-content.agent-settings {display:block;flex:0 1 auto;min-height:0;overflow:auto;overscroll-behavior:contain;padding:16px 24px 18px;width:100%;font-size:14px}
+.agent-manager .agent-settings p {margin:0;font-size:13px;line-height:1.55;color:#a7b5c6}
+.agent-manager .agent-settings h3.agent-group {margin:18px 0 4px;padding:0;border:0;color:#93a5bb;letter-spacing:.1em;text-transform:uppercase;font-size:11px;line-height:17px;font-weight:600}
+.agent-manager .agent-settings .agent-option {
+  display:grid;grid-template-columns:34px minmax(0,1fr) auto;gap:0 13px;
+  align-items:center;padding:12px 0;border:0;border-radius:0;background:none;text-align:left;
+}
+.agent-manager :is(.agent-option,.agent-local) + .agent-option {border-top:1px solid #ffffff0e}
+.agent-manager .agent-option > .agent-logo {justify-self:center;color:#e6b38b}
+.agent-manager .agent-option strong {font-size:15px;line-height:1.3;letter-spacing:-.18px;font-weight:600}
+.agent-manager .agent-option small {display:block;margin-top:3px;font-size:13px;line-height:1.35;color:#9eadbf;overflow-wrap:anywhere}
+.agent-manager .agent-option[data-active=true] small {color:#93d7b5}
+.agent-manager .agent-option button {display:inline-flex;justify-content:center;align-items:center;gap:6px;min-height:35px;min-width:82px;padding:7px 12px;border:1px solid #ffffff1f;border-radius:10px;background:#ffffff06;color:#dbe4ef;font:inherit;font-size:13px;font-weight:500;transition:background .15s,border-color .15s}
+.agent-manager .agent-option button.agent-connect {color:#ffbf8b;background:#ffb4780c;border-color:#ffb47830;font-weight:600}
+.agent-manager .agent-option button:hover:not(:disabled) {background:#ffffff0d;border-color:#ffffff30}
+.agent-manager .agent-option button.agent-connect:hover:not(:disabled) {background:#ffb47819;border-color:#ffb47858}
+.agent-manager .agent-option button:active:not(:disabled) {transform:translateY(1px)}
+.agent-manager .agent-option button:disabled {opacity:.55}
+.agent-manager .agent-option button.agent-link {background:none;border:0;color:#ffc28f;padding:4px 0;min-height:28px;width:fit-content}
+.agent-manager .agent-option .agent-steps,.agent-manager .local-agent {grid-column:1/-1;display:grid;gap:10px;margin-top:12px;min-width:0;padding:14px;background:#0c131d;border-radius:12px;line-height:1.5}
+.agent-manager .agent-steps ol {list-style:decimal;padding-left:18px;margin:0}
+.agent-manager .agent-steps li[aria-current] {color:#ffc28f}
+.agent-manager .local-agent label {display:grid;gap:5px;min-width:0}
+.agent-manager .local-agent select {width:100%;min-width:0;background:#151f2d;color:inherit;border:1px solid #ffffff26;border-radius:9px;padding:10px;font:inherit}
+.agent-manager .local-agent > div {display:flex;justify-content:space-between;gap:8px}
+.agent-manager .agent-settings [role=alert] {color:#ffb399;overflow-wrap:anywhere}
+.agent-manager .agent-settings details.agent-help {margin-top:6px;border-top:1px solid #ffffff10;padding-top:14px;line-height:1.55;font-size:13px;color:#aebcce;overflow-wrap:anywhere}
+.agent-help summary {cursor:pointer;color:#c3ccda}
+.agent-help ol {list-style:decimal;padding-left:20px;margin:10px 0 0}
+.agent-help li + li {margin-top:6px}
+.agent-help p {padding-top:8px}
+.external-manager .ai-dialog-content {overflow:auto;min-height:0;flex:0 1 auto;padding:18px 22px}
+.external-manager .agent-endpoint code {overflow-wrap:anywhere;white-space:normal}
+@media(max-width:520px){
+  .workspace .app-header .brand > span {font-size:17px}
+  .workspace .app-header .brand img {width:27px;height:30px}
+  .workspace .connect-box {padding:18px}
+  .workspace .welcome .discovery-hint {font-size:14px}
+  .workspace .composer-area {padding-bottom:12px}
+  .agent-manager .ai-dialog-content.agent-settings {padding:13px 16px 16px}
+  .agent-manager .ai-dialog-heading {padding:14px 16px}
+  .agent-manager .agent-settings .agent-option {gap:0 9px;grid-template-columns:28px minmax(0,1fr) auto}
+  .agent-manager .agent-option strong {font-size:14px}
+  .agent-manager .agent-option small {font-size:12px}
+  .agent-manager .agent-option button {padding:8px 9px;min-width:70px}
+}
+@media(max-height:540px){
+  .discovery-beacon {display:none}
+  .welcome .connect-box-title > button {top:0}
+  .workspace .connect-box.welcome {padding-bottom:0}
+}
+.external-manager .connected-providers {margin:0;padding:0;border:0;display:grid;gap:12px;grid-template-columns:minmax(0,1fr)}
+.external-manager .connected-providers h3 {margin:0}
+.external-manager .provider-note {font-size:13px;line-height:1.55;margin:0;color:#afbdcd}
+.external-manager .agent-endpoint {margin:0;padding:10px 12px;border-radius:10px;background:#0b121c;font-size:12px}
+.external-manager .agent-endpoint code {display:block;margin-top:4px;color:#f2c9a8;user-select:text}
+.external-manager .agent-access-label {display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:14px}
+.external-manager .agent-access-label select {background:#182331;color:#e1e7ef;border:1px solid #ffffff21;border-radius:9px;font:inherit;padding:8px}
+.external-manager .local-check-button {justify-content:center;margin:0;gap:8px;font-size:14px;background:#ffb47812;color:#ffbc88;border-color:#ffb47830}
+.external-manager .provider-link {margin:0 auto;font-size:13px;color:#efafa3}
+.agent-manager .agent-steps ol {display:grid;gap:10px;list-style:none;margin:0;padding:0}
+.agent-steps li {display:flex;gap:9px;align-items:center;color:#94a3b6;font-size:13px;line-height:1.4}
+.agent-steps li > span {display:grid;place-items:center;border-radius:50%;border:1px solid #ffffff26;width:21px;height:21px;font-size:11px;flex:none}
+.agent-steps li[data-done=true] > span {border-color:#85d2a329;color:#94e4bc;background:#85d2a315}
+.agent-steps li[aria-current] > span {border-color:#ffc28f44;background:#ffc28f12}
+.agent-manager .agent-option .agent-steps .agent-link {margin:0}
+.setup-actions,.setup-bytes,.setup-status {display:flex;align-items:center;gap:9px;justify-content:space-between}
+.setup-actions button:last-child {margin-left:auto}
+.setup-activity,.setup-actions {border-top:1px solid #ffffff10;padding-top:11px;margin-top:2px}
+.setup-status,.setup-bytes {font-size:13px;font-variant-numeric:tabular-nums}
+.setup-bytes,.setup-status > span:last-child {color:#9eadbf;font-size:12px}
+.setup-status > span[role=status] {flex:1}
+.setup-spinner {flex:none;color:#ffbc88;animation:spin .95s linear infinite}
+.agent-manager .agent-option .spinner {width:12px;height:12px;margin-right:5px;display:inline-block;vertical-align:middle}
+.setup-activity progress {display:block;width:100%;height:5px;accent-color:#ffb478;border:0;margin:10px 0 5px;border-radius:4px;overflow:hidden}
+.setup-activity progress::-webkit-progress-bar {background:#28313e}
+.setup-activity progress::-webkit-progress-value {background:#ffb478}
+@media(prefers-reduced-motion:reduce){.setup-spinner{animation:none}}
+
+dialog.ai-dialog.model-dialog {
+  position:fixed;inset:0;margin:auto;width:min(540px,calc(100vw - 28px));height:fit-content;
+  max-height:min(760px,calc(100dvh - 32px));padding:0;border-radius:20px;border:1px solid #ffffff1c;
+  color:#ecf0f6;background:#111923;box-shadow:0 24px 90px #0008;overflow:auto;
+  font-family:"Segoe UI Variable Text","Segoe UI",system-ui,sans-serif
+}
+dialog.ai-dialog.model-dialog[open] {display:flex;flex-direction:column}
+.model-dialog .model-results {flex:1 1 auto;overflow:auto;min-height:118px}
+.model-dialog > :not(.model-results) {flex-shrink:0}
+.model-dialog .model-provider-filters {overflow:auto;display:flex;gap:7px}
+.model-dialog .model-provider-filters button {display:flex;gap:6px;align-items:center;flex:none;white-space:nowrap}
+.model-dialog .model-option-row {border-radius:10px}
+.model-dialog .model-option-name small {font-size:12px}
+.model-dialog .model-option-name strong {font-weight:500}
+.model-dialog .model-group-heading {padding-top:9px}
+.codex-controls {display:grid;gap:11px;padding:14px 20px;background:#151f2b;border-top:1px solid #ffffff14;font-size:14px}
+.codex-controls :is(.codex-settings-title,label,.codex-fast) {display:flex;gap:10px;align-items:center;justify-content:space-between}
+.codex-controls strong {font-weight:600;overflow-wrap:anywhere}
+.codex-controls button,.codex-controls select {border:1px solid #ffffff22;background:#0f1721;color:inherit;border-radius:9px;padding:6px 12px;font:inherit;font-size:13px}
+.codex-controls select {max-width:55%}
+.codex-controls .codex-settings-title button {font-weight:600;color:#251a12;background:#ffb478}
+.codex-fast span {display:flex;align-items:center;gap:6px}
+.codex-fast small {display:block;margin-top:2px;color:#a2b1c2;font-size:12px}
+.codex-controls button[role=switch] {min-width:60px}
+.codex-controls button[aria-checked=true] {color:#ffbd84;background:#ffb4781a;border-color:#ffb47844}
+.codex-controls button:hover {filter:brightness(1.1)}
+.workspace .model-picker-trigger > span.model-choice {display:flex;align-items:center;gap:6px;max-width:none;font-size:13px;line-height:1.35;min-width:0}
+.model-choice > span {overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:225px}
+.model-choice small {display:inline-flex;align-items:center;gap:5px;color:#a9b8ca;font-size:12px}
+.model-choice small[data-fast=true] {color:#ffbc87}
+.workspace .chat-model-picker {min-width:0}
+@media(max-width:680px) {
+  .workspace .composer-bottom:has(.model-choice small) {flex-wrap:wrap;row-gap:5px}
+  .workspace .composer-bottom:has(.model-choice small) .chat-model-picker {order:-1;flex-basis:100%;justify-content:flex-start;margin:0}
+  .workspace .model-picker-trigger > span.model-choice {flex-wrap:wrap;gap:2px 6px;font-size:12px}
+  .codex-controls {padding:12px 14px;gap:10px}
+}
+.model-choice small {font-size:inherit;color:#b7c2d0;font-weight:400}
+@media(max-width:680px){
+  .workspace .composer-bottom:has(.model-choice small) .send-button {margin-left:auto}
+}
+
+/* Physical robot workspace. Keep the active chat mounted and independently scrollable. */
+.workspace-body:has(> .station-panel) { isolation:isolate; --station-surface:#0e1620; }
+.workspace .workspace-body > .station-panel:is(.robot-panel[data-connected=true],.robot-details.robot-cloud-panel) {
+  position:relative; inset:auto; width:auto; height:auto; max-width:none; max-height:none;
+  display:flex; flex-direction:column; order:1; flex:1 1 0; min-height:0; min-width:0;
+  z-index:auto; border:0; border-right:1px solid var(--line); border-radius:0;
+  background:var(--station-surface); box-shadow:none; container:station / inline-size;
+  animation:station-in .26s cubic-bezier(.2,.8,.2,1);
+}
+.workspace-body:has(> .station-panel) > .chat-main {
+  order:2; flex:0 0 clamp(335px,30vw,480px); min-width:0; min-height:0; overflow:hidden;
+  background:var(--station-surface); color:#dce6f0;
+  animation:chat-dock .32s cubic-bezier(.2,.8,.2,1);
+}
+@keyframes station-in { from { opacity:0; transform:translateY(9px) } }
+@keyframes chat-dock { from { opacity:.4; transform:translateX(-32px) } }
+@media(prefers-reduced-motion:reduce) {
+  .workspace .workspace-body > .station-panel:is(.robot-panel[data-connected=true],.robot-details.robot-cloud-panel),
+  .workspace-body:has(> .station-panel) > .chat-main { animation:none }
+}
+.workspace-body:has(> .station-panel) .composer-area {padding:12px;min-width:0}
+.workspace-body:has(> .station-panel) .composer-bottom {flex-wrap:wrap;gap:6px}
+.workspace-body:has(> .station-panel) .chat-model-picker {order:-1;flex-basis:100%;justify-content:flex-start;margin:0}
+.workspace-body:has(> .station-panel) .send-button {margin-left:auto}
+.workspace-body:has(> .station-panel) .model-picker-trigger > span.model-choice {flex-wrap:wrap;font-size:12px}
+.station-panel .panel-heading {flex:none;min-height:64px;height:auto;padding:12px 18px}
+.station-panel .station-identity {display:flex;align-items:baseline;flex-wrap:wrap;gap:4px 18px;min-width:0;line-height:1.45}
+.station-identity strong {font-size:17px;overflow-wrap:anywhere}
+.station-identity span {color:#91a3b7;font-size:12px;white-space:normal}
+.station-identity b {color:#e0e8f1;font-weight:500}
+.station-panel > .details-scroll,.station-panel > .robot-panel-body {min-height:0;flex:1;overflow:auto;padding:14px 20px 24px}
+.station-panel > footer {flex:none}
+.station-nav {display:flex;gap:5px;align-items:center;flex-wrap:wrap;margin:0 0 14px}
+.station-nav button,.station-nav .robot-section-picker {display:flex;align-items:center;gap:7px;width:auto;min-width:0;min-height:36px;padding:8px 11px;font-size:13px;color:#b4c3d4;background:#ffffff05;border:1px solid transparent;border-radius:9px;transition:background .16s}
+.station-nav button:hover {background:#ffffff0d}
+.station-nav button[aria-pressed=true],.station-nav select[data-extra=true] {color:#ffb680;background:#ffa35814;border-color:#ffa3582b}
+.station-nav .robot-section-picker {margin:0 0 0 auto;max-width:155px;background-color:#17232f}
+.station-health {margin:0 0 18px}
+.station-health header,.station-health h3 {display:flex;gap:8px;align-items:center}
+.station-health header {font-size:14px;margin:16px 0 12px;color:#e9f0f8}
+.station-health header svg {color:#84debb}
+.station-health header span,.station-health small {font-size:12px;color:#9bafc4}
+.station-health small {display:block;margin-top:12px}
+.station-health > div {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+.station-health section {padding:14px 16px 8px;border:1px solid #ffffff10;border-radius:13px;background:#131e2a}
+.station-health h3 {font-size:13px;font-weight:600;margin:0 0 8px;color:#edf3fa}
+.station-health h3 svg {color:#a0b6cc}
+.station-health dl,.station-health dd {margin:0}
+.station-health dl > div {display:flex;align-items:center;justify-content:space-between;gap:5px;border-top:1px solid #ffffff0a;padding:8px 0;font-size:12px;color:#cbd7e4}
+.station-health dd {display:flex;align-items:center;gap:6px;font-size:11px;color:#93a5b9}
+.station-health dd:before {content:"";width:5px;height:5px;border-radius:50%;background:currentColor}
+.station-health dd[data-state=up] {color:#81d9b1}
+.station-health dd[data-state=down] {color:#ff9989}
+.workspace .station-panel :is(.robot-camera-grid,.robot-live-cameras) {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;max-height:none;overflow:visible}
+.workspace .station-panel :is(.robot-camera-grid,.robot-live-cameras) > :only-child {grid-column:1/-1;max-height:55vh}
+.station-panel :is(.robot-camera-grid,.robot-live-cameras) > :is(article,figure) {min-width:0;min-height:0;aspect-ratio:4/3;width:100%;overflow:hidden;border-radius:12px;background:#09111a;border:1px solid #ffffff14}
+.station-panel .robot-live-cameras figure {display:grid;place-items:center;font-size:12px;color:#98acc0}
+.station-panel :is(.robot-camera-grid,.robot-live-cameras) .robot-lidar-view {position:relative;display:grid;place-items:center;padding:0}
+.station-panel :is(.robot-camera-grid,.robot-live-cameras) .robot-lidar-view header {position:absolute;left:8px;bottom:6px;font-size:11px;background:#07101cc9;padding:4px 6px;border-radius:6px}
+.station-panel :is(.robot-camera-grid,.robot-live-cameras) .robot-lidar-view svg[role=img] {position:absolute;top:1%;width:100%;height:84%}
+.station-panel :is(.robot-camera-grid,.robot-live-cameras) .robot-lidar-view header small {display:none}
+@container station (max-width:670px) {
+  .workspace .station-panel :is(.robot-camera-grid,.robot-live-cameras) {grid-template-columns:repeat(2,minmax(0,1fr))}
+  .station-nav .robot-section-picker {margin:0}
+}
+@container station (max-width:510px) {
+  .station-health > div {grid-template-columns:1fr}
+  .station-panel > .details-scroll,.station-panel > .robot-panel-body {padding:10px 12px 16px}
+  .station-nav button {font-size:12px;padding:7px}
+  .station-nav button svg {display:none}
+  .station-panel .station-identity {gap:2px 10px}
+  .station-panel .station-identity strong {width:100%}
+}
+@media(max-width:1150px) and (min-width:901px) {
+  .workspace-body:has(> .station-panel) .chat-sidebar.is-open {flex-basis:180px}
+}
+@media(max-width:800px) {
+  .workspace-body:has(> .station-panel) {flex-direction:column}
+  .workspace-body:has(> .station-panel) > .chat-main {flex:0 0 clamp(132px,29dvh,260px);border-top:1px solid var(--line)}
+  .workspace-body:has(> .station-panel) .composer-area {padding:6px}
+  .workspace-body:has(> .station-panel) .composer textarea {min-height:28px;max-height:54px}
+  .workspace .station-panel > footer {padding:6px 12px;gap:6px}
+  .workspace .station-panel > footer > span {display:none}
+}
+
+
+.docked-chat-heading {display:flex;align-items:center;flex:none;padding:0 20px;height:64px;border-bottom:1px solid var(--line);font-weight:550;font-size:15px}
+.simple-navigation nav .station-shortcuts {margin:2px 0 8px 18px;border-left:1px solid #ffffff14;padding-left:6px}
+.simple-navigation nav .station-shortcuts button {min-height:34px;padding:7px 9px;font-size:12px;color:#adbed0;gap:9px}
+.station-panel .panel-heading .station-identity strong {font-size:16px;color:#eef4fc}
+.station-panel .panel-heading .station-identity span {font-size:12px;color:#95a9be}
+.station-panel .station-nav {position:sticky;top:-14px;z-index:3;background:#0e1620;padding:10px 0;border-bottom:1px solid var(--line)}
+.station-panel .station-nav .robot-section-picker {font-size:12px}
+.account-prompt {display:grid;justify-items:start;gap:10px;padding:12px 14px;background:#ffba7910;border:1px solid #ffba7926;border-radius:12px;font-size:13px;line-height:1.5}
+@media(max-width:800px){.docked-chat-heading {display:none}}
+
+.station-panel .station-nav {margin:0 0 12px;gap:4px;flex-wrap:nowrap;overflow:auto;scrollbar-width:thin}
+.station-panel .station-nav button {flex:1;justify-content:center;white-space:nowrap;font-size:13px;padding:9px 6px}
+.station-panel .robot-link-status {margin:0;padding:0 0 4px}
+.station-panel .robot-link-status span {font-size:12px}
+.station-settings {display:grid;gap:6px}
+.station-settings h3 {font-size:14px;margin:8px 0;color:#acbfd2}
+.station-settings button {display:flex;align-items:center;gap:16px;padding:16px;text-align:left;border:1px solid #ffffff0f;border-radius:12px;background:#141f2b;color:#e3ebf4}
+.station-settings button:hover {background:#1a2938}
+.station-settings button > span:first-of-type {flex:1}
+.station-settings small,.leader-setup p,.start-review p {display:block;margin:4px 0;font-size:12px;line-height:1.5;color:#9db0c5}
+.station-settings button > svg,.station-settings button > span:last-child {color:#ffbb88}
+.station-panel .settings-back {color:#ffbb88;font-size:13px;padding:8px 0}
+.start-actions {margin:6px 0 12px;color:#f6c895;background:#f8ad6210;padding:9px 12px;border-radius:10px;font-size:13px}
+.start-actions[data-ready=true] {color:#87d6b7;background:#62d6a10b}
+.start-actions > div:first-child,.leader-setup > div:first-child {display:flex;align-items:center;gap:8px}
+.start-actions strong,.leader-setup strong {font-size:13px;flex:1;font-weight:550}
+.station-panel :is(.start-actions,.leader-setup) button {display:inline-flex;align-items:center;gap:6px;margin:2px 4px 2px 0;width:auto;min-height:32px;padding:6px 11px;border-radius:8px;color:#ffbf91;background:#ffad6314;border:1px solid #ffbc862c;font-size:12px}
+.station-panel :is(.start-actions,.leader-setup) button:hover:enabled {background:#ffb57125}
+.start-review code {display:block;padding:10px;background:#0a1119;user-select:all;color:#d2e1ef;overflow-wrap:anywhere}
+.start-review summary {padding:8px 0;cursor:pointer}
+.leader-setup {margin-block:12px;padding:12px;background:#0c141e;border-radius:10px;min-width:0}
+.station-panel .robot-packages {margin:14px 0}
+.station-panel .robot-manual-controls {margin-top:12px}
+.station-panel .robot-manual-controls header h3 {font-size:15px}
+.station-panel .robot-manual-controls header p {font-size:12px}
+.station-panel .robot-package-card {margin:0}
+.station-panel .robot-package-label strong {font-size:14px}
+.station-panel .robot-package-controls {min-width:0}
+.station-panel .robot-panel-footer {padding-block:10px}
+.station-panel .robot-driving-heading,.station-panel .robot-driver-toolbar {margin:8px 0}
+.station-panel .robot-driving-heading select,.station-panel .robot-driver-toolbar select {background:#121e2c;padding:7px 10px;font-size:12px}
+.station-panel .robot-drive-layout {gap:16px}
+.workspace .station-panel :is(.robot-camera-grid,.robot-live-cameras) {gap:7px}
+@container station (min-width:520px){
+  .workspace .station-panel :is(.robot-camera-grid,.robot-live-cameras) {grid-template-columns:repeat(3,minmax(0,1fr))}
+  .workspace .station-panel :is(.robot-camera-grid,.robot-live-cameras) > :is(article,figure):not(:only-child) {aspect-ratio:1.65;max-height:22vh}
+}
+@container station (max-width:540px){
+  .station-panel .station-nav button {font-size:12px;padding:6px 3px}
+  .station-panel .station-nav button svg {display:none}
+  .station-panel .station-nav {gap:2px}
+}
+@container station (max-width:375px){
+  .station-panel .station-nav button {font-size:11px;padding-inline:2px}
+}
+
+
+.workspace .messages:has(.connect-stage) {min-height:0;overflow-y:auto;padding:0}
+.workspace .messages .connect-stage {height:auto;min-height:100%;align-content:center}
+.workspace .connect-stage[data-chat=true] .welcome {padding-bottom:0}
+.workspace .connect-stage .connect-box:not(.welcome) {width:min(100%,486px)}
+.workspace .robot-result .discovery-name {display:grid;gap:4px;min-width:0;text-align:left;line-height:1.35}
+.workspace .robot-result .discovery-name small {font-size:12px}
+.workspace .connect-stage .robot-result {padding:14px 12px}
+.workspace .connect-stage .robot-result button {flex:none}
+.workspace .composer-area {flex-shrink:0}
+@media(max-height:675px){
+ .workspace .connect-stage[data-chat=true] .discovery-beacon {display:none}
+ .workspace .connect-stage[data-chat=true] .connect-box-title > button {top:0}
+ .workspace .connect-stage[data-chat=true] .welcome h1 {font-size:23px}
+}
+
+.workspace .station-panel :is(.robot-camera-grid,.robot-live-cameras) > .robot-lidar-view {height:auto;align-self:start}
+.station-panel .robot-driving-heading {justify-content:space-between}
+.station-panel .robot-packages {padding:0}
+.station-panel .robot-packages-heading {margin-bottom:6px}
+.station-panel .robot-camera-grid .robot-camera-freshness {bottom:6px}
+.workspace .station-panel .robot-link-status {min-height:26px;margin:0 0 4px}
+.workspace .robot-result strong.discovery-name {font-size:14px;font-weight:550}
+.workspace .connect-stage .results-heading {font-size:13px}
+
+/* Live view and manual controls share one surface. */
+.drive-console {container-type:inline-size;min-width:0;border:1px solid #ffffff18;border-radius:15px;background:#ffffff03}
+.drive-head {display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;padding:10px;gap:0 8px}
+.drive-head .drive-teleop {display:contents}
+.drive-head .drive-teleop > summary {display:inline-flex;align-items:center;gap:7px;list-style:none;font-size:12px;font-weight:500;cursor:pointer;color:#d6e1ec;background:#ffffff06;border:1px solid #ffffff1a;border-radius:9px;padding:0 10px;min-height:35px;transition:background .15s}
+.drive-teleop > summary::-webkit-details-marker {display:none}
+.drive-head .drive-teleop > summary:hover,.drive-head .drive-teleop[open] > summary {background:#ffffff10}
+.drive-teleop[open] > summary svg:last-child {transform:rotate(180deg)}
+.drive-head .drive-teleop > div {grid-column:1/-1;margin:10px 0 0;min-width:0}
+.station-panel .drive-head :is(.robot-driving-heading,.robot-driver-toolbar) {margin:0;gap:8px;justify-content:flex-start;font-size:14px;min-width:0}
+.drive-head .robot-driver-toolbar select {max-width:55%}
+.drive-console > :is(.robot-camera-grid,.robot-live-cameras) {margin:0;padding:0 8px 8px}
+.station-panel .drive-console > :is(.robot-manual-controls,.robot-cloud-controls) {margin:0;border:0;border-top:1px solid #ffffff18;border-radius:0 0 15px 15px;background:#ffffff02;padding:12px 14px 4px}
+.station-panel .drive-console :is(.robot-manual-controls > header,.robot-cloud-controls > .robot-driver-toolbar) {display:flex;flex-wrap:wrap;align-items:center;justify-content:flex-end;gap:8px;margin:0 0 12px}
+.drive-console .robot-manual-controls header h3,.drive-console .robot-cloud-controls strong {flex:1 0 auto;margin:0;font-size:14px}
+.drive-console .robot-manual-controls header .robot-stop {order:3}
+.drive-console :is(header,.robot-driver-toolbar) :is(button,select) {min-height:34px;font-size:12px;padding:6px 10px;border-radius:8px}
+.station-panel .drive-console .drive-hint {text-align:center;margin:10px 0;font-size:11px;line-height:1.5;color:#9baec0}
+@container (max-width:405px) {
+  .drive-head :is(.robot-driving-heading,.robot-driver-toolbar) strong {display:none}
+  .drive-head .robot-driver-toolbar select {max-width:100%}
+  .drive-console .robot-manual-controls header h3,.drive-console .robot-cloud-controls strong {flex-basis:100%}
+}
+
+.drive-console :is(.robot-direction-pad,.robot-lift-pad) button {min-height:52px;gap:3px}
+.drive-console .robot-manual-controls header select {width:auto}
+@container (max-width:360px) {
+  .station-panel .drive-console .robot-drive-layout {gap:6px}
+  .drive-console .robot-direction-pad button span {display:none}
+  .drive-console .robot-manual-controls header :is(button,select) {padding-inline:6px}
+}
+
+.station-panel .start-actions {padding:6px 10px;margin:4px 0 10px;background:#ffffff04;color:#aebdd0;border:1px solid #ffffff0e}
+.station-panel .start-actions > div:first-child {flex-wrap:wrap;gap:5px}
+.station-panel .start-actions strong {min-width:80px;font-size:12px;overflow-wrap:anywhere}
+.station-panel .start-actions > div:first-child button:not(:last-child) {color:#c0cee0;background:transparent;border-color:transparent}
+.station-panel .start-actions > div:first-child button:not(:last-child):hover {background:#ffffff08}
+.drive-teleop::details-content {grid-column:1/-1;min-width:0}
+
+.studio-ssh {margin:10px 0;background:#101923;border:1px solid #ffffff17;border-radius:12px;color:#d9e3ef}
+.studio-ssh summary,.studio-ssh form > div {display:flex;align-items:center;gap:9px;flex-wrap:wrap}
+.studio-ssh summary {list-style:none;padding:14px;font-size:14px;cursor:pointer}
+.studio-ssh summary span {margin-left:auto;font-size:12px;color:#a8bcd0}
+.studio-ssh form {padding:0 14px 14px;display:grid;grid-template-columns:repeat(auto-fit,minmax(min(160px,100%),1fr));gap:12px}
+.studio-ssh form :is(div,p) {grid-column:1/-1;margin:0;font-size:12px;overflow-wrap:anywhere}
+.studio-ssh label {display:grid;gap:6px;min-width:0;color:#a6b9cd;font-size:12px}
+.studio-ssh input {min-width:0;width:100%;color:#edf3fa;border:1px solid #ffffff20;background:#0b131c;border-radius:8px;padding:10px}
+.studio-ssh form button {display:inline-flex;align-items:center;gap:5px;font-size:12px;border:1px solid #ffffff17;color:#e1ecff;background:#ffffff08;border-radius:8px;padding:8px 12px}
+.studio-ssh form button:first-child {color:#ffbd86;background:#ffad6314}
+.studio-ssh form button:disabled {opacity:.6}
+.studio-ssh [role=alert] {color:#ffab9b}
+
+.workspace .station-panel > footer.studio-power {
+  display:flex;align-items:center;gap:8px;flex-wrap:wrap;
+  padding:10px 16px;border-top:1px solid #ffffff16;background:#0d151f;
+}
+.workspace .station-panel > footer.studio-power > span {
+  display:flex;flex:1 1 105px;align-items:center;gap:8px;
+  margin:0;color:#9eb0c4;font-size:12px;line-height:1.35;overflow-wrap:anywhere;
+}
+.studio-power > span i {width:7px;height:7px;flex:none;border-radius:50%;background:#8796a9}
+.studio-power > span i.is-live {background:#73d6ae}
+.workspace .station-panel .studio-power > button {
+  display:inline-flex;align-items:center;justify-content:center;gap:7px;
+  width:auto;min-height:38px;padding:8px 12px;font-size:13px;border-radius:9px;
+  transition:background .15s,border-color .15s;
+}
+.studio-power .studio-start {background:#74dba913;border:1px solid #74dba936;color:#98e4c4}
+.studio-power .studio-start:enabled:hover {background:#74dba922;border-color:#74dba95c}
+.studio-power .studio-start:disabled {background:#ffffff04;color:#97a9bb;border-color:#ffffff13}
+.studio-power :is(.robot-stop,.robot-panel-stop) {background:#ff846f12;border:1px solid #ff846f38;color:#ffa496}
+.studio-power :is(.robot-stop,.robot-panel-stop):hover {background:#ff846f23}
+@media(max-width:520px) {
+  .workspace .station-panel > footer.studio-power {padding:8px 10px;gap:6px}
+  .workspace .station-panel > footer.studio-power > span {flex-basis:100%;font-size:11px}
+  .workspace .station-panel .studio-power > button {flex:1;min-height:42px}
+}
+
+.simple-navigation-bottom {display:grid;flex:none;gap:2px;padding-top:10px}
+.simple-navigation-bottom > button {min-height:42px;gap:13px;padding:10px 12px;border-radius:10px}
+.simple-navigation-bottom > button svg {width:18px;height:18px;flex:none}
+.studio-power .studio-start[aria-busy=true] {color:#ffcb9a;background:#ffad6310;border-color:#ffad6333;opacity:1}
+.studio-power > span i.is-starting {background:#ffb77c}
+.studio-spin {animation:studio-rotate .85s linear infinite}
+@keyframes studio-rotate {to {transform:rotate(360deg)}}
+@media (prefers-reduced-motion:reduce) {.studio-spin {animation:none}}
+
+/* Keep the docked conversation on the same surface as robot controls. */
+.workspace-body:has(> .station-panel) > .chat-main {
+  .docked-chat-heading {background:transparent;color:#e0e8f1;border-color:var(--line)}
+  .messages, .composer-area {background:transparent}
+  .messages {padding-inline:18px}
+  .message.user > div {background:#192432;border-color:#ffffff0e;border-radius:16px 16px 5px 16px}
+  .message.assistant strong, .composer textarea::placeholder {color:#9eb0c4}
+  .composer {background:#141e2a;border-color:#ffffff18;box-shadow:none;border-radius:14px}
+  .composer:focus-within {border-color:#ffb47866}
+  .composer textarea {background:transparent;color:#e0e8f1}
+}
+
+.workspace .studio-toast {
+  position:fixed; top:54px; left:50%; transform:translateX(-50%); z-index:10000;
+  background:#182635; border:1px solid #ffffff26; box-shadow:0 6px 24px #0005;
+  color:#f0f5fa; padding:10px 18px; border-radius:12px; font-size:14px;
+  max-width:92vw; width:max-content; pointer-events:none;
+}
+.studio-power .studio-logs {background:#ffffff06;color:#c3d1df;border:1px solid #ffffff16}
+.studio-power .studio-logs:is(:hover,[aria-expanded=true]) {background:#ffffff10}
+.studio-power .studio-log-pane {
+  order:10;flex:0 0 100%;max-height:min(175px,27vh);overflow:auto;
+  font-size:12px;color:#cedae5;border-top:1px solid #ffffff12;text-align:left;
+}
+.studio-log-pane strong {display:block;color:#94a8bd;font-weight:500;padding:9px 0 4px}
+.studio-log-pane > div {display:flex;gap:14px;padding:4px 0;align-items:baseline}
+.studio-log-pane time {font-variant-numeric:tabular-nums;color:#95aabd;white-space:nowrap}
+
+.drive-console .studio-drive-tools {display:flex;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:12px}
+.drive-console .studio-drive-tools h3 {margin:0 auto 0 0;font-size:14px;letter-spacing:-.02em}
+.drive-console .studio-drive-tools [role=group] {display:flex;gap:2px;background:#090f16;border:1px solid #ffffff13;padding:3px;border-radius:10px}
+.station-panel .drive-console .studio-drive-tools button {display:flex;align-items:center;justify-content:center;gap:6px;min-width:0;width:auto;min-height:30px;padding:0 12px;border:0;border-radius:7px;background:transparent;font-weight:500;font-size:12px;color:#a3b6c9;transition:background .14s,color .14s}
+.station-panel .drive-console .studio-drive-tools button:enabled:hover {background:#ffffff0c;color:#e2edf7}
+.station-panel .drive-console .studio-drive-tools button[aria-pressed=true] {background:#223245;color:#f2f7fc}
+.station-panel .drive-console .studio-drive-tools .studio-drive-lock {border:1px solid #ffffff16;min-height:36px}
+.station-panel .drive-console .studio-drive-tools .studio-drive-lock[aria-pressed=true] {color:#8ddcbe;background:#6fdbab0d;border-color:#6fdbab32}
+.station-panel .drive-console :is(.dpad,.robot-cloud-lift,.robot-direction-pad,.robot-lift-pad) button {touch-action:none;user-select:none;background:#172331;color:#d2deec;border:1px solid #ffffff12;border-radius:10px;transition:background .12s,border-color .12s}
+.station-panel .drive-console :is(.dpad,.robot-cloud-lift,.robot-direction-pad,.robot-lift-pad) button:enabled:hover {background:#203044;border-color:#ffffff24}
+.station-panel .drive-console :is(.dpad,.robot-cloud-lift,.robot-direction-pad,.robot-lift-pad) button:enabled:active {background:#313034;color:#ffba89;border-color:#ffac7166}
+@media(max-width:620px){
+  .drive-console .studio-drive-tools h3 {flex-basis:100%}
+  .drive-console .studio-drive-tools [role=group] {flex:1}
+  .station-panel .drive-console .studio-drive-tools [role=group] button {flex:1;padding:0 6px;min-height:34px}
+}
+
+.station-panel .station-nav button {min-width:max-content}
+.station-health section h3 small {margin-left:auto;font-size:11px;color:#afc2d3;font-variant-numeric:tabular-nums}
+.studio-tab header {display:flex;align-items:center;gap:12px;margin-bottom:14px}
+.studio-tab h3 {font-size:16px;margin:0 auto 0 0;overflow-wrap:anywhere}
+.studio-tab header span,.studio-widget-grid small {color:#9fb0c3;font-size:12px}
+.studio-tab button {display:flex;align-items:center;justify-content:space-between;gap:8px;border:1px solid #ffffff1a;color:#dfebf6;background:#172536;border-radius:9px;padding:10px;cursor:pointer}
+.studio-tab button:hover {background:#1e3041}
+.studio-widget-grid {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,245px),1fr));gap:10px}
+.studio-widget-grid > article {min-width:0;padding:14px;background:#101b27;border-radius:14px;border:1px solid #ffffff12;font-size:13px;overflow-wrap:anywhere}
+.studio-widget-grid > article[data-wide=true] {grid-column:1/-1}
+.studio-widget-grid h4 {margin:0 0 10px;text-transform:capitalize;font-weight:500;color:#abbfd1}
+.studio-widget-grid label,.studio-motor {display:flex;align-items:center;gap:10px;padding:5px 0}
+.studio-widget-grid > article > button {width:100%;text-transform:capitalize}
+.studio-widget-grid > article > strong {font-size:24px;margin-right:12px}
+.studio-motor span {margin-left:auto;color:#b3c7db}
+.studio-feed {min-height:100px;position:relative;aspect-ratio:4/3;overflow:hidden;border-radius:9px}
+.studio-feed > img,.studio-feed .robot-camera-tile {width:100%;height:100%;object-fit:contain}
+.studio-widget-grid .studio-log-pane {overflow:auto;max-height:220px}
+
+.station-panel .drive-console .studio-drive-tools [role=group] button[aria-pressed=true] {
+  background:#ff9e591c;color:#ffc294;box-shadow:inset 0 0 0 1px #ffab6e42;
+}
+@media(min-width:901px) and (max-height:850px) {
+  .workspace .station-panel .drive-console > :is(.robot-camera-grid,.robot-live-cameras) > :is(article,figure):not(:only-child) {
+    --tile-height:clamp(76px,calc(50dvh - var(--console-inset,296px)),124px);
+    max-height:var(--tile-height);aspect-ratio:auto;height:var(--tile-height)
+  }
+  body:has(.desktop-update-notice) .drive-console {--console-inset:308px}
+  .station-panel .drive-console > :is(.robot-manual-controls,.robot-cloud-controls) {padding-top:8px}
+  .drive-console .studio-drive-tools {margin-bottom:8px}
+}
+
+.station-panel .drive-console .drive-hint {margin:18px 0 14px;line-height:1.6}
+.station-panel .drive-console .studio-drive-tools .studio-drive-lock {min-width:78px;padding:0 12px}
+.station-panel .drive-console .studio-drive-tools .studio-drive-lock[aria-pressed=true] {color:#cad7e5;background:#ffffff05;border-color:#ffffff20}
+.station-panel .drive-console .studio-drive-tools .studio-drive-lock[aria-pressed=false]:enabled {color:#99e4c7;background:#6fdbab12;border-color:#6fdbab40}
+.station-panel .drive-console .studio-drive-tools .studio-drive-lock:enabled:hover {background:#ffffff10}
+.studio-log-pane > .studio-log-heading {display:flex;align-items:center;justify-content:space-between;position:sticky;top:0;z-index:1;background:#0d151f;padding:4px 0}
+.studio-log-heading strong {padding:0}
+.studio-log-heading button {min-height:30px;padding:4px 11px;border-radius:7px;font-size:12px;background:#ffffff06;color:#c3d1df;border:1px solid #ffffff16}
+.studio-log-heading button:enabled:hover {background:#ffffff12}
+.studio-log-heading button:disabled {opacity:.55}
+@media(max-width:420px){
+  .station-panel .drive-console .studio-drive-tools .studio-drive-lock {min-width:66px;padding-inline:8px}
+}
+
+.drive-console .camera-operator {padding:12px}
+.operator-modes {display:flex;align-items:center;gap:4px;margin-bottom:12px}
+.operator-modes button {border:1px solid transparent;border-radius:8px;padding:8px 12px;background:transparent;color:#abbfd1;font-size:13px}
+.operator-modes button[aria-pressed=true] {background:#ff9e5917;color:#ffc294;border-color:#ff9e5936}
+.operator-local .operator-video {height:clamp(130px,26vh,300px);aspect-ratio:auto}
+.operator-local .operator-video video {object-fit:contain}

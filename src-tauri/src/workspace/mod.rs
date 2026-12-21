@@ -7,6 +7,9 @@ mod harness;
 pub mod execution;
 mod registry;
 mod robot_io;
+mod remote_start;
+#[cfg(debug_assertions)]
+mod show_controls;
 
 use axum::{
     extract::{
@@ -230,6 +233,8 @@ pub async fn start(dev_origin: Option<String>) -> Result<DesktopWorkspace, Strin
         .nest("/ai", ai::router(origin.clone()))
         .merge(registry::router())
         .layer(axum::Extension(BrowserOrigin(dev_origin)));
+    #[cfg(debug_assertions)]
+    let router = router.merge(show_controls::routes(port));
     tauri::async_runtime::spawn(async move {
         if let Err(error) = axum::serve(listener, router).await {
             eprintln!("Desktop workspace stopped: {error}");
@@ -275,6 +280,19 @@ pub async fn workspace_request(
     action: String,
     body: Option<Value>,
 ) -> Result<Value, String> {
+    if area == "robots" && action == "ssh" {
+        return Ok(match remote_start::settings(&state.robot_token,body.unwrap_or(Value::Null)).await {
+            Ok(data) => json!({"ok":true,"data":data}),
+            Err(error) => json!({"ok":false,"data":{"error":error}}),
+        });
+    }
+    if area == "robots" && action == "start" {
+        let result = remote_start::start(&state.robot_token, &body.unwrap_or(Value::Null)).await;
+        return Ok(match result {
+            Ok(value) => json!({"ok":true,"data":value}),
+            Err(error) => json!({"ok":false,"data":{"error":error}}),
+        });
+    }
     if area == "robots" && action == "companion" {
         let id = body.as_ref().and_then(|v| v["robot"].as_str());
         let data = state.companion.issue(&state.robot_token, id);
@@ -316,7 +334,7 @@ fn request_route(
     use reqwest::Method;
     let route = match (area, action) {
         ("ai", "connection") => (Method::GET, "/ai/connection".into()),
-        ("ai", "start" | "complete" | "discover" | "link" | "logout" | "poll" | "status" | "reply" | "connect" | "disconnect" | "default" | "refresh" | "cancel" | "chat") => {
+        ("ai", "localmodels" | "start" | "complete" | "discover" | "link" | "logout" | "poll" | "status" | "reply" | "connect" | "disconnect" | "default" | "refresh" | "cancel" | "chat") => {
             (Method::POST, format!("/ai/{action}"))
         }
         ("robots", "session") => (Method::GET, "/registry/session".into()),

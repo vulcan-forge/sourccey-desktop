@@ -26,13 +26,24 @@ await page.addInitScript(({ frame }) => {
   const state = window.__workspaceTest = { calls: [], updateFailure: 'check', connected: false, installed: false, installAttempts: 0, hasRobot: false, stale: false, active: null, actions: [], events: [], download: {running:false,status:"",downloadedBytes:0,totalBytes:0}, packageModels: [], slamConnected:false, visuals:[] };
   const connection = () => ({ connected: true, provider: 'codex', model: 'codex-test', connections: [{ provider: 'codex', model: 'codex-test', models: [{ id: 'codex-test', name: 'Test Codex' }] }], tools: [] });
   window.isTauri = true;
+  window.__TAURI_EVENT_PLUGIN_INTERNALS__ = {unregisterListener:()=>{}};
   window.__TAURI_INTERNALS__ = {
     transformCallback: () => 1, unregisterCallback: () => {},
     invoke: async (command, args = {}) => {
       state.calls.push({ command, args });
+      if (command === 'desktop_list_serial_ports') return [
+        {port:'COM4',suggestedArm:'right',isComplete:true,motorIds:[7,8,9,10,11,12]},
+        {port:'COM3',suggestedArm:'left',isComplete:true,motorIds:[1,2,3,4,5,6]},
+      ];
+      if (command === 'desktop_get_teleop_calibration_status') return {leftCalibrated:true,rightCalibrated:true};
       if (command === 'agent_setup') {
-        if(args.action==='probe')return args.provider==='codex'?'ready':state.claudeInstalled?'login':'missing';
-        if(args.action==='install'){state.claudeInstalled=true;return 'installed';}
+        if(args.action==='probe')return args.provider==='codex'?'ready':state.installed===args.provider?(args.provider==='claude'?'api':'login'):'missing';
+        if(args.action==='cancel' && state.stopInstall){state.stopInstall('cancelled');return 'cancelled';}
+        if(args.action==='install' && state.holdInstall){
+          args.onProgress.onmessage({stage:'download',received:2500000,total:10000000});
+          return new Promise(resolve=>state.stopInstall=resolve);
+        }
+        if(args.action==='install'){state.installed=args.provider;return 'installed';}
         if(args.action==='login')throw 'Sign-in was not completed.';
         return 'cancelled';
       }
@@ -44,6 +55,11 @@ await page.addInitScript(({ frame }) => {
       }
       if (command === 'workspace_info') return { origin: 'http://127.0.0.1:9999', endpoint: 'ws://127.0.0.1:9999/ws', socketEndpoint: 'ws://127.0.0.1:9999/ws?token=test' };
       if (command === 'workspace_request') {
+        if (args.area === 'robots' && args.action === 'ssh') {
+          if (args.body.op === 'save') state.savedSSH=true;
+          if (args.body.op === 'forget') state.savedSSH=false;
+          return {ok:true,data:{user:'sourccey',saved:!!state.savedSSH}};
+        }
         if (args.area === 'camera') {
           const camera = state.camera ??= {connected:false,armed:false,running:false,frames:0};
           if(args.action==='connect') camera.connected=true;
@@ -53,11 +69,23 @@ await page.addInitScript(({ frame }) => {
           return {ok:true,data:{...camera}};
         }
         if (args.area === 'robots') {
+          if (args.action === 'start') {
+            await new Promise(resolve=>setTimeout(resolve,650));
+            state.standby=false;
+            return {ok:false,data:{error:"SSH timed out."}};
+          }
           if (args.action !== 'tool') return { ok: true, data: { bridges: [] } };
           const { name, arguments: input } = args.body;
-          if (name === 'get_robot_observations') return { ok:true, data: { robotId:'lan-test', lerobotInstalled:state.installed, executionTransport:true, activeOperation:state.active, actions:state.actions, events:state.events, connection: {
-            ipAddress:'192.168.1.20', status:state.stale?'stale':'connected', commandsEnabled:!state.stale, hostControl:{actions_enabled:true,owner:"lan"}, commandPort:5555, observationPort:5556, protocolVersion:1, observationsReceived:144, observationAgeSeconds:state.stale?4:0.03,
-            observation:{state:{'left_shoulder_pan.pos':12.5,'left_gripper.pos':22,'right_shoulder_pan.pos':-3,'z.pos':20,'x.vel':0,'y.vel':0,'theta.vel':0},cameras:[{name:'front_left',imageAvailable:true,jpegBytes:200}],telemetry:{capabilities:{base_ready:true,lift_ready:true,joint_units:"normalized",arms:{left:{ready:true},right:{ready:true}}},battery:{state_of_charge:75,voltage:12.6},imu:{temperature_c:24},lidar:{healthy:true,scan:{points:[[90,2,100],[180,1,90]]}}},packetBytes:2048}
+          if (name==="drive_robot" && state.delayDrive) {
+            state.delayDrive=false;
+            await new Promise(resolve=>{state.failReleased=resolve;});
+            return {ok:false,data:{error:"Outdated control request ignored."}};
+          }
+          if (name === 'get_robot_actions') return {ok:true,data:{actions:state.actions.slice().reverse()}};
+          if (name === 'get_robot_events') return {ok:true,data:{events:state.events.slice().reverse()}};
+          if (name === 'get_robot_capabilities' || name === 'get_robot_observations') return { ok:true, data: { robotId:'lan-test', lerobotInstalled:state.installed, executionTransport:true, activeOperation:state.active, actions:state.actions, events:state.events, connection: {
+            ipAddress:'192.168.1.20', status:state.stale?'stale':'connected', commandsEnabled:!state.stale&&!state.standby, hostControl:{log:state.log || [{at:1733200000000,event:"relay.connected"}],actions_enabled:!state.standby,owner:state.standby?null:"lan"}, commandPort:5555, observationPort:5556, protocolVersion:1, observationsReceived:144, observationAgeSeconds:state.stale?4:0.03,
+            observation:{state:{'left_shoulder_pan.pos':12.5,'left_gripper.pos':22,'right_shoulder_pan.pos':-3,'z.pos':20,'x.vel':0,'y.vel':0,'theta.vel':0},cameras:[{name:'front_left',imageAvailable:true,jpegBytes:200}],telemetry:{motors:{left_gripper:{age_s:.15,connected:true},right_gripper:{age_s:.3,connected:false}},capabilities:{base_ready:true,lift_ready:true,joint_units:"normalized",arms:{left:{ready:true},right:{ready:true}}},battery:{state_of_charge:75,voltage:12.6},imu:{temperature_c:24},lidar:{healthy:true,scan:{points:[[90,2,100],[180,1,90]]}}},packetBytes:2048}
           } } };
           if (name === 'get_harness_context') return {ok:true,data:{slamAssociation:state.harnessSourceMismatch ? {status:'not_verified',reason:'SLAM is receiving a different robot.'} : {status:'verified',method:'adapter_address',reason:'Synthetic matching live robot source.'}}};
           if (name === 'get_harness_visuals') {
@@ -84,9 +112,15 @@ await page.addInitScript(({ frame }) => {
           state.actions.push(event);state.events.push(event);
           return {ok:true,data:{status:name==='stop_robot'?'stop_sent':'sent',robotId:'lan-test'}};
         }
+        if (args.action === 'localmodels') return args.body.port === 8080
+          ? {ok:true,data:{models:['Inkling 2 Mini','Test model']}}
+          : {ok:false,data:{error:'Start the selected server on this computer, then refresh.'}};
         if (args.action === 'models') return {ok:true,data:{models:[{id:'codex-test',name:'Test Codex'}]}};
         if (args.action === 'connect') { state.connected = true; return { ok: true, data: connection() }; }
         if (args.action === 'disconnect') { state.connected = false; return { ok: true, data: { connected: false } }; }
+        if (args.action === 'chat' && args.body.messages.at(-1).content.includes("[Studio UI]")) {
+          return {ok:true,data:{message:'<studio>{"title":"Power","widgets":[{"type":"battery"},{"type":"left_arm"}]}</studio>',tools:[]}};
+        }
         if (args.action === 'chat') return { ok: true, data: { message: 'Hello from the test model.', tools: state.chatVisual ? [{name:'preview_harness_route',result:state.chatVisual}] : [] } };
         return { ok: true, data: state.connected ? connection() : { connected: false, connections: [] } };
       }
@@ -204,32 +238,153 @@ try {
   await page.screenshot({path:join(tmpdir(),'desktop-chat.png')});
   await page.getByRole('button',{name:'Show robot details',exact:true}).click();
   const robot=page.getByRole('dialog',{name:'Sourccey',exact:true});
-  await robot.getByLabel("Robot section").selectOption("cameras");
+  const view = async name=>robot.getByRole('navigation',{name:'Robot views'}).getByRole('button',{name,exact:true}).click();
+  const setting = async name=>{await view("Settings");await robot.locator(".station-settings").getByRole("button",{name}).click();};
+  await robot.getByRole("button",{name:"Disable controls",exact:true}).waitFor();
   await robot.getByAltText('Front left robot camera').waitFor();
-  await robot.getByLabel("Robot section").selectOption("qa");
+  await view("Settings");
+  await robot.locator(".studio-ssh summary").click();
+  assert.equal(await robot.getByLabel("Username").inputValue(),"sourccey");
+  await robot.getByLabel("Password",{exact:true}).fill("fixture-only");
+  await robot.getByRole("button",{name:"Test & save"}).click();
+  await robot.getByRole("button",{name:"Verified"}).waitFor();
+  assert.equal(await robot.getByLabel("Password",{exact:true}).inputValue(),"");
+  await robot.getByRole("button",{name:"Forget",exact:true}).click();
+  await robot.getByRole("button",{name:"Test & save"}).waitFor();
+  assert.equal(await page.evaluate(()=>window.__workspaceTest.calls.some(c=>c.args?.action==="start")),false);
+  await view("Controls");
+  const surface = selector => page.locator(selector).evaluate(el=>getComputedStyle(el).backgroundColor);
+  assert.equal(await surface(".chat-main"),await surface(".station-panel"));
+  const power=robot.locator("footer.studio-power");
+  assert.equal(await robot.locator(".robot-stop").count(),1);
+  await power.getByRole("button",{name:"Stop robot"}).waitFor();
+  await page.evaluate(()=>{window.__workspaceTest.standby=true;});
+  await page.getByText("Robot stopped",{exact:true}).waitFor();
+  await power.getByRole("button",{name:"Start robot"}).click();
+  await power.getByText("Sending start request",{exact:true}).waitFor({timeout:3000});
+  assert.equal(await power.getByRole("button",{name:"Start robot"}).getAttribute("aria-busy"),"true");
+  assert.equal(await power.getByRole("button",{name:"Stop robot"}).isEnabled(),true);
+  await power.getByText("Started",{exact:true}).waitFor();
+  await page.getByText("Robot started",{exact:true}).waitFor();
+  const manualCalls=()=>page.evaluate(()=>window.__workspaceTest.calls.map(c=>c.args?.body)
+    .filter(c=>["drive_robot","release_robot"].includes(c?.name))
+    .map(c=>c.name==="release_robot"?"release":c.arguments.direction));
+  await robot.getByRole("button",{name:"Disable controls",exact:true}).waitFor();
+  await page.keyboard.press("w");
+  assert.deepEqual((await manualCalls()).slice(-2),["forward","release"],"W works immediately after Start");
+  const logsButton = power.getByRole("button",{name:"Robot logs"});
+  await logsButton.click();
+  await power.getByRole("region",{name:"Recent robot activity"}).getByText(/Relay connected/).waitFor();
+  await power.getByRole("button",{name:"Clear logs"}).click();
+  await power.getByText("No events yet").waitFor();
+  await logsButton.click();
+  await logsButton.click();
+  await power.getByText("No events yet").waitFor();
+  await page.evaluate(()=>{window.__workspaceTest.log=[{at:1733200000000,event:"relay.connected"},{at:1733200001000,event:"relay.idle"}]});
+  await power.getByText(/Relay ready/).waitFor({timeout:3000});
+  assert.equal(await power.getByText(/Relay connected/).count(),0);
+  await logsButton.click();
+  assert.equal(await page.evaluate(()=>window.__workspaceTest.calls.filter(c=>c.args?.action==="start").length),1);
+  assert.equal(await robot.getByText(/SSH timed out|Confirm start|Waiting for live status/).count(),0);
+  console.log("PASS single footer start, telemetry overrides late SSH failure, no repeat");
+  await view('Status');
+  assert.equal(await robot.locator('.station-health dd').count(),22);
+  await page.getByLabel('Message your robot').waitFor();
+  await page.waitForTimeout(360);
+  await robot.locator('.station-health section[aria-label="Left arm"] dd[data-state=up]').waitFor();
+  await robot.locator('.station-health section[aria-label="Right arm"] dd[data-state=down]').waitFor();
+  await page.screenshot({path:join(tmpdir(),'desktop-status-panel.png')});
+  assert.equal(await robot.getByRole('button',{name:'Cameras & LiDAR'}).count(),0);
+  await view("Controls");
+  await robot.getByLabel('LiDAR observation').waitFor();
+  await robot.getByAltText('Front left robot camera').waitFor();
+  await setting("QA");
   await robot.getByRole('heading',{name:'Hardware checks'}).waitFor();
-  await robot.getByLabel("Robot section").selectOption("calibration");
+  await setting("Calibration");
   await robot.getByRole('heading',{name:'Calibration readiness'}).waitFor();
-  await robot.getByLabel("Robot section").selectOption("drive");
+  await view("Controls");
   await robot.getByRole('button',{name:'Move forward',exact:true}).waitFor();
-  await robot.getByRole('button',{name:'Enable controls',exact:true}).click();
+  const forwardButton=robot.getByRole("button",{name:"Move forward",exact:true});
+  assert.equal(await robot.getByRole("button",{name:"Medium",exact:true}).getAttribute("aria-pressed"),"true");
+  await robot.getByText("Manual controls",{exact:true}).click();
+  assert(await forwardButton.isEnabled());
+  await robot.getByRole("button",{name:"Disable controls"}).click();
+  assert(await forwardButton.isDisabled());
+  await robot.getByText("Select Enable to drive",{exact:true}).waitFor();
+  const beforeDisabled=(await manualCalls()).length;
+  await page.keyboard.press("w");
+  assert.equal((await manualCalls()).length,beforeDisabled);
+  await robot.getByRole("button",{name:"Enable controls"}).click();
+  await robot.getByText("Manual controls",{exact:true}).click();
+  assert(await forwardButton.isEnabled());
+  for (const [key,direction] of [["w","forward"],["a","left"],["s","backward"],["d","right"],["ArrowUp","forward"],["ArrowDown","backward"],["z","turn_left"],["x","turn_right"],["q","up"],["e","down"]]) {
+    const n=(await manualCalls()).length;
+    await page.keyboard.press(key);
+    assert.deepEqual((await manualCalls()).slice(n),[direction,"release"],key);
+  }
+  await page.keyboard.down("w");
+  await page.evaluate(()=>window.dispatchEvent(new Event("blur")));
+  await page.waitForTimeout(310);
+  assert.equal((await manualCalls()).at(-1),"release");
+  assert(await forwardButton.isEnabled());
+  await page.keyboard.up("w");
+  await page.keyboard.down("w");
+  await page.keyboard.down("d");
+  await page.keyboard.up("w");
+  assert.equal((await manualCalls()).at(-1),"right","old key-up cannot interrupt a newer hold");
+  const composer=page.getByLabel("Message your robot",{exact:true});
+  await composer.focus();
+  assert.equal((await manualCalls()).at(-1),"release");
+  await page.keyboard.up("d");
+  const beforeChat=(await manualCalls()).length;
+  await page.keyboard.type("wasd");
+  assert.equal((await manualCalls()).length,beforeChat);
+  await composer.fill("");
+  assert(await forwardButton.isEnabled(),"chat focus releases motion without turning controls off");
+  await forwardButton.click();
+  await page.evaluate(()=>{window.__workspaceTest.delayDrive=true;});
+  await page.keyboard.press("w");
+  await page.waitForFunction(()=>window.__workspaceTest.failReleased);
+  await page.keyboard.down("s");
+  await page.evaluate(()=>window.__workspaceTest.failReleased());
+  await page.waitForTimeout(320);
+  assert.equal((await manualCalls()).at(-1),"backward");
+  await page.keyboard.up("s");
+  assert(await forwardButton.isEnabled(),"a released command cannot disable current controls");
+  console.log("PASS keyboard after Start, shortcuts, overlapping holds, chat focus and delayed errors");
+  await forwardButton.click();
+  await page.waitForFunction(()=>window.__workspaceTest.calls.some(c=>c.args?.body?.name==='drive_robot' && c.args.body.arguments.speed===0.9));
+  for(const [name,speed] of [["Slow",0.8],["Medium",0.9],["Fast",1]]) {
+    await robot.getByRole('button',{name,exact:true}).click();
+    await robot.getByRole('button',{name:'Move forward',exact:true}).click();
+    await page.waitForFunction(speed=>window.__workspaceTest.calls.some(c=>c.args?.body?.name==='drive_robot' && c.args.body.arguments.speed===speed),speed);
+  }
   await page.waitForFunction(()=>!document.querySelector('[aria-label="Move forward"]').disabled);
-  await robot.getByRole('button',{name:'Start view',exact:true}).click();
+  await page.screenshot({path:join(tmpdir(),'studio5-controls.png')});
+  const hint=await robot.locator(".drive-hint").boundingBox();
+  assert(hint.y+hint.height <= (await power.boundingBox()).y,"Footer must leave the shortcuts visible");
+  await robot.getByRole('button',{name:'Pause',exact:true}).waitFor();
   await robot.getByAltText('Front left robot camera').waitFor();
   await robot.getByRole('button',{name:'Move forward',exact:true}).click();
   await page.waitForFunction(()=>window.__workspaceTest.calls.some(c=>c.args?.body?.name==='drive_robot'));
   assert.equal(await page.evaluate(()=>window.__workspaceTest.installed),false);
   assert.equal(await robot.getByRole('tab',{name:'LeRobot',exact:true}).count(),0);
-  assert.equal(await robot.getByLabel('Robot section').locator('option').count(),8);
+  assert.equal(await robot.locator('.station-nav button').count(),3);
   await robot.getByRole('button',{name:'Lift up',exact:true}).click();
   await robot.locator('.robot-servo-controls > summary').click();
   await robot.getByRole('button',{name:'Increase shoulder_pan',exact:true}).click();
   await page.waitForFunction(()=>window.__workspaceTest.calls.some(c=>c.args?.body?.name==='step_robot_joint'));
   assert.equal(await page.evaluate(()=>window.__workspaceTest.calls.some(c=>c.command==='install_package')),false,'Built-in driving never requests LeRobot installation');
-  await robot.getByLabel("Robot section").selectOption("teleoperator");
-  assert.equal(await robot.getByLabel("Robot section").inputValue(),"teleoperator");
-  await robot.getByText('Teleoperator requires GPT-6.3 Astra').waitFor();
-  assert.equal(await robot.getByRole('button',{name:'Preview'}).count(),0);
+  await setting("Camera teleoperator");
+
+  assert.equal(await robot.getByLabel('OpenAI API key').count(),0);
+  await robot.getByRole('button',{name:'Preview',exact:true}).click();
+  await robot.getByText('Local preview').waitFor();
+  await forwardButton.click({timeout:4000});
+  assert.equal(await page.evaluate(()=>window.__workspaceTest.calls.some(c=>c.args?.area==='camera')),false);
+  await robot.getByRole('button',{name:'Camera off',exact:true}).click();
+  await robot.getByRole('button',{name:'AI gestures',exact:true}).click();
+  assert.equal(await forwardButton.count(),0);
   await robot.getByLabel('OpenAI API key').fill('fixture-only');
   await robot.getByRole('button',{name:'Connect',exact:true}).click();
   assert(await robot.getByRole('button',{name:'Start teleoperator'}).isDisabled());
@@ -245,47 +400,56 @@ try {
   await robot.getByLabel('Allow agent start via MCP').check();
   await robot.getByRole('button',{name:'Allow agent start',exact:true}).click();
   await robot.getByText('Waiting for agent').waitFor();
-  await robot.getByLabel("Robot section").selectOption("status");
+  await view("Status");
   await page.waitForFunction(()=>!window.__workspaceTest.camera.armed);
-  await robot.getByLabel("Robot section").selectOption("teleoperator");
+  await setting("Camera teleoperator");
+  await robot.getByRole("button",{name:"AI gestures",exact:true}).click();
   await robot.getByRole('button',{name:'Preview',exact:true}).click();
   await robot.getByText('Local preview').waitFor();
   await robot.getByRole('button',{name:'Start teleoperator'}).click();
   await robot.getByRole('button',{name:'Stop teleoperator'}).waitFor();
   await page.evaluate(()=>window.dispatchEvent(new Event('blur')));
   await page.waitForFunction(()=>!window.__workspaceTest.camera.armed && !document.querySelector('.operator-video video').srcObject);
-  await robot.getByLabel("Robot section").selectOption("status");
-  console.log('PASS Astra gate, local camera preview, frame sampling, delegation, blur and tab teardown');
+  await view("Status");
+  console.log('PASS credential-free manual camera teleoperation, optional AI gestures, frame sampling, delegation, blur and tab teardown');
+  const callsFor = name=>page.evaluate(name=>window.__workspaceTest.calls.filter(c=>c.args?.body?.name===name).length,name);
+  assert.equal(await callsFor("get_robot_actions"),0);
+  assert.equal(await callsFor("get_robot_events"),0);
   await robot.getByText("Telemetry and history").click();
   await robot.getByRole('tab',{name:'Observations',exact:true}).waitFor();
   await robot.getByText('12.50',{exact:true}).waitFor();
   await robot.getByRole('tab',{name:'Actions',exact:true}).click();
   await robot.getByText('Drive robot',{exact:true}).first().waitFor();
   await robot.getByText('Step robot joint',{exact:true}).waitFor();
+  assert.equal(await callsFor("get_robot_actions"),1);
+  await page.waitForTimeout(1700);
+  assert.equal(await callsFor("get_robot_actions"),1);
+  await page.waitForFunction(()=>window.__workspaceTest.calls.filter(c=>c.args?.body?.name==="get_robot_actions").length===2,null,{timeout:4500});
   await robot.getByRole('tab',{name:'Events',exact:true}).click();
   await robot.getByText('Drive robot',{exact:true}).first().waitFor();
-  await robot.getByLabel("Robot section").selectOption("drive");
-  await robot.locator('summary[aria-label="LeRobot package"]').click();
+  await robot.getByText("Telemetry and history").click();
+  await page.waitForTimeout(5200);
+  assert.equal(await callsFor("get_robot_events"),1);
+  assert.equal(await callsFor("get_robot_actions"),2);
+  await view("Controls");
+  assert.equal(await robot.locator(".robot-camera-grid + .robot-manual-controls").count(),1);
+  await robot.getByRole("button",{name:"Teleoperator",exact:true}).click();
+  assert.equal(await robot.locator(".robot-camera-grid + .robot-manual-controls").count(),1);
   assert.equal(await robot.getByRole('button',{name:'Start teleop',exact:true}).count(),0);
-  await robot.getByText('LeRobot adds leader-arm teleoperation, dataset replay and AI policies. Drive and Status are built in.',{exact:true}).waitFor();
-  await page.screenshot({path:join(tmpdir(), 'sourccey-robot-package-required.png')});
-  await robot.getByRole('button',{name:'Open packages',exact:true}).click();
-  await page.getByRole('heading',{name:'Packages',exact:true}).waitFor();
-  assert.equal(await robot.isVisible(),false,'Package management closes the robot drawer');
-  await page.getByRole('button',{name:'Close packages',exact:true}).click();
-  await page.getByRole('button',{name:'Close settings',exact:true}).click();
-  await page.getByRole('button',{name:'Show robot details',exact:true}).click();
-  await robot.getByLabel("Robot section").selectOption("drive");
+  await robot.getByRole("button",{name:"Install LeRobot",exact:true}).waitFor();
+  await robot.getByRole("button",{name:"Teleoperator",exact:true}).click();
+  assert.equal(await robot.isVisible(),true);
   await page.waitForFunction(()=>{const image=document.querySelector('img[alt="Front left robot camera"]');return image?.complete&&image.naturalWidth>0;});
   await page.screenshot({path:join(tmpdir(), 'sourccey-robot-panel.png')});
   await page.evaluate(()=>{window.__workspaceTest.stale=true;});
   await page.waitForFunction(()=>document.querySelector('[aria-label="Move forward"]').disabled);
+  await robot.locator(".drive-hint").filter({hasText:"Waiting for live observations"}).waitFor();
   assert.equal(await robot.getByRole('button',{name:'Stop robot',exact:true}).isEnabled(),true);
   await robot.getByRole('button',{name:'Stop robot',exact:true}).click();
   await page.evaluate(()=>{window.__workspaceTest.stale=false;});
   const movementCalls = () => page.evaluate(()=>window.__workspaceTest.calls.filter(c=>['drive_robot','step_robot_joint','start_lerobot_policy'].includes(c.args?.body?.name)).length);
   const beforeHelpers=await movementCalls();
-  await robot.getByLabel("Robot section").selectOption("images");
+  await setting("Images");
   await robot.locator('.harness-panel > summary').click();
   await robot.getByRole('status',{name:'Robot map association'}).getByText('Robot source verified',{exact:true}).waitFor();
   await robot.getByRole('button',{name:'Capture snapshot',exact:true}).click();
@@ -378,9 +542,13 @@ try {
   console.log('PASS package slots, failed installation, retry, and installed state');
   await page.getByRole('button',{name:'Close settings',exact:true}).click();
   await page.getByRole('button',{name:'Show robot details',exact:true}).click();
-  await robot.getByLabel("Robot section").selectOption("drive");
-  await robot.locator('summary[aria-label="LeRobot package"]').click();
+  await view("Controls");
+  await robot.getByRole("button",{name:"Teleoperator",exact:true}).click();
   await page.waitForFunction(()=>{const input=document.querySelector('[aria-label="Left leader port"]');return input&&!input.matches(':disabled');});
+  await robot.getByRole('button',{name:'Find teleoperator'}).click();
+  await robot.getByText(/Both leaders detected/).waitFor();
+  assert.equal(await robot.getByLabel('Left leader port').inputValue(),'COM3');
+  assert.equal(await robot.getByLabel('Right leader port').inputValue(),'COM4');
   await robot.getByRole('textbox',{name:'Left leader port'}).fill('/dev/ttyACM0');
   await robot.getByRole('textbox',{name:'Right leader port'}).fill('/dev/ttyACM1');
   await robot.getByRole('button',{name:'Start teleop',exact:true}).click();
@@ -388,9 +556,9 @@ try {
   await robot.getByRole('button',{name:'Teleop key w',exact:true}).hover();
   await page.mouse.down(); await page.mouse.up();
   const releases = await page.evaluate(()=>window.__workspaceTest.calls.filter(c=>c.args?.body?.name==='set_lerobot_teleop_keys'&&c.args.body.arguments.keys.length===0).length);
-  await robot.locator('summary[aria-label="LeRobot package"]').click();
+  await robot.getByRole("button",{name:"Teleoperator",exact:true}).click();
   await page.waitForFunction(count=>window.__workspaceTest.calls.filter(c=>c.args?.body?.name==='set_lerobot_teleop_keys'&&c.args.body.arguments.keys.length===0).length>count,releases);
-  await robot.locator('summary[aria-label="LeRobot package"]').click();
+  await robot.getByRole("button",{name:"Teleoperator",exact:true}).click();
   await robot.getByRole('button',{name:'Stop robot',exact:true}).click();
   await page.waitForFunction(()=>window.__workspaceTest.active===null);
   await robot.getByRole('button',{name:'Replay',exact:true}).click();
@@ -409,19 +577,65 @@ try {
   if(!await page.locator('#workspace-navigation').isVisible()) await page.getByRole('button',{name:'Open navigation',exact:true}).click();
   assert.equal(await page.title(),"Vulcan Studio");
   await page.getByRole("button",{name:"Vulcan Studio home"}).waitFor();
+  const bottomNav=page.locator('.simple-navigation-bottom > button');
+  assert.deepEqual(await bottomNav.allTextContents(),['Agents','Settings']);
+  const [agentsBox,settingsBox]=await bottomNav.evaluateAll(buttons=>buttons.map(b=>b.getBoundingClientRect().toJSON()));
+  assert.equal(agentsBox.x,settingsBox.x);
+  assert(agentsBox.bottom<=settingsBox.y);
+  await bottomNav.getByText('Settings',{exact:true}).click();
+  await page.getByRole('button',{name:'Close settings',exact:true}).click();
+  await bottomNav.getByText('Agents',{exact:true}).click();
+  const agentDialog=page.getByRole('dialog',{name:'Desktop agents'});
+  await agentDialog.getByText('Connect an agent',{exact:true}).click();
+  assert.equal(await agentDialog.isVisible(),true);
+  await page.mouse.click(5,350);
+  await agentDialog.waitFor({state:"hidden"});
+  await bottomNav.getByText("Agents",{exact:true}).click();
+  await page.keyboard.press("Escape");
+  await agentDialog.waitFor({state:"hidden"});
+  assert.equal(await bottomNav.first().isVisible(),true);
+  console.log('PASS stacked navigation persists after Settings, backdrop and Escape');
   await page.getByRole('button', { name: 'Agents', exact: true }).click();
   assert.equal(await page.getByRole('textbox', { name: /API key/ }).count(), 0);
   assert.equal(await page.getByText('codex login').count(),0);
+  await page.waitForFunction(() => {
+    const logos = [...document.querySelectorAll('.agent-option img.agent-logo')];
+    return logos.length === 4 && logos.every(img => img.naturalWidth > 0);
+  });
+  assert.equal(await page.locator('.agent-manager .agent-option').count(),6);
+  await page.getByRole('button',{name:'Set up external MCP clients'}).click();
+  const mcp = page.getByRole('dialog',{name:'External agents'});
+  await mcp.waitFor();
+  assert.equal(await mcp.getByLabel('Agent tool access').inputValue(),'robots:read');
+  await mcp.getByRole('button',{name:'Close robot connections'}).click();
+  await page.evaluate(()=>window.__workspaceTest.holdInstall=true);
+  await page.getByRole('button',{name:'Set up Grok Build'}).click();
+  await page.getByRole('button',{name:'Install Grok Build'}).click();
+  const grok = page.locator('.agent-option').filter({hasText:'Grok Build'});
+  await grok.getByText('25%').waitFor();
+  await grok.getByRole('button',{name:'Cancel setup for Grok Build'}).click();
+  await grok.getByRole('button',{name:'Set up Grok Build'}).waitFor();
+  assert.equal(await page.getByRole('dialog',{name:'Desktop agents'}).isVisible(),true);
+  await page.evaluate(()=>window.__workspaceTest.holdInstall=false);
+  for (const name of ['Grok Build','Google Antigravity']) {
+    await page.getByRole('button',{name:'Set up '+name,exact:true}).click();
+    await page.getByRole('button',{name:'Install '+name,exact:true}).click();
+    await page.getByRole('button',{name:'Open '+name,exact:true}).waitFor();
+  }
   await page.getByRole('button',{name:'Set up Claude Code'}).click();
   await page.getByRole('button',{name:'Install Claude Code'}).click();
-  const openLogin=page.getByRole('button',{name:'Open Claude Code'});
-  await openLogin.waitFor();
-  await page.getByRole('button',{name:'Check again'}).click();
-  await page.waitForFunction(()=>window.__workspaceTest.calls.filter(c=>c.command==='agent_setup'&&c.args.provider==='claude'&&c.args.action==='probe').length>=3);
+  await page.getByText('API key required').waitFor();
+  assert.equal(await page.getByRole('button',{name:'Open Claude Code'}).count(),0);
   assert.equal(await page.evaluate(()=>window.__workspaceTest.calls.some(c=>c.command==='agent_setup'&&c.args.action==='login')),false);
-  await openLogin.click();
+  await page.getByRole('button',{name:'Set up Local model'}).click();
+  await page.getByText('Start the selected server on this computer, then refresh.').waitFor();
+  await page.getByLabel('Server on this computer').selectOption('8080');
+  await page.getByRole('combobox',{name:'Model',exact:true}).waitFor();
+  assert.equal(await page.getByRole('combobox',{name:'Model',exact:true}).inputValue(),'Inkling 2 Mini');
+  await page.getByRole('button',{name:'Close local setup'}).click();
+  await page.getByRole('button',{name:'Set up Google Antigravity'}).click();
+  await page.getByRole('button',{name:'Open Google Antigravity'}).click();
   await page.getByText('Sign-in was not completed.').waitFor();
-  await openLogin.waitFor();
   await page.getByRole('button', { name: 'Connect Codex', exact: true }).click();
   await page.getByRole('dialog',{name:'Desktop agents'}).waitFor({state:'hidden'});
   assert.equal(await page.evaluate(()=>window.__workspaceTest.calls.find(c=>c.command==='workspace_request'&&c.args.area==='ai'&&c.args.action==='connect').args.body.provider),'codex');
@@ -431,7 +645,17 @@ try {
   });
   await page.getByRole('dialog',{name:'Desktop agents'}).waitFor({state:'hidden'});
   await page.getByRole('combobox',{name:'Chat model'}).waitFor();
-  await page.getByRole('textbox', { name: 'Message your robot' }).fill('Hello');
+  const draft=page.getByRole('textbox', { name: 'Message your robot' });
+  await draft.fill('Make a power dashboard tab');
+  await page.getByRole('button', {name:'Send message'}).click();
+  await robot.locator('.studio-tab').getByText('75%').waitFor({timeout:6000});
+  await robot.getByRole('button',{name:'Close agent tab'}).click();
+  await draft.fill('Hello');
+  await page.getByRole('button',{name:'Vulcan Studio home'}).click();
+  await page.getByRole('region',{name:'Robot discovery',exact:true}).waitFor();
+  assert.equal(await draft.inputValue(),'Hello');
+  await page.getByRole('combobox',{name:'Chat model'}).waitFor();
+  await page.screenshot({path:join(tmpdir(),'discovery-with-agent.png')});
   await page.getByRole('button', { name: 'Send message' }).click();
   await page.getByText('Hello from the test model.', { exact: true }).waitFor();
   await page.locator('.tool-trace > summary').click();

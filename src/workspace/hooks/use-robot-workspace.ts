@@ -1,4 +1,6 @@
 "use client";
+import {useStudioTabs} from "../components/studio-tabs";
+import { useRobotActivity } from "../components/robot-activity";
 import { workspaceFetch, desktopInfo, socketEndpoint } from "@/workspace/lib/transport";
 import { useRobotRuntime } from "./use-robot-runtime";
 import { isTauri } from "@tauri-apps/api/core";
@@ -62,10 +64,11 @@ export function useRobotWorkspace(defaultAI?: AISelection) {
   const [discover, setDiscover] = useState(true);
   const [fromRobots, setFromRobots] = useState(false);
   const [leftOpen, setLeftOpen] = useState(false);
-  const [robotView, setRobotView] = useState("status");
+  const [robotView, setRobotView] = useState("drive");
   const [camera, setCamera] = useState("all");
   const [rightOpen, setRightOpen] = useState(false);
   const [controls, setControls] = useState(false);
+  const studio = useStudioTabs(selected && connected.includes(selected) ? selected : null,robotView,setRobotView,setRightOpen);
   const [search, setSearch] = useState("");
   const [pending, setPending] = useState(false);
   const [mode, setMode] = useState("local");
@@ -82,7 +85,9 @@ export function useRobotWorkspace(defaultAI?: AISelection) {
   const connectingRequest = useRef<{id:string; robot:string} | null>(null);
   const connectingTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const active = robots.find((r) => r.id === selected);
-  const runtime = useRobotRuntime(selected);
+  const runtime = useRobotRuntime(selected, rightOpen && robotView !== "status");
+  const activity = useRobotActivity(selected, runtime.fresh && runtime.snapshot?.robotId === selected,
+    runtime.snapshot?.robotId === selected ? runtime.connection?.hostControl : undefined);
   const chat = chats.find((c) => c.id === chatId);
   const isStopped = !!selected && stopped.includes(selected);
   const stale =
@@ -101,9 +106,15 @@ export function useRobotWorkspace(defaultAI?: AISelection) {
   }, []);
   useEffect(() => {
     const interval = setInterval(() => setNow(Date.now()), 1000);
+    const keepalive = setInterval(() => {
+      const ws = socket.current;
+      if (ws?.readyState === WebSocket.OPEN && !ws.bufferedAmount)
+        ws.send(JSON.stringify({type:"ping"}));
+    }, 15000);
     const timers = requestTimers.current;
     return () => {
       clearInterval(interval);
+      clearInterval(keepalive);
       if (timeout.current) clearTimeout(timeout.current);
       if (connectingTimer.current) clearTimeout(connectingTimer.current);
       timers.forEach(clearTimeout);
@@ -122,7 +133,7 @@ export function useRobotWorkspace(defaultAI?: AISelection) {
     socket.current.send(JSON.stringify(data));
     return true;
   };
-  const newChat = (robotId = selected, initialAI = defaultAI) => {
+  const newChat = (robotId = selected, initialAI = defaultAI, preserveDraft = false) => {
     const id = uid();
     setChats((prev) => [
       {
@@ -131,13 +142,13 @@ export function useRobotWorkspace(defaultAI?: AISelection) {
         title: "New conversation",
         messages: [],
         ai: initialAI
-          ? { provider: initialAI.provider, model: initialAI.model }
+          ? { provider: initialAI.provider, model: initialAI.model, effort: initialAI.effort, fast: initialAI.fast }
           : undefined,
       },
       ...prev,
     ]);
     setChatId(id);
-    setDraft("");
+    if (!preserveDraft) setDraft("");
     setDiscover(false);
     setLeftOpen(false);
     return id;
@@ -146,7 +157,7 @@ export function useRobotWorkspace(defaultAI?: AISelection) {
     if (!connected.includes(id)) return;
     setControls(false);
     setRightOpen(false);
-    setRobotView("status");
+    setRobotView("drive");
     setCamera("all");
     setSelected(id);
     if (id !== selected) {
@@ -185,7 +196,21 @@ export function useRobotWorkspace(defaultAI?: AISelection) {
     );
   };
   const scanRevision = useRef(0);
+  const cancelConnection = () => {
+    const pending = connectingRequest.current;
+    if (!pending) return;
+    connectingRequest.current = null;
+    if (connectingTimer.current) clearTimeout(connectingTimer.current);
+    setConnecting(null);
+    setError("");
+    // The native bridge processes requests in order. Close only this pending
+    // robot on the same socket, even if its response arrives after Cancel.
+    const ws = socket.current;
+    if (ws?.readyState === WebSocket.OPEN)
+      ws.send(JSON.stringify({type:"disconnect",robotId:pending.robot}));
+  };
   const backFromDiscovery = () => {
+    cancelConnection();
     ++scanRevision.current;
     if (connectingTimer.current) clearTimeout(connectingTimer.current);
     connectingRequest.current = null;
@@ -303,8 +328,8 @@ export function useRobotWorkspace(defaultAI?: AISelection) {
         setSelected(data.robotId);
         setLastSeen((prev) => ({ ...prev, [data.robotId!]: Date.now() }));
         setNow(Date.now());
-        newChat(data.robotId);
-        setRobotView("status");
+        newChat(data.robotId, defaultAI, true);
+        setRobotView("drive");
         setCamera("all");
         setRightOpen(false);
         setLeftOpen(window.innerWidth > 900);
@@ -407,6 +432,8 @@ export function useRobotWorkspace(defaultAI?: AISelection) {
       if (connectingRequest.current?.id !== requestId) return;
       connectingRequest.current = null;
       setConnecting(null);
+      if (socket.current?.readyState === WebSocket.OPEN)
+        socket.current.send(JSON.stringify({type:"disconnect",robotId:robot.id}));
       // Don't allow a late native reply to select a robot after a retry.
       if (!connected.length && socket.current) {
         socket.current.onclose = null;
@@ -503,6 +530,7 @@ export function useRobotWorkspace(defaultAI?: AISelection) {
     void runtime.refresh();
   };
   return {
+    activity, studio,
     runtime,
     applyToolResults,
     appendMessages,
@@ -552,7 +580,7 @@ export function useRobotWorkspace(defaultAI?: AISelection) {
     newChat,
     scan,
     backFromDiscovery,
-    connect,
+    connect, cancelConnection,
     request,
     stop,
   };

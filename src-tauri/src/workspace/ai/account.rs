@@ -94,7 +94,7 @@ pub(super) async fn post(action: &str, token: &str, body: Value) -> Result<Value
         ))
     }
 }
-pub(super) async fn device(op: &str, body: &Value, agents: &[String]) -> ApiResult {
+pub(super) async fn device(op: &str, body: &Value, agents: &[String],models:&[Value]) -> ApiResult {
     let token = restore().await?;
     static PENDING: Mutex<String> = Mutex::const_new(String::new());
     if op == "start" {
@@ -142,7 +142,7 @@ pub(super) async fn device(op: &str, body: &Value, agents: &[String]) -> ApiResu
         return Err(fail(StatusCode::UNAUTHORIZED, "Link your Vulcan account."));
     }
     let payload = match op {
-        "poll" if body["enabled"] == true => json!({"agents":agents}),
+        "poll" if body["enabled"] == true => json!({"agents":agents,"codexModels":if agents.iter().any(|p|p=="codex"){models}else{&[]}}),
         "reply" => json!({"id":body["id"],"message":body["message"]}),
         _ => json!({}),
     };

@@ -1,5 +1,7 @@
 use super::subscription::{command, run, WorkingDirectory};
+mod models;
 use super::*;
+pub(super) use models::{catalog, selection};
 use std::{path::PathBuf, process::Stdio};
 fn unavailable() -> Error {
     fail(
@@ -86,6 +88,7 @@ pub(super) async fn chat(
     history: &[Value],
     workspace: &str,
     enabled: bool,
+    settings: &Value,
 ) -> ApiResult {
     check().await?;
     let dir = WorkingDirectory::new()?;
@@ -104,6 +107,16 @@ pub(super) async fn chat(
         "-c",
         "web_search=\"disabled\"",
     ]);
+    if let Some(id) = settings["model"].as_str().filter(|s| *s != "default") {
+        cmd.args(["--model", id]);
+    }
+    if let Some(effort) = settings["effort"].as_str() {
+        cmd.arg("-c")
+            .arg(format!("model_reasoning_effort=\"{effort}\""));
+    }
+    if settings["fast"] == true {
+        cmd.args(["-c", "service_tier=\"priority\""]);
+    }
     let lease = if enabled {
         Some(crate::workspace::registry::client_session(workspace)?)
     } else {

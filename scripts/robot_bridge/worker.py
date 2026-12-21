@@ -130,7 +130,11 @@ threading.Thread(target=read_requests, daemon=True).start()
 try:
     running = True
     while running:
-        while not requests.empty():
+        # Drain a bounded batch so camera readers cannot starve incoming
+        # telemetry, watchdog checks or the 50 ms drive renewals.
+        for _ in range(6):
+            if requests.empty():
+                break
             request = requests.get()
             op, request_id = request.get("op"), request.get("id")
             try:
@@ -213,6 +217,8 @@ try:
                     session["command_ready"] = event["event"] == zmq.EVENT_HANDSHAKE_SUCCEEDED
                     if not session["command_ready"]:
                         motion.stop(session)
+                        session["last_packet"] = None
+                        session.pop("clock_samples", None)
                 # Drain complete messages explicitly, keeping only the latest state.
                 # Small queues bound memory without relying on CONFLATE readiness.
                 for _ in range(8):
@@ -231,7 +237,13 @@ try:
                             print(json.dumps({"code": "observation_error", "ipAddress": ip, "detail": str(error)[:300]}), file=sys.stderr, flush=True)
                             session["last_diagnostic"] = time.monotonic()
                         continue
-                    session.update(protocol_version=version, observation=observation, frames=frames, last_packet=time.monotonic(),
+                    now = time.monotonic()
+                    host = observation["telemetry"].get("host_time_ms")
+                    if type(host) in (int, float) and math.isfinite(host):
+                        samples = [(at, offset) for at, offset in session.get("clock_samples", ()) if now-at < 2]
+                        samples.append((now, host-now*1000))
+                        session["clock_samples"] = samples[-64:]
+                    session.update(protocol_version=version, observation=observation, frames=frames, last_packet=now,
                                    last_at=time.time(), received=session["received"] + 1, last_error=None)
                 motion.tick(session)
                 if session["pending"]:
@@ -258,7 +270,8 @@ try:
                     if time.monotonic() - session.get("last_diagnostic", 0) > 10:
                         print(json.dumps({"code": "observation_error", "ipAddress": ip, "detail": str(error)[:300]}), file=sys.stderr, flush=True)
                         session["last_diagnostic"] = time.monotonic()
-        time.sleep(0.01)
+        if requests.empty():
+            time.sleep(0.01)
 finally:
     for ip in list(sessions):
         close_session(ip)

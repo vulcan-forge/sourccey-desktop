@@ -39,7 +39,8 @@ Update installation restarts the app; an installation request is not completion.
 
 ### Teleoperator
 
-Use an authorized external MCP client for camera control. The desktop's built-in
+Manual teleoperation works without an AI connection. To delegate AI gesture
+control, use an authorized external MCP client. The desktop's built-in
 chat tools do not include camera control. Robot calls follow the existing account
 and metering checks. The local Stop buttons remain available independently.
 
@@ -48,8 +49,9 @@ from the desktop checkout with the sibling `sourccey-slam` release binary built.
 The test uses scripted movement and simulated LiDAR. It makes no Astra calls.
 
 Use `open_workspace_panel` with `{"panel":"teleoperator"}` after connecting and
-selecting a desktop LAN robot. The panel opens with camera capture off. The
-operator connects GPT-6.3 Astra, previews a camera, chooses wheel gestures and
+selecting a desktop LAN robot. The panel opens in **Manual** mode with capture
+off. For delegated gestures, the operator selects **AI gestures**, connects
+GPT-6.3 Astra, previews a camera, chooses wheel gestures and
 optional recording, then selects and confirms **Allow agent start**. Keep the
 app in focus. A fresh local grant is required for each session.
 
@@ -76,3 +78,35 @@ persistent audit recorder or robot-side transcript store is added.
 Robot execution still requires current capabilities, fresh observations, action
 acceptance and the correct host owner. Dispatch/queued acknowledgements never
 prove physical completion. Validate outcomes with observations and events.
+
+
+## Live Studio tabs
+
+With a robot connected, ask a chat agent to “Make a tab called Inspection with both arm panels, front left camera, battery and a button to open QA.” Tabs are local to the open Studio session. Reusing the title replaces that robot’s tab. Close it with ×.
+
+An authorized control client can request the same layout with `set_studio_tab`. Use the selected robot’s exact ID. A queued request does not confirm display. The web request expires after eight seconds. During manual control a tab can appear in the background.
+
+```json
+{
+  "robot_id": "selected-robot-id",
+  "layout": {
+    "title": "Inspection",
+    "widgets": [
+      {"type": "left_arm"},
+      {"type": "right_arm"},
+      {"type": "camera", "source": "front_left", "wide": true},
+      {"type": "battery"},
+      {"type": "button", "source": "qa", "label": "Open QA"}
+    ]
+  }
+}
+```
+
+Each tab accepts a title up to 36 characters and one to eight widgets. The six latest tabs per robot are retained in memory. Label text is limited to 150 characters. Use `wide` for a full row.
+
+- Live widgets include `battery`, `status`, `left_arm`, `right_arm`, `lidar` and `activity`.
+- A `camera` uses `front_left`, `front_right`, `front_bottom`, `wrist_left` or `wrist_right` as its source.
+- A `button` navigates to `drive`, `status`, `settings`, `images`, `qa` or `calibration`.
+- A `note` or `check` requires a label. Checkmarks reset when the tab unmounts.
+
+Layouts cannot run scripts, load external URLs, change permissions, start the robot or issue movement commands. Existing authenticated tools retain their own access checks.

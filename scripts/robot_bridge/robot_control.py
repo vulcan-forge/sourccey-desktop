@@ -13,6 +13,11 @@ DIRECTIONS = {"forward": (1,0,0), "backward": (-1,0,0), "left": (0,1,0),
 JOINTS = ("shoulder_pan", "shoulder_lift", "elbow_flex", "wrist_flex", "wrist_roll", "gripper")
 
 
+def component_available(control, part):
+    drivers = control.get("drivers") or {}
+    return isinstance(drivers, dict) and drivers.get(part) in (None, "lan")
+
+
 class MotionControls:
     def __init__(self, proto, clock=time.monotonic):
         self.proto, self.clock = proto, clock
@@ -31,7 +36,12 @@ class MotionControls:
         host_time = telemetry.get("host_time_ms")
         if not isinstance(host_time, (int, float)) or not math.isfinite(host_time):
             raise ValueError("Host clock/capabilities unavailable; update the robot package.")
-        msg.expires_at_unix_ms = max(1, int(host_time + (self.clock()-session["last_packet"])*1000 + 300))
+        # Use the least delayed recent sample. One large JPEG observed late
+        # must not make every subsequent command look expired. No retries.
+        now = self.clock()
+        offset = max((value for at, value in session.get("clock_samples", ()) if 0 <= now-at < 2),
+                     default=host_time-session["last_packet"]*1000)
+        msg.expires_at_unix_ms = max(1, int(now*1000 + offset + 300))
         for key, value in values.items():
             msg.update_fields.append(key)
             if key in ("untorque_left", "untorque_right", "stop_motion"):
@@ -52,10 +62,12 @@ class MotionControls:
             try:
                 values = {"x.vel": 0.0, "y.vel": 0.0, "theta.vel": 0.0}
                 if was_active["direction"] in ("up", "down"):
+                    values = {}
                     position = session.get("observation", {}).get("state", {}).get("z.pos")
                     if type(position) in (int, float) and math.isfinite(position):
                         values["z.pos"] = position
-                self._send(session, values)
+                if values:
+                    self._send(session, values)
             except (ValueError, zmq.ZMQError):
                 pass  # The independent host watchdog also stops on silence.
 
@@ -93,6 +105,8 @@ class MotionControls:
                 raise ValueError("Choose a direction, speed 0.05–1.0 and duration 100–1000ms.")
             if not caps.get("lift_ready" if direction in ("up", "down") else "base_ready"):
                 raise ValueError("Requested base/lift hardware is unavailable.")
+            if not component_available(host_control, "lift" if direction in ("up", "down") else "base"):
+                raise ValueError("Another driver is using this control.")
             previous = session.get("motion")
             if previous and previous["direction"] != direction:
                 self.stop(session)
@@ -107,6 +121,8 @@ class MotionControls:
             side, joint, delta = command.get("side"), command.get("joint"), command.get("delta")
             if side not in ("left", "right") or joint not in JOINTS or type(delta) not in (int,float) or not math.isfinite(delta) or not 0 < abs(delta) <= 5:
                 raise ValueError("Choose an arm/joint and a nonzero step up to 5 normalized units.")
+            if not component_available(host_control, side):
+                raise ValueError("Another driver is using this arm.")
             arm = caps.get("arms", {}).get(side, {})
             if not arm.get("ready") or caps.get("joint_units") != "normalized":
                 raise ValueError("Arm must be connected and calibrated in normalized units.")
@@ -147,6 +163,10 @@ class MotionControls:
         if control.get("actions_enabled") is not True or control.get("owner") not in (None, "lan"):
             self.stop(session)
             return
+        if not component_available(control, "lift" if lease["direction"] in ("up", "down") else "base"):
+            # Never send a release over a different driver's command.
+            session.pop("motion", None)
+            return
         if now >= lease["deadline"] or not session.get("command_ready") or not session.get("last_packet") or now-session["last_packet"] > .75:
             self.stop(session)
             return
@@ -159,7 +179,7 @@ class MotionControls:
             if type(position) not in (int,float) or not math.isfinite(position):
                 self.stop(session)
                 return
-            values["z.pos"] = max(-100, min(100, position + (2 if direction == "up" else -2)))
+            values = {"z.pos": max(-100, min(100, position + (2 if direction == "up" else -2)))}
         try:
             self._send(session, values)
         except (ValueError, zmq.ZMQError):

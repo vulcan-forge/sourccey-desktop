@@ -200,21 +200,29 @@ pub async fn lerobot_installed() -> bool {
     .await
     .unwrap_or(false)
 }
+// Setup can involve a slow environment probe. Never hold up telemetry or SSH
+// readiness checks for it. Operations still verify the installation directly.
 async fn package_status_for_display() -> bool {
-    static CACHE: OnceLock<tokio::sync::Mutex<Option<(std::time::Instant, bool)>>> =
-        OnceLock::new();
-    let mut cached = CACHE
-        .get_or_init(|| tokio::sync::Mutex::new(None))
-        .lock()
-        .await;
-    if let Some((at, status)) = *cached {
-        if at.elapsed() < std::time::Duration::from_secs(5) {
-            return status;
-        }
+    #[derive(Default)]
+    struct Cache {
+        checked: Option<std::time::Instant>,
+        installed: bool,
+        refreshing: bool,
     }
-    let status = lerobot_installed().await;
-    *cached = Some((std::time::Instant::now(), status));
-    status
+    static CACHE: OnceLock<tokio::sync::Mutex<Cache>> = OnceLock::new();
+    let cache = CACHE.get_or_init(Default::default);
+    let mut state = cache.lock().await;
+    if !state.refreshing && state.checked.is_none_or(|at| at.elapsed() >= std::time::Duration::from_secs(5)) {
+        state.refreshing = true;
+        tauri::async_runtime::spawn(async move {
+            let installed = lerobot_installed().await;
+            let mut state = cache.lock().await;
+            state.installed = installed;
+            state.checked = Some(std::time::Instant::now());
+            state.refreshing = false;
+        });
+    }
+    state.installed
 }
 pub fn is_tool(name: &str) -> bool {
     matches!(

@@ -1,4 +1,5 @@
 'use client';
+import { savedModel, type LocalChoice } from '../components/local-agent';
 import { workspaceFetch } from '@/workspace/lib/transport';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { AIConnection, AIReply, AIProviderId, AISelection } from '@/workspace/lib/ai';
@@ -41,9 +42,21 @@ export function useAIConnection() {
             if (saved === null) return call('discover');
             for (const provider of saved.split(',')) {
                 if (!live || loadedRevision !== revision.current) break;
-                if (provider === 'codex' || provider === 'claude') {
+                if (provider === 'local') {
+                    try {
+                        const { port, model } = JSON.parse(localStorage.getItem(savedModel) ?? '{}');
+                        current = await call('connect', { provider, port, model });
+                    } catch { /* Server offline. Allow manual reconnection. */ }
+                } else if (provider === 'codex' || provider === 'claude' || provider === 'grok' || provider === 'antigravity') {
                     try {
                         current = await call('connect', { provider });
+                        if (provider === 'codex') {
+                            const savedChoice = localStorage.getItem('vulcan.desktop.codexDefault');
+                            if (savedChoice) {
+                                const { model, effort, fast } = JSON.parse(savedChoice);
+                                current = await call('default', { provider, model, effort, fast });
+                            }
+                        }
                     } catch {
                         /* CLI unavailable */
                     }
@@ -66,13 +79,14 @@ export function useAIConnection() {
         if (data.connected) ids.push(data.provider);
         localStorage.setItem('vulcan.desktop.agents', ids.join(','));
     };
-    const connectProvider = async (provider: AIProviderId) => {
+    const connectProvider = async (provider: AIProviderId, choice?: LocalChoice) => {
         revision.current++;
         setBusy(true);
         setError('');
         try {
-            const data = await call('connect', { provider });
+            const data = await call('connect', { provider, ...choice });
             if (!data.connected) throw new Error('The provider did not confirm a connection.');
+            if (choice) localStorage.setItem(savedModel, JSON.stringify(choice));
             remember(data);
             setConnection(data);
             return data as AIConnection;
@@ -89,6 +103,8 @@ export function useAIConnection() {
         setError('');
         try {
             const data = await call('disconnect', { provider });
+            if (provider === 'local') localStorage.removeItem(savedModel);
+            if (provider === 'codex') localStorage.removeItem('vulcan.desktop.codexDefault');
             remember(data);
             setConnection(data.connected ? data : null);
             invalidate();
@@ -105,6 +121,7 @@ export function useAIConnection() {
         setError('');
         try {
             const data = await call('default', selection);
+            if (selection.provider === 'codex') localStorage.setItem('vulcan.desktop.codexDefault', JSON.stringify(selection));
             remember(data);
             setConnection(data);
             return true;

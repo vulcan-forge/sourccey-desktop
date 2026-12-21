@@ -32,6 +32,7 @@ class Host:
         self.version = version
         self.running = True
         self.paused = False
+        self.delay_ms = 0
         self.actions = []
         self.control = {"actions_enabled": True, "owner": None}
         self.ready = threading.Event()
@@ -57,7 +58,7 @@ class Host:
                 state = proto.SourcceyRobotState(protocol_version=self.version)
                 state.left_arm_joints.shoulder_pan = 12.5
                 state.base_position.z_pos = 20
-                state.telemetry_json = json.dumps({"schema_version": 1, "control": self.control, "host_time_ms": int(time.time()*1000), "capabilities": {
+                state.telemetry_json = json.dumps({"schema_version": 1, "control": self.control, "host_time_ms": int(time.time()*1000) - self.delay_ms, "capabilities": {
                     "command_expiry": True, "stop_motion": True, "base_ready": True, "lift_ready": True,
                     "joint_units": "normalized", "arms": {"left": {"ready": True}}},
                     "imu": {"temperature_c": 24}, "lidar": {"scan": {"points": [[90, 2, 100]]}}})
@@ -128,12 +129,13 @@ def test_observations_camera_and_sensors_work_without_lerobot(pair):
     assert host.actions == []  # Connect and reads never move the robot.
 
 
-def test_movement_has_wire_expiry_and_automatically_stops(pair):
+@pytest.mark.parametrize("speed", [0.2, 0.8, 0.9, 1.0])
+def test_movement_has_wire_expiry_and_automatically_stops(pair, speed):
     host, worker = pair
-    response = worker.request("control", ipAddress=host.ip, control={"operation": "drive", "direction": "forward", "speed": .2, "durationMs": 200, "controllerId": "test", "sequence": 1})
+    response = worker.request("control", ipAddress=host.ip, control={"operation": "drive", "direction": "forward", "speed": speed, "durationMs": 200, "controllerId": "test", "sequence": 1})
     assert response["ok"]
     time.sleep(.4)
-    assert any(action.base_target_velocity.x_vel > 0 for action in host.actions)
+    assert any(action.base_target_velocity.x_vel == pytest.approx(speed) for action in host.actions)
     assert all(action.expires_at_unix_ms > 0 for action in host.actions)
     assert not any(action.stop_motion for action in host.actions)
     assert any(action.base_target_velocity.x_vel == 0 for action in host.actions)
@@ -202,3 +204,42 @@ def test_disabled_actions_and_other_owner_keep_observations_visible(pair):
         assert not status["commandsEnabled"]
         assert not worker.request("control", ipAddress=host.ip, control={"operation": "drive", "direction": "forward", "controllerId": "other", "sequence": 1})["ok"]
     assert host.actions == []
+
+def test_one_delayed_camera_frame_does_not_expire_new_input(pair):
+    host, worker = pair
+    host.delay_ms = 360
+    time.sleep(.12)
+    start = int(time.time()*1000)
+    result = worker.request("control", ipAddress=host.ip, control={
+        "operation":"drive","direction":"forward","controllerId":"delay","sequence":1,"durationMs":150})
+    assert result["ok"]
+    time.sleep(.28)
+    assert host.actions
+    assert start < host.actions[0].expires_at_unix_ms <= start + 500
+    assert worker.request("status")["data"]["connections"][0]["status"] == "connected"
+
+
+def test_observation_pause_drops_hold_without_dropping_session(pair):
+    host, worker = pair
+    args = {"operation":"drive","direction":"forward","controllerId":"gap","sequence":1,"durationMs":1000}
+    assert worker.request("control", ipAddress=host.ip, control=args)["ok"]
+    host.paused = True
+    time.sleep(1.05)
+    host.paused = False
+    time.sleep(.18)
+    status = worker.request("status")["data"]["connections"][0]
+    assert status["commandsEnabled"] and not status["control"]["active"]
+    assert host.actions[-1].base_target_velocity.x_vel == 0
+    assert worker.request("control", ipAddress=host.ip, control={**args,"sequence":2})["ok"]
+
+def test_web_base_lease_allows_only_unrelated_desktop_parts(pair):
+    host, worker = pair
+    host.control["drivers"] = {"base":"cloud"}
+    time.sleep(.15)
+    args = {"operation":"drive","direction":"forward","controllerId":"busy","sequence":1}
+    assert not worker.request("control", ipAddress=host.ip, control=args)["ok"]
+    assert not host.actions
+    assert worker.request("control", ipAddress=host.ip, control={**args,"sequence":2,"direction":"up"})["ok"]
+    time.sleep(.12)
+    assert host.actions and all(list(action.update_fields)==["z.pos"] for action in host.actions)
+    assert worker.request("status")["data"]["connections"][0]["commandsEnabled"]

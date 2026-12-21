@@ -1,10 +1,13 @@
 'use client';
+import { SetupSteps, type Action, type Phase, type Update, type Progress } from "./setup-steps";
+import { LocalAgent } from "./local-agent";
+import { AgentLogo } from "./agent-logo";
 import { useState, useRef, useEffect } from 'react';
 import { DeviceSignIn } from './device-sign-in';
-import { ArrowUpRight, Bot } from 'lucide-react';
+import { ArrowUpRight, Plug } from 'lucide-react';
 import { openUrl } from '@tauri-apps/plugin-opener';
 import { aiProviders, type AIConnection, type AIProviderId } from '@/workspace/lib/ai';
-import { isTauri, invoke } from '@tauri-apps/api/core';
+import { Channel, isTauri, invoke } from '@tauri-apps/api/core';
 import { desktopInfo, workspaceFetch } from '@/workspace/lib/transport';
 import type { useAIConnection } from '@/workspace/hooks/use-ai-connection';
 import { BackButton } from './back-button';
@@ -19,7 +22,7 @@ async function call(action: string, body: unknown = {}) {
     if (!response.ok) throw Error(data.error);
     return data;
 }
-type Job = { id: string; request: { provider: AIProviderId; toolsEnabled: boolean; messages: { role: string; content: string }[] } };
+type Job = { id: string; request: { provider: AIProviderId | 'claude-api'; model?: string; effort?: string; fast?: boolean; toolsEnabled: boolean; messages: { role: string; content: string }[] } };
 const defaultSite = process.env.NEXT_PUBLIC_VULCAN_SITE || 'https://vulcanrobotics.ai';
 export function AIConnections({
     ai,
@@ -44,53 +47,90 @@ export function AIConnections({
             if (info.staging) setSite('https://staging.vulcanrobotics.ai');
         }).catch(() => {});
     }, []);
-    type Phase = 'ready' | 'missing' | 'login' | 'installed' | 'cancelled' | 'failed';
     const [checks, setChecks] = useState<Partial<Record<AIProviderId, Phase>>>({});
-    const [progress, setProgress] = useState<{id: AIProviderId; text: string}>();
+    const [progress, setProgress] = useState<Progress>();
     const attempt = useRef(0);
-    function setup(provider:AIProviderId, action:string) {
-        return invoke<Phase>('agent_setup',{provider,action});
+    function setup(provider:AIProviderId, action:string, onUpdate?: (event: Update) => void) {
+        const onProgress = new Channel<Update>();
+        onProgress.onmessage = event => onUpdate?.(event);
+        const request = invoke<Phase>('agent_setup', {provider, action, onProgress});
+        if (action !== 'probe') return request;
+        return new Promise<Phase>((resolve, reject) => {
+            const timeout = setTimeout(() => reject(new Error('Agent check timed out. Try again.')), 16000);
+            request.then(resolve, reject).finally(() => clearTimeout(timeout));
+        });
     }
     useEffect(() => {
         if (!open || accountOnly) return;
         let active=true;
         for(const {id} of aiProviders){
+            if (id === 'local') continue;
             void setup(id,'probe').then(phase=>{
                 if(active) setChecks(old=>({...old,[id]:phase}));
-            }).catch(()=>{if(active) setChecks(old=>({...old,[id]:'failed'}));});
+            }).catch((err)=>{
+                const phase = String(err).includes('Unsupported setup request') ? 'restart' : 'failed';
+                if(active) setChecks(old=>({...old,[id]:phase}));
+            });
         }
         return ()=>{active=false;};
     },[open,accountOnly]);
     const [expanded, setExpanded] = useState<AIProviderId>();
+    async function stopSetup() {
+        const n = ++attempt.current;
+        setError('');
+        ai.setError('');
+        if (progress && (progress.action === 'install' || progress.action === 'login')) {
+            const id = progress.id;
+            setProgress({ id, action: 'cancel' });
+            try {
+                await setup(id, 'cancel');
+            } catch {
+                if (attempt.current === n) {
+                    setProgress(undefined);
+                    setError('Could not confirm cancellation. Check the agent before retrying.');
+                }
+                return;
+            }
+        }
+        if (attempt.current !== n) return;
+        setProgress(undefined);
+        setExpanded(undefined);
+    }
     function cancelSetup() {
         attempt.current++;
-        if (progress) void setup(progress.id, 'cancel').catch(() => {});
+        if (progress && (progress.action === 'install' || progress.action === 'login')) void setup(progress.id, 'cancel').catch(() => {});
         setProgress(undefined);
         setExpanded(undefined);
         setChecks({});
         setError('');
         onClose();
     }
-    async function connect(id: AIProviderId, action: 'probe' | 'install' | 'login' | 'connect') {
+    async function connect(id: AIProviderId, action: Action) {
         const n = ++attempt.current;
         setError('');
         setExpanded(id);
+        ai.setError('');
+        const report = (update: Update) => {
+            if (attempt.current === n) setProgress(old =>
+                old?.id === id && (old.action === 'install' || old.action === 'login')
+                    ? { ...old, update } : old);
+        };
         try {
             if (action === 'install') {
-                setProgress({ id, text: 'Downloading and verifying…' });
-                const result = await setup(id, 'install');
+                setProgress({ id, action });
+                const result = await setup(id, 'install', report);
                 if (attempt.current !== n || result === 'cancelled') return;
                 // A new client can reuse an existing login. Never open a browser here.
                 action = 'probe';
             }
             if (action !== 'connect') {
-                setProgress({ id, text: action === 'login' ? 'Finish sign-in in your browser…' : 'Checking this computer…' });
-                const phase = await setup(id, action);
+                setProgress({ id, action });
+                const phase = await setup(id, action, report);
                 if (attempt.current !== n || phase === 'cancelled') return;
                 setChecks(old => ({ ...old, [id]: phase }));
                 if (phase !== 'ready' || action === 'probe') return;
             }
-            setProgress({ id, text: 'Connecting…' });
+            setProgress({ id, action: 'connect' });
             const c = await ai.connectProvider(id);
             if (attempt.current !== n) return;
             if (c) {
@@ -100,7 +140,10 @@ export function AIConnections({
                 onClose();
             } else setChecks(old => ({ ...old, [id]: 'failed' }));
         } catch (e) {
-            if (attempt.current === n) setError(String(e));
+            if (attempt.current === n) {
+                setError(e instanceof Error ? e.message : String(e));
+                if (action === 'probe') setChecks(old => ({ ...old, [id]: 'failed' }));
+            }
         } finally {
             if (attempt.current === n) setProgress(undefined);
         }
@@ -138,7 +181,7 @@ export function AIConnections({
         return () => window.removeEventListener('focus', refresh);
     }, [locked, open]);
     useEffect(() => {
-        if (!remote || locked || !status || job || !ai.connection) return;
+        if (!remote || locked || !status || job) return;
         let live = true;
         let timer: ReturnType<typeof setTimeout>;
         async function poll() {
@@ -199,64 +242,103 @@ export function AIConnections({
     }
     return (
         <>
-            <dialog ref={ref} className="ai-dialog" aria-label={accountOnly ? "Vulcan account" : "Desktop agents"} onCancel={cancelSetup}>
+            <dialog ref={ref} className={accountOnly ? "ai-dialog" : "ai-dialog agent-manager"} aria-label={accountOnly ? "Vulcan account" : "Desktop agents"} onCancel={cancelSetup}
+                onClick={event => {
+                  if (accountOnly || event.target !== event.currentTarget) return;
+                  const {left,right,top,bottom} = event.currentTarget.getBoundingClientRect();
+                  const {clientX:x,clientY:y} = event;
+                  if (x < left || x >= right || y < top || y >= bottom) cancelSetup();
+                }}>
                 <div className="ai-dialog-heading">
                     <div>
                         <BackButton label="Close AI connections" onClick={cancelSetup} />
-                        <h2>{accountOnly ? "Vulcan account" : "Desktop agents"}</h2>
+                        <h2>{accountOnly ? "Vulcan account" : "Connect an agent"}</h2>
                     </div>
                 </div>
                 <div className="ai-dialog-content agent-settings">
                     {!accountOnly ? <>
-                        <p>Choose an agent to use with your subscription. Your plan’s usage limits apply.</p>
+                        <p>Choose a provider or connect a model on this computer.</p>
+                        <h3 className="agent-group">Providers</h3>
                         {aiProviders.map(({ id, name }) => {
                             const linked = ai.connections.some(c => c.provider === id);
+                            if (id === 'local') {
+                                const current = ai.connections.find(c => c.provider === id);
+                                const show = expanded === id && !linked;
+                                return <div className="agent-local" key={id}>
+                                <h3 className="agent-group">Local &amp; external</h3>
+                                <section className="agent-option" data-active={linked}>
+                                    <AgentLogo provider={id} size={28} />
+                                    <div>
+                                        <strong>{name}</strong>
+                                        <small>{current?.models[0]?.name ?? 'On this computer'} · Text chat</small>
+                                    </div>
+                                    <button disabled={locked} className={linked ? '' : 'agent-connect'}
+                                        aria-label={linked ? 'Disconnect Local model' : show ? 'Close local setup' : 'Set up Local model'}
+                                        onClick={() => linked ? void ai.disconnect(id) : setExpanded(show ? undefined : id)}>
+                                        {linked ? 'Disconnect' : show ? 'Close' : 'Set up'}
+                                    </button>
+                                    {show && <LocalAgent disabled={locked} connect={async choice => {
+                                        const n = ++attempt.current;
+                                        const result = await ai.connectProvider('local', choice);
+                                        if (result && n === attempt.current) {
+                                            setExpanded(undefined);
+                                            onConnected(result);
+                                            onClose();
+                                        }
+                                    }} />}
+                                </section></div>;
+                            }
                             const phase = checks[id];
                             const show = expanded === id && !linked;
-                            const label = id === 'codex' ? 'ChatGPT' : 'Claude';
-                            const action = linked ? 'Disconnect' : phase === 'ready' ? 'Connect' :
-                                phase === 'failed' ? 'Retry' : !phase ? 'Checking…' :
-                                !show ? 'Set up' : phase === 'missing' ? 'Install' : 'Open';
-                            const detail = progress?.id === id ? progress.text : linked ? 'Connected' :
-                                phase === 'ready' ? 'Signed in' : phase === 'missing' ? 'Install on this computer' :
+                            const label = {codex:'ChatGPT',claude:'Claude',grok:'xAI',antigravity:'Google'}[id];
+                            const running = progress?.id === id ? progress : undefined;
+                            const canCancel = show && running?.action !== 'connect' && running?.action !== 'cancel';
+                            const action = linked ? 'Disconnect' : running?.action === 'cancel' ? 'Stopping…' :
+                                running?.action === 'connect' ? 'Connecting…' : show ? 'Cancel' :
+                                phase === 'ready' ? 'Connect' : phase === 'restart' ? 'Restart required' :
+                                phase === 'failed' ? 'Retry' : !phase ? 'Checking…' : 'Set up';
+                            const detail = linked ? 'Connected' :
+                                phase === 'api' ? 'API key required' : phase === 'restart' ? 'Restart Vulcan Studio to enable this agent' : phase === 'ready' ? (id === 'claude' ? 'API key configured' : 'Signed in') : phase === 'missing' ? {codex:'ChatGPT',claude:'API billing',grok:'xAI',antigravity:'Google'}[id] :
                                 phase === 'login' ? 'Sign in with ' + label : phase === 'failed' ?
                                 'Unable to verify sign-in' : 'Checking this computer…';
                             function choose() {
                                 if (linked) return void ai.disconnect(id);
+                                if (show) return void stopSetup();
                                 if (phase === 'ready') return void connect(id, 'connect');
                                 if (phase === 'failed') return void connect(id, 'probe');
-                                if (!show) {
-                                    setError('');
-                                    setExpanded(id);
-                                    return;
-                                }
-                                void connect(id, phase === 'missing' ? 'install' : 'login');
+                                setError('');
+                                ai.setError('');
+                                setExpanded(id);
                             }
-                            return <section className="agent-option" key={id}>
-                                <Bot size={20} aria-hidden="true"/>
+                            return <section className="agent-option" key={id} data-active={linked}>
+                                <AgentLogo provider={id} size={28} />
                                 <div>
                                     <strong>{name}</strong>
-                                    <small role="status">{detail}</small>
-                                    {show && <div className="agent-steps">
-                                        <ol>
-                                            <li aria-current={phase === 'missing' ? 'step' : undefined}>
-                                                {phase === 'missing' ? 'Install ' + name : phase === 'failed' ? 'Check installation' : 'Installed'}
-                                            </li>
-                                            <li aria-current={phase === 'login' ? 'step' : undefined}>
-                                                {phase === 'ready' ? 'Signed in' : 'Sign in with ' + label}
-                                            </li>
-                                        </ol>
-                                        {phase === 'login' && !progress && <small>Open the sign-in page in your browser. Chat starts when your login is verified.</small>}
-                                        {!progress && <button className="agent-link" disabled={locked} onClick={() => void connect(id, 'probe')}>Check again</button>}
-                                    </div>}
+                                    <small role="status">{!phase && !linked && <span className="spinner" aria-hidden />}{detail}{(id === 'grok' || id === 'antigravity') && ' · Text chat'}</small>
                                 </div>
-                                <button disabled={locked || (!linked && !phase)} className={linked ? '' : 'agent-connect'}
-                                    aria-label={action + ' ' + name} onClick={choose}>{action}</button>
+                                <button disabled={(!canCancel && locked) || (!linked && (!phase || phase === 'restart'))}
+                                    className={linked || show ? '' : 'agent-connect'}
+                                    aria-label={canCancel ? 'Cancel setup for ' + name : action + ' ' + name} onClick={choose}>{action}</button>
+                                {show && phase && <SetupSteps id={id} name={name} phase={phase} label={label}
+                                    progress={running} error={error || ai.error} disabled={locked}
+                                    run={next => void connect(id, next)} />}
                             </section>;
                         })}
-                        {progress && <button onClick={cancelSetup}>Cancel setup</button>}
-                        <button className="agent-link" disabled={locked} onClick={()=>{cancelSetup();onExternal()}}>External agents · Gemini CLI and Grok Build <ArrowUpRight size={15}/></button>
-                        <p>To use your agent on the web, enable web and phone requests in your Vulcan account.</p>
+                        <section className="agent-option">
+                            <Plug size={23} className="agent-logo" aria-hidden="true" />
+                            <div>
+                                <strong>External MCP clients</strong>
+                                <small>Connect your own agent</small>
+                            </div>
+                            <button className="agent-connect" disabled={locked} aria-label="Set up external MCP clients" onClick={() => { cancelSetup(); onExternal(); }}>
+                                Set up
+                            </button>
+                        </section>
+                        <details className="agent-help">
+                            <summary>Usage and web access</summary>
+                            <p>Provider limits and charges apply. Claude Code uses separate API billing.</p>
+                            <p>To use an agent on the website, enable web requests in your Vulcan account. Web chats go through the Vulcan relay and require approval here.</p>
+                        </details>
                     </> : <>
                     <h3>Vulcan account{site === 'https://staging.vulcanrobotics.ai' ? ' · Staging' : ''}</h3>
                     {status ? (
@@ -273,7 +355,7 @@ export function AIConnections({
                             </section>
                             <label>
                                 <input
-                                    disabled={!ai.connection || locked}
+                                    disabled={locked}
                                     type="checkbox"
                                     checked={remote}
                                     onChange={(e) => {
@@ -329,7 +411,7 @@ export function AIConnections({
                         </>
                     )}
                     </>}
-                    {(error || ai.error) && <p role="alert">{error || ai.error}</p>}
+                    {(accountOnly || !expanded || expanded === "local") && (error || ai.error) && <p role="alert">{error || ai.error}</p>}
                 </div>
             </dialog>
             <dialog
@@ -343,7 +425,11 @@ export function AIConnections({
             >
                 {job && (
                     <div className="ai-dialog-content agent-settings">
-                        <h2>Remote request for {job.request.provider}</h2>
+                        <h2>Remote request for {job.request.provider === 'claude-api' ? 'Claude Code (billed to your API key)' : aiProviders.find(p => p.id === job.request.provider)?.name ?? job.request.provider}</h2>
+                        {job.request.provider === 'codex' && <p>{[
+                            job.request.model || 'Desktop default', job.request.effort,
+                            job.request.fast ? 'Fast · increased usage' : 'Standard speed'
+                        ].filter(Boolean).join(' · ')}</p>}
                         <p>{job.request.toolsEnabled ? 'Read-only robot tools enabled' : 'Chat only'}</p>
                         <div className="remote-history">
                             {job.request.messages.map((m, i) => (

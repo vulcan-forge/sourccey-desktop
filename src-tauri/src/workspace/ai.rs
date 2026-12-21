@@ -1,7 +1,9 @@
 mod account;
+mod additional;
 mod codex;
-mod subscription;
+mod local;
 pub(crate) mod setup;
+mod subscription;
 pub(super) use account::claim;
 pub(super) async fn delegated(id: &str) -> Result<(), Error> {
     let token = account::session().await;
@@ -56,13 +58,46 @@ const SYSTEM:&str="You are Vulcan, a concise robotics assistant. Use only the pr
 #[derive(Default)]
 struct Connections {
     providers: Vec<String>,
+    local: Option<local::Model>,
+    models: Vec<Value>,
+    preferred: Value,
     selected: String,
     job: Option<(String, watch::Sender<bool>)>,
 }
 impl Connections {
     fn public(&self) -> Value {
-        let connections=self.providers.iter().map(|p|json!({"provider":p,"model":"default","models":[{"id":"default","name":if p=="codex"{"Codex default"}else{"Claude Code default"}}]})).collect::<Vec<_>>();
-        json!({"connected":!connections.is_empty(),"provider":self.selected,"model":"default","connections":connections,"tools":super::registry::AGENT_TOOLS})
+        let mut result = json!({"connected":!self.providers.is_empty(),"provider":self.selected,"model":"default","tools":super::registry::AGENT_TOOLS});
+        let mut connections = Vec::new();
+        for id in &self.providers {
+            if id == "codex" && !self.models.is_empty() {
+                let mut choice = codex::selection(&self.models, &self.preferred)
+                    .unwrap_or_else(|_| json!({"model":self.models[0]["id"]}));
+                if self.selected == "codex" {
+                    for key in ["model", "effort", "fast"] {
+                        result[key] = choice[key].clone();
+                    }
+                }
+                choice["models"] = json!(self.models);
+                choice["provider"] = json!("codex");
+                connections.push(choice);
+            } else {
+                let label = match id.as_str() {
+                    "codex" => "Codex · Auto",
+                    "claude" => "Claude Code · Auto",
+                    "grok" => "Grok Build · Auto",
+                    "antigravity" => "Antigravity · Auto",
+                    "local" => self
+                        .local
+                        .as_ref()
+                        .map(|m| m.id.as_str())
+                        .unwrap_or("Local model"),
+                    _ => "Default",
+                };
+                connections.push(json!({"provider":id,"model":"default","models":[{"id":"default","name":label}]}));
+            }
+        }
+        result["connections"] = json!(connections);
+        result
     }
 }
 #[derive(Clone, Default)]
@@ -116,13 +151,39 @@ async fn action(
         ));
     }
     match op.as_str() {
+        "localmodels" => {
+            drop(active);
+            return Ok(Json(json!({"models":local::list(&body).await?})));
+        }
         "start" | "complete" | "link" | "logout" | "poll" | "status" | "reply" => {
-            return account::device(&op, &body, &active.providers).await
+            let mut shared: Vec<_> = active
+                .providers
+                .iter()
+                .filter(|p| p.as_str() != "claude")
+                .cloned()
+                .collect();
+            if active.providers.iter().any(|id| id == "claude") && subscription::api_available() {
+                shared.push("claude-api".into());
+            }
+            return account::device(&op, &body, &shared, &active.models).await;
         }
         "discover" => {
-            // Probe only the two official clients, never read their credentials.
-            let (codex, claude) = tokio::join!(codex::check(), subscription::check());
-            for (id, ok) in [("codex", codex.is_ok()), ("claude", claude.is_ok())] {
+            // Probe official clients, never read their credentials.
+            let (codex, claude, grok, agy) = tokio::join!(
+                codex::check(),
+                subscription::check(),
+                additional::check("grok"),
+                additional::check("antigravity")
+            );
+            if codex.is_ok() {
+                active.models = codex::catalog().await;
+            }
+            for (id, ok) in [
+                ("codex", codex.is_ok()),
+                ("claude", claude.is_ok()),
+                ("grok", grok.is_ok()),
+                ("antigravity", agy.is_ok()),
+            ] {
                 if ok && !active.providers.iter().any(|p| p == id) {
                     active.providers.push(id.into());
                 }
@@ -133,8 +194,22 @@ async fn action(
         }
         "connect" | "refresh" => {
             match provider {
+                "local" => {
+                    if op == "connect" {
+                        active.local = Some(local::connect(&body).await?);
+                    } else if active.local.is_none() {
+                        return Err(invalid_response());
+                    }
+                }
                 "claude" => subscription::check().await?,
-                "codex" => codex::check().await?,
+                "codex" => {
+                    codex::check().await?;
+                    active.models = codex::catalog().await;
+                    if codex::selection(&active.models, &active.preferred).is_err() {
+                        active.preferred = Value::Null;
+                    }
+                }
+                "grok" | "antigravity" => additional::check(provider).await?,
                 _ => return Err(invalid_response()),
             }
             if !active.providers.iter().any(|p| p == provider) {
@@ -145,15 +220,30 @@ async fn action(
             }
         }
         "disconnect" => {
+            if provider == "local" {
+                active.local = None;
+            }
             active.providers.retain(|p| p != provider);
             if active.selected == provider {
                 active.selected = active.providers.first().cloned().unwrap_or_default();
             }
         }
-        "default" | "chat" if !active.providers.iter().any(|p| p == provider) => {
+        "default" | "chat"
+            if !active.providers.iter().any(|p| p == provider)
+                && !(op == "chat"
+                    && provider == "claude-api"
+                    && body["remote"] == true
+                    && active.providers.iter().any(|p| p == "claude")
+                    && subscription::api_available()) =>
+        {
             return Err(fail(StatusCode::CONFLICT, "Connect this agent first."))
         }
-        "default" => active.selected = provider.into(),
+        "default" => {
+            if provider == "codex" {
+                active.preferred = codex::selection(&active.models, &body)?;
+            }
+            active.selected = provider.into();
+        }
         "chat" => {
             let id = body["requestId"]
                 .as_str()
@@ -192,8 +282,25 @@ async fn turn(
     body: &Value,
     cancel: &mut watch::Receiver<bool>,
 ) -> ApiResult {
+    let settings = if provider == "codex" {
+        codex::selection(&s.active.lock().await.models, body)?
+    } else {
+        Value::Null
+    };
     let token = account::session().await;
     let remote = body["remote"] == true;
+    if (provider == "claude" && remote) || (provider == "claude-api" && !remote) {
+        return Err(fail(
+            StatusCode::FORBIDDEN,
+            "Web Claude Code requires separately billed API access.",
+        ));
+    }
+    if matches!(provider, "grok" | "antigravity" | "local") && body["toolsEnabled"] == true {
+        return Err(fail(
+            StatusCode::BAD_REQUEST,
+            "This agent supports text chat only.",
+        ));
+    }
     if remote {
         account::post("check", &token, json!({"id":body["requestId"]})).await?;
     }
@@ -220,8 +327,20 @@ async fn turn(
     let run = async {
         let enabled = reservation.is_some();
         match provider {
-            "claude" => subscription::chat(s, messages, workspace, enabled).await,
-            _ => codex::chat(s, messages, workspace, enabled).await,
+            "claude" | "claude-api" => subscription::chat(s, messages, workspace, enabled).await,
+            "local" => {
+                let model = s
+                    .active
+                    .lock()
+                    .await
+                    .local
+                    .clone()
+                    .ok_or_else(invalid_response)?;
+                local::chat(&model, messages).await
+            }
+            "grok" | "antigravity" => additional::chat(provider, messages).await,
+            "codex" => codex::chat(s, messages, workspace, enabled, &settings).await,
+            _ => Err(invalid_response()),
         }
     };
     let monitor = async {

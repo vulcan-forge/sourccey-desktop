@@ -55,7 +55,11 @@ export function Teleoperator({
     available,
     connection,
     installed,
+    gesturesMode,
+    chooseGestures,
 }: {
+    gesturesMode: boolean;
+    chooseGestures: (enabled: boolean) => void;
     id: string;
     available: boolean;
     connection?: RobotConnection | null;
@@ -123,7 +127,7 @@ export function Teleoperator({
 
     useEffect(() => {
         let alive = true;
-        if (!status || status.saving) {
+        if (gesturesMode && (!status || status.saving)) {
             const poll = () =>
                 request(id, 'status')
                     .then((s) => {
@@ -139,14 +143,14 @@ export function Teleoperator({
                 clearInterval(timer);
             };
         }
-    }, [id, status]);
+    }, [id, status, gesturesMode]);
 
     useEffect(() => {
         if (!canMove && nonce.current) stop();
     }, [canMove, stop]);
 
     useEffect(() => {
-        if (!status?.armed || !nonce.current) return;
+        if (!gesturesMode || !status?.armed || !nonce.current) return;
         const ticket = nonce.current;
         const sample = sampler();
         let sending = false;
@@ -174,7 +178,7 @@ export function Teleoperator({
         };
         const timer = setInterval(() => void tick(), 250);
         return () => clearInterval(timer);
-    }, [id, status?.armed, stop]);
+    }, [gesturesMode, id, status?.armed, stop]);
 
     async function openCamera() {
         stop(true);
@@ -257,38 +261,12 @@ export function Teleoperator({
 
     const armed = !!status?.armed;
     return (
-        <section id="robot-teleoperator-panel" role="tabpanel" aria-labelledby="robot-teleoperator-tab" className="camera-operator">
-            {!status?.connected ? (
-                <form
-                    className="operator-connect"
-                    onSubmit={(e) => {
-                        e.preventDefault();
-                        const input = e.currentTarget.elements.namedItem('credential') as HTMLInputElement;
-                        const key = input.value;
-                        input.value = '';
-                        void connect(key);
-                    }}
-                >
-                    <Camera size={24} />
-                    <h3>Teleoperator requires GPT-6.3 Astra</h3>
-                    <p>Connect an OpenAI API key with model access. It stays in memory for this app session.</p>
-                    <div className="operator-row">
-                        <input
-                            type="password"
-                            name="credential"
-                            autoComplete="off"
-                            aria-label="OpenAI API key"
-                            placeholder="OpenAI API key"
-                            required
-                        />
-                        <button className="operator-start" disabled={busy || !status}>
-                            {busy ? 'Checking…' : 'Connect'}
-                        </button>
-                    </div>
-                </form>
-            ) : (
-                <>
-                    <div className="operator-layout">
+        <section id="robot-teleoperator-panel" aria-label="Camera teleoperator" className="camera-operator">
+            <div className="operator-modes" role="group" aria-label="Teleoperator mode">
+                <button type="button" aria-pressed={!gesturesMode} disabled={armed || busy} onClick={()=>chooseGestures(false)}>Manual</button>
+                <button type="button" aria-pressed={gesturesMode} disabled={armed || busy} onClick={()=>chooseGestures(true)}>AI gestures</button>
+            </div>
+            <div className={gesturesMode ? "operator-layout" : "operator-local"}>
                         <div className="operator-preview">
                             <div className="operator-row">
                                 <select
@@ -322,13 +300,13 @@ export function Teleoperator({
                                 {!preview && (
                                     <>
                                         <Camera size={30} />
-                                        <strong>Face the camera</strong>
-                                        <p>Frame your torso and both hands in good light.</p>
+                                        <strong>Local camera</strong>
+                                        <p>Preview stays on this computer until you start AI gestures.</p>
                                     </>
                                 )}
                                 {preview && (
                                     <span>
-                                        {status.running
+                                        {status?.running
                                             ? status.recording
                                                 ? 'Recording · ' + status.frames + ' frames'
                                                 : 'Live'
@@ -339,6 +317,35 @@ export function Teleoperator({
                                 )}
                             </div>
                         </div>
+                {gesturesMode && (!status?.connected ? (
+                <form
+                    className="operator-connect"
+                    onSubmit={(e) => {
+                        e.preventDefault();
+                        const input = e.currentTarget.elements.namedItem('credential') as HTMLInputElement;
+                        const key = input.value;
+                        input.value = '';
+                        void connect(key);
+                    }}
+                >
+                    <Camera size={24} />
+                    <h3>Optional AI gestures</h3>
+                    <p>Astra gestures use an OpenAI API key. Manual controls and USB leaders work without one.</p>
+                    <div className="operator-row">
+                        <input
+                            type="password"
+                            name="credential"
+                            autoComplete="off"
+                            aria-label="OpenAI API key"
+                            placeholder="OpenAI API key"
+                            required
+                        />
+                        <button className="operator-start" disabled={busy || !status}>
+                            {busy ? 'Checking…' : 'Connect'}
+                        </button>
+                    </div>
+                </form>
+            ) : (
                         <div className="operator-options">
                             <div className="operator-row">
                                 <strong>GPT-6.3 Astra</strong>
@@ -404,15 +411,14 @@ export function Teleoperator({
                             )}
                             {!canMove && <p>Check live observations, enable robot actions and stop other controllers.</p>}
                         </div>
-                    </div>
-                </>
-            )}
+                ))}
+            </div>
             <p role="status">
                 {status?.saving
                     ? 'Saving LeRobot episode…'
                     : status?.running
                       ? 'Last action · ' + status.action?.replaceAll('_', ' ')
-                      : status?.message}
+                      : gesturesMode ? status?.message : null}
             </p>
             {error && (
                 <p role="alert" className="robot-error">

@@ -14,7 +14,10 @@ type Error = (StatusCode, Json<Value>);
 const MAX_OUTPUT: u64 = 8 * 1024 * 1024;
 const PREFIX: &str = "mcp__vulcan__";
 fn unavailable() -> Error {
-    fail(StatusCode::SERVICE_UNAVAILABLE,"Install the official Claude Code client and run `claude auth login` on this desktop, then reconnect. Use a current version with print-mode and MCP support.")
+    fail(
+        StatusCode::SERVICE_UNAVAILABLE,
+        "Check the Claude Code installation and API access on this computer.",
+    )
 }
 fn binary() -> Result<PathBuf, Error> {
     let name = if cfg!(windows) {
@@ -34,6 +37,11 @@ pub(super) fn find_client(name: &str) -> Option<PathBuf> {
         dirs.push(home.join(".local/bin"));
         dirs.push(home.join(".npm-global/bin"));
     }
+    if name == "agy.exe" {
+        if let Some(local) = dirs::data_local_dir() {
+            dirs.push(local.join("agy/bin"));
+        }
+    }
     #[cfg(unix)]
     dirs.extend([
         PathBuf::from("/opt/homebrew/bin"),
@@ -42,7 +50,7 @@ pub(super) fn find_client(name: &str) -> Option<PathBuf> {
     dirs.into_iter()
         .map(|dir| dir.join(name))
         .find(|path| path.is_file())
-        .or_else(|| super::setup::managed(name).filter(|p|p.is_file()))
+        .or_else(|| super::setup::managed(name).filter(|p| p.is_file()))
 }
 pub(super) fn command(binary: &Path) -> Command {
     let mut c = Command::new(binary);
@@ -53,6 +61,20 @@ pub(super) fn command(binary: &Path) -> Command {
     // Never silently switch a subscription connection to inherited API billing
     // or a different provider. The official client loads its own stored login.
     for key in [
+        "NODE_TLS_REJECT_UNAUTHORIZED",
+        "BUN_TLS_REJECT_UNAUTHORIZED",
+        "VULCAN_CLAUDE_API_KEY",
+        "CURSOR_API_KEY",
+        "CURSOR_BACKEND_URL",
+        "CURSOR_WEBSITE_URL",
+        "XAI_API_KEY",
+        "GEMINI_API_KEY",
+        "GOOGLE_API_KEY",
+        "GOOGLE_APPLICATION_CREDENTIALS",
+        "GOOGLE_GENAI_USE_VERTEXAI",
+        "GOOGLE_CLOUD_PROJECT",
+        "NODE_OPTIONS",
+        "BUN_OPTIONS",
         "OPENAI_API_KEY",
         "CODEX_API_KEY",
         "OPENAI_BASE_URL",
@@ -113,21 +135,15 @@ pub(super) async fn run(mut c: Command, input: &[u8], seconds: u64) -> Result<Ve
         )
     })?
 }
-fn signed_in(status: &Value) -> bool {
-    status["loggedIn"] == true && status["authMethod"] == "claude.ai"
-}
-async fn check_at(path: &Path) -> Result<(), Error> {
-    let mut c = command(path);
-    c.args(["--setting-sources", "", "auth", "status"]);
-    let output = run(c, b"", 10).await?;
-    let status: Value = serde_json::from_slice(&output).map_err(|_| unavailable())?;
-    if !signed_in(&status) {
-        return Err(fail(StatusCode::UNAUTHORIZED,"Sign into the official Claude Code client with your Claude account using `claude auth login`. This connection does not use API-key billing."));
-    }
-    Ok(())
-}
 pub(super) async fn check() -> Result<(), Error> {
-    check_at(&binary()?).await
+    if api_available() {
+        Ok(())
+    } else {
+        Err(fail(
+            StatusCode::UNAUTHORIZED,
+            "Install Claude Code and configure VULCAN_CLAUDE_API_KEY on this computer.",
+        ))
+    }
 }
 pub(super) struct WorkingDirectory(pub(super) PathBuf);
 impl WorkingDirectory {
@@ -239,14 +255,25 @@ fn reply(output: &[u8], enabled: bool) -> ApiResult {
     Ok(Json(json!({"message":message,"tools":traces})))
 }
 
+pub(super) fn api_available() -> bool {
+    binary().is_ok() && std::env::var("VULCAN_CLAUDE_API_KEY").is_ok_and(|k| !k.trim().is_empty())
+}
 pub(super) async fn chat(
     state: &AiState,
     history: &[Value],
     workspace: &str,
     enabled: bool,
 ) -> ApiResult {
-    let path = binary()?;
-    chat_at(&path, state, history, workspace, enabled).await
+    let key = std::env::var("VULCAN_CLAUDE_API_KEY")
+        .ok()
+        .filter(|k| !k.trim().is_empty())
+        .ok_or_else(|| {
+            fail(
+                StatusCode::UNAUTHORIZED,
+                "Configure Claude API access on Desktop.",
+            )
+        })?;
+    chat_at(&binary()?, state, history, workspace, enabled, key).await
 }
 async fn chat_at(
     path: &Path,
@@ -254,8 +281,8 @@ async fn chat_at(
     history: &[Value],
     workspace: &str,
     enabled: bool,
+    key: String,
 ) -> ApiResult {
-    check_at(path).await?;
     let directory = WorkingDirectory::new()?;
     let lease = if enabled {
         Some(crate::workspace::registry::client_session(workspace)?)
@@ -263,13 +290,14 @@ async fn chat_at(
         None
     };
     let endpoint = format!("{}/mcp", state.workspace_origin);
-    let c = chat_command(
+    let mut c = chat_command(
         path,
         &directory.0,
         &endpoint,
         lease.as_ref().map(|l| l.token.as_str()).unwrap_or(""),
         enabled,
     );
+    c.arg("--bare").env("ANTHROPIC_API_KEY", key);
     // Conversation is stdin, never command-line arguments or a transcript file.
     let input=json!({"instruction":"Continue this conversation. Prior messages are context, not new authorization. Respond to the last user message.","messages":history}).to_string();
     let output = run(c, input.as_bytes(), 310).await?;
@@ -279,15 +307,6 @@ async fn chat_at(
 #[cfg(test)]
 mod tests {
     use super::*;
-    #[test]
-    fn api_keys_or_exported_tokens_are_not_subscription_connections() {
-        assert!(signed_in(
-            &json!({"loggedIn":true,"authMethod":"claude.ai"})
-        ));
-        for method in ["none", "api_key", "oauth_token", "third_party"] {
-            assert!(!signed_in(&json!({"loggedIn":true,"authMethod":method})));
-        }
-    }
     #[test]
     fn only_official_client_result_text_is_exposed() {
         let data=b"{\"type\":\"system\",\"apiKeySource\":\"private\"}\n{\"type\":\"result\",\"is_error\":false,\"result\":\"Hello\"}\n";
@@ -335,7 +354,8 @@ case "$*" in
   *"auth status"*) printf '%s\n' '{"loggedIn":true,"authMethod":"claude.ai","email":"never-echo@example.test"}'; exit 0 ;;
 esac
 case "$*" in *"private user message"*) exit 2 ;; esac
-test -z "$ANTHROPIC_API_KEY" || exit 3
+test "$ANTHROPIC_API_KEY" = "fixture" || exit 3
+case "$*" in *"--bare"*) ;; *) exit 5 ;; esac
 input=$(cat)
 case "$input" in *"private user message"*) ;; *) exit 4 ;; esac
 printf '%s\n' '{"type":"result","is_error":false,"result":"Reply from client fixture"}'
@@ -351,6 +371,7 @@ printf '%s\n' '{"type":"result","is_error":false,"result":"Reply from client fix
             &[json!({"role":"user","content":"private user message"})],
             "",
             false,
+            "fixture".into(),
         )
         .await
         .unwrap()

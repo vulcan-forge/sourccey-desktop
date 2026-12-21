@@ -29,6 +29,7 @@ pub fn tools() -> Vec<Value> {
     schema("set_ai_default","Choose a connected provider and available model as the default for new conversations.",json!({"provider":{"type":"string","maxLength":40},"model":{"type":"string","maxLength":200}}),&["provider","model"],false),
     schema("refresh_ai_models","Refresh a connected provider's validated catalog without generating text.",json!({"provider":{"type":"string","maxLength":40}}),&["provider"],false),
     schema("disconnect_ai_provider","Disconnect a model provider from this app session. Does not revoke a vendor subscription.",json!({"provider":{"type":"string","maxLength":40}}),&["provider"],false),
+    schema("set_studio_tab","Create or update a live Studio tab for a selected robot. Supply layout {title, widgets:[{type, label?, source?, wide?}]}. Up to 8 widgets. Types: battery, status, left_arm, right_arm, lidar, camera (source front_left/front_right/front_bottom/wrist_left/wrist_right), activity, note or check (label required), button (source drive/status/settings/images/qa/calibration). Never runs scripts or moves hardware.",json!({"robot_id":{"type":"string","maxLength":128},"layout":{"type":"object","maxProperties":2}}),&["robot_id","layout"],false),
     schema("open_workspace_panel","Open navigation, chat, Agents (llms), discovery (robots), status, cameras, lidar, images, drive, QA or calibration readiness, teleoperator, settings, packages or updates. Panels never start motion or maintenance. Teleoperator opens camera setup for the selected robot without starting video or motion. Never request secrets.",json!({"panel":{"type":"string","enum":["llms","robots","teleoperator","settings","packages","updates","navigation","chat","status","cameras","lidar","drive","images","qa","calibration"]}}),&["panel"],false),
     schema("desktop_update","Check or download a signed desktop update, or explicitly install and restart. Install requires a verified download and no active robot operations; it closes this app session. Polling downloads is reflected in the Updates panel.",json!({"action":{"type":"string","enum":["check","download","install"]}}),&["action"],false),
 ]
@@ -94,6 +95,15 @@ pub async fn execute(name: &str, args: &Value) -> Result<Value, String> {
         "open_slam_map" => {
             packages::slam::open_slam_package(app).await?;
             Ok(json!({"status":"opened"}))
+        }
+        "set_studio_tab" => {
+            let layout = &args["layout"];
+            if !layout["title"].as_str().is_some_and(|s| (1..=36).contains(&s.trim().chars().count()))
+                || !layout["widgets"].as_array().is_some_and(|v| (1..=8).contains(&v.len())) {
+                return Err("Provide a short title and 1–8 widgets.".into());
+            }
+            app.emit("studio-tab", args).map_err(|e| e.to_string())?;
+            Ok(json!({"status":"requested","title":layout["title"]}))
         }
         "open_workspace_panel" => {
             let panel = string("panel");
