@@ -1,4 +1,5 @@
 "use client";
+import {useReloadRecovery} from "../hooks/use-reload-recovery";
 import {studioPrompt} from "./studio-tabs";
 import { effortName, modelName } from "./model-controls";
 import { robotIdentity } from "./station-overview";
@@ -22,7 +23,6 @@ import {
   Settings2,
   Sparkles,
   Square,
-  Star,
   Wifi,
   X,
 } from "@/workspace/components/icons";
@@ -50,6 +50,7 @@ export function Workspace() {
   const mobileNavigation = useMobileNavigation();
   const ai = useAIConnection();
   const w = useRobotWorkspace(ai.connection || undefined);
+  useReloadRecovery(w);
   const requested =
     w.chat?.ai ||
     (ai.connection
@@ -68,12 +69,6 @@ export function Workspace() {
         c.provider === selection.provider &&
         c.models.some((m) => m.id === selection.model)
     );
-  const isDefault =
-    !!selection &&
-    selection.provider === ai.connection?.provider &&
-    selection.model === ai.connection?.model &&
-    (selection.effort ?? undefined) === (ai.connection?.effort ?? undefined) &&
-    !!selection.fast === !!ai.connection?.fast;
   const chooseModel = (choice: AISelection) => {
     const id = w.chatId || w.newChat(w.selected,choice,true);
     w.setChatModel(id, choice);
@@ -214,7 +209,16 @@ export function Workspace() {
   },[w.selected,w.discover,w.runtime.snapshot?.activeOperation,setRobotView,setRightOpen,setCamera]);
   const sendMessage = async () => {
     const text = w.draft.trim();
-    if (!text || ai.pending) return;
+    if (!text) return;
+    // Execution always comes from the operator, never from generated text.
+    if (/^(execute|cancel|stop) arm[.!]?$/i.test(text)) {
+      const answer=w.studio.armControl.current?.(/^execute/i.test(text)) ?? "Open Arm joints and prepare a target first.";
+      const id=w.chatId || w.newChat();
+      w.appendMessages(id,[{role:"user",text},{role:"assistant",text:answer}]);
+      w.setDraft("");
+      return;
+    }
+    if (ai.pending) return;
     const command = robotCommand(text);
     if (command && w.selected && w.connected.includes(w.selected)) {
       w.setDraft("");
@@ -750,31 +754,6 @@ export function Workspace() {
                         {(effort || selection?.fast) && <small data-fast={!!selection?.fast}>{[effort, selection?.fast && "Fast"].filter(Boolean).join(" · ")}</small>}
                       </span>
                       <ChevronDown size={13} />
-                    </button>
-                    <button
-                      type="button"
-                      className={`default-model-button ${isDefault ? "is-default" : ""}`}
-                      aria-label={
-                        isDefault
-                          ? "Default for new chats"
-                          : "Set as default for new chats"
-                      }
-                      title={
-                        isDefault
-                          ? "Default for new chats"
-                          : "Set as default for new chats"
-                      }
-                      disabled={
-                        !available || isDefault || ai.busy || ai.pending
-                      }
-                      onClick={() => {
-                        if (selection) void ai.setDefault(selection);
-                      }}
-                    >
-                      <Star
-                        size={14}
-                        fill={isDefault ? "currentColor" : "none"}
-                      />
                     </button>
                   </div>}
                   {ai.pending ? (

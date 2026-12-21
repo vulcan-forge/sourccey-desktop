@@ -7,6 +7,9 @@ import math
 import time
 import zmq
 
+# Default controller saturates above 0.75 + (1 - 0.82) / 0.035 = 5.89.
+# Follow fresh position with bounded headroom, never target the far endpoint.
+LIFT_LEAD = 7.0
 DIRECTIONS = {"forward": (1,0,0), "backward": (-1,0,0), "left": (0,1,0),
               "right": (0,-1,0), "turn_left": (0,0,1), "turn_right": (0,0,-1),
               "up": (0,0,0), "down": (0,0,0)}
@@ -75,6 +78,8 @@ class MotionControls:
         if not isinstance(command, dict):
             raise ValueError("Invalid control request.")
         op = command.get("operation")
+        if op != "servo":
+            session.pop("servo_stream", None)
         if op == "release":
             self._sequence(session, command, stop=True)
             self.stop(session)
@@ -116,11 +121,24 @@ class MotionControls:
             self.tick(session)
             return {"status": "sent", "operation": "drive", "durationMs": duration, "direction": direction}
         if op == "servo":
-            if self.clock()-session.get("last_servo", -100) < .15:
-                raise ValueError("Wait briefly before the next servo step.")
+            absolute = "target" in command
+            jog = "jogDirection" in command
             side, joint, delta = command.get("side"), command.get("joint"), command.get("delta")
-            if side not in ("left", "right") or joint not in JOINTS or type(delta) not in (int,float) or not math.isfinite(delta) or not 0 < abs(delta) <= 5:
-                raise ValueError("Choose an arm/joint and a nonzero step up to 5 normalized units.")
+            # Only a continuous jog or renewal of the very same endpoint
+            # may use the fast path. Keep the legacy step throttle intact.
+            stream = (session.get("epoch"), command["controllerId"], side, joint,
+                      "jog" if jog else "target", command.get("jogDirection") if jog else command.get("target"))
+            elapsed = self.clock()-session.get("last_servo", -100)
+            continuing = absolute and elapsed < .24 and session.get("servo_stream") == stream
+            if elapsed < (.025 if continuing else .075 if jog else .15):
+                raise ValueError("Wait briefly before the next servo step.")
+            if side not in ("left", "right") or joint not in JOINTS:
+                raise ValueError("Choose an arm and joint.")
+            if absolute:
+                if "delta" in command or "waypoint" in command:
+                    raise ValueError("Cannot combine target and relative commands.")
+            elif jog or type(delta) not in (int, float) or not math.isfinite(delta) or not 0 < abs(delta) <= 10:
+                raise ValueError("Choose a nonzero step up to 10 normalized units.")
             if not component_available(host_control, side):
                 raise ValueError("Another driver is using this arm.")
             arm = caps.get("arms", {}).get(side, {})
@@ -130,10 +148,43 @@ class MotionControls:
             current = session["observation"]["state"].get(key)
             if type(current) not in (int,float) or not math.isfinite(current):
                 raise ValueError("Fresh joint feedback is required.")
-            target = max(0 if joint == "gripper" else -100, min(100, current+delta))
+            floor = 0 if joint == "gripper" else -100
+            if absolute:
+                target = command["target"]
+                if type(target) not in (int, float) or not math.isfinite(target) or not floor <= target <= 100:
+                    raise ValueError("Target is outside joint limits.")
+                if jog:
+                    direction = command["jogDirection"]
+                    # Allow for encoder latency at 100 units/s, never one
+                    # large initial jump. A gap resets the smaller first step.
+                    lead_limit = 20 if continuing else 6
+                    if type(direction) not in (int, float) or direction not in (-1, 1) or not 0 <= (target-current)*direction <= lead_limit+.00001:
+                        raise ValueError("Jog no longer matches the measured position.")
+                    if continuing and not 0 <= (target-session["servo_target"])*direction <= 7.50001:
+                        raise ValueError("Jog no longer matches the measured position.")
+                if target == current:
+                    return {"status": "at_target", "operation": "servo", "joint": key, "target": target}
+            else:
+                target = max(floor, min(100, current+delta))
+            if "waypoint" in command:
+                # The UI may have sampled an older position. Never add a
+                # relative step twice, reverse direction or enlarge that step.
+                target = command["waypoint"]
+                if (type(target) not in (int, float) or not math.isfinite(target)
+                        or not floor <= target <= 100 or abs(delta) > 2.000001):
+                    raise ValueError("Invalid arm waypoint.")
+                distance = target - current
+                if abs(distance) <= .00001:
+                    return {"status": "at_target", "operation": "servo", "joint": key, "target": target}
+                if distance * delta < 0 or abs(distance) > abs(delta) + .00001:
+                    raise ValueError("Joint position changed. Check the reading and try again.")
+            if target == current:
+                raise ValueError("Joint is already at its travel limit.")
             self.stop(session)
             self._send(session, {key: target, "untorque_"+side: False})
             session["last_servo"] = self.clock()
+            session["servo_stream"] = stream if absolute else None
+            session["servo_target"] = target
             return {"status": "sent", "operation": "servo", "joint": key, "target": target,
                     "detail": "Command sent; confirm the reported position."}
         raise ValueError("Unknown control operation.")
@@ -179,7 +230,7 @@ class MotionControls:
             if type(position) not in (int,float) or not math.isfinite(position):
                 self.stop(session)
                 return
-            values = {"z.pos": max(-100, min(100, position + (2 if direction == "up" else -2)))}
+            values = {"z.pos": max(-100, min(100, position + (LIFT_LEAD if direction == "up" else -LIFT_LEAD)))}
         try:
             self._send(session, values)
         except (ValueError, zmq.ZMQError):

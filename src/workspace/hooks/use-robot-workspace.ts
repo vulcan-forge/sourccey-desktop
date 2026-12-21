@@ -103,6 +103,8 @@ export function useRobotWorkspace(defaultAI?: AISelection) {
     connected.includes(selected) &&
     !stale;
 
+  // Native sessions recover independently in the worker. A missed status
+  // poll must never create a second connect attempt or reopen a closed link.
   const clearRequests = useCallback(() => {
     requestTimers.current.forEach(clearTimeout);
     requestTimers.current.clear();

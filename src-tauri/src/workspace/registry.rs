@@ -977,13 +977,28 @@ mod tests {
     }
 }
 
+// A missed UDP response cannot revoke an established session. Keep only
+// verified endpoints already present in this workspace, never retarget an ID.
+fn retain_native_links(robots: &mut Vec<Value>, previous: &[Value], endpoints: &HashMap<String, Value>) {
+    for robot in previous {
+        let Some(endpoint) = robot["id"].as_str().and_then(|id| endpoints.get(id)) else { continue };
+        if robot["ipAddress"] != endpoint["ipAddress"] { continue; }
+        robots.retain(|r| r["id"] != robot["id"] && r["ipAddress"] != robot["ipAddress"]);
+        robots.push(robot.clone());
+    }
+}
+
 /// Observations from the desktop's UDP discovery client. No robot host runs here.
-pub fn update_desktop_lan(token: &str, robots: Vec<Value>) {
+pub fn update_desktop_lan(token: &str, mut robots: Vec<Value>) {
     let Ok(access) = access(token) else {
         return;
     };
+    let endpoints = super::execution::connected_endpoints();
     let mut s = store();
     if let Some(workspace) = s.workspaces.get_mut(&access.workspace) {
+        if let Some(previous) = workspace.bridges.get("desktop-lan") {
+            retain_native_links(&mut robots, &previous.robots, &endpoints);
+        }
         workspace.bridges.insert(
             "desktop-lan".into(),
             Bridge {
@@ -1002,7 +1017,8 @@ pub fn update_desktop_lan(token: &str, robots: Vec<Value>) {
 
 /// Only a fresh native packet can refresh the built-in LAN bridge's liveness.
 pub fn update_native_observation(id: &str, connection: &Value) {
-    let fresh = connection["status"] == "connected"
+    let fresh = connection["observationsFresh"].as_bool()
+        .unwrap_or_else(|| connection["status"] == "connected")
         && connection["observationAgeSeconds"]
             .as_f64()
             .is_some_and(|age| age < 1.0);
@@ -1027,6 +1043,20 @@ pub fn update_native_observation(id: &str, connection: &Value) {
 #[cfg(test)]
 mod execution_tests {
     use super::*;
+    #[test]
+    fn missed_or_conflicting_discovery_preserves_only_the_active_endpoint() {
+        let active = json!({"id":"active","ipAddress":"192.168.1.20","commandPort":5555,"observationPort":5556});
+        let previous = vec![active.clone(), json!({"id":"gone","ipAddress":"192.168.1.23"})];
+        let endpoints = HashMap::from([("active".to_string(),active.clone())]);
+        for mut scan in [vec![],vec![json!({"id":"active","ipAddress":"192.168.1.21"}),
+                                     json!({"id":"alias","ipAddress":"192.168.1.20"})]] {
+            retain_native_links(&mut scan, &previous, &endpoints);
+            assert_eq!(scan, vec![active.clone()]);
+        }
+        let mut scan = vec![];
+        retain_native_links(&mut scan, &previous, &HashMap::new());
+        assert!(scan.is_empty());
+    }
     #[tokio::test]
     async fn execution_is_scoped_to_the_owner_and_the_workspace_robot() {
         let created = new_workspace().await.unwrap().0;

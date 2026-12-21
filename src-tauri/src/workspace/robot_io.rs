@@ -17,6 +17,7 @@ use tokio::{
 type Reply = oneshot::Sender<Result<Value, String>>;
 struct Worker {
     child: Child,
+    reader: tauri::async_runtime::JoinHandle<()>,
     input: Arc<Mutex<ChildStdin>>,
     pending: Arc<Mutex<HashMap<String, Reply>>>,
 }
@@ -103,7 +104,7 @@ async fn spawn(app: &AppHandle) -> Result<Worker, String> {
         .ok_or("Robot transport output is unavailable")?;
     let pending: Arc<Mutex<HashMap<String, Reply>>> = Arc::new(Mutex::new(HashMap::new()));
     let replies = pending.clone();
-    tauri::async_runtime::spawn(async move {
+    let reader = tauri::async_runtime::spawn(async move {
         let mut lines = BufReader::new(output).lines();
         while let Ok(Some(line)) = lines.next_line().await {
             if line.len() > 1_450_000 {
@@ -133,6 +134,7 @@ async fn spawn(app: &AppHandle) -> Result<Worker, String> {
     });
     Ok(Worker {
         child,
+        reader,
         input,
         pending,
     })
@@ -142,7 +144,7 @@ pub async fn request(app: &AppHandle, op: &str, args: Value) -> Result<Value, St
     let (input, pending) = {
         let mut guard = worker().lock().await;
         if let Some(current) = guard.as_mut() {
-            if current
+            if current.reader.inner().is_finished() || current
                 .child
                 .try_wait()
                 .map_err(|e| e.to_string())?
@@ -155,7 +157,7 @@ pub async fn request(app: &AppHandle, op: &str, args: Value) -> Result<Value, St
             if op == "status" {
                 return Ok(json!({"connections":[]}));
             }
-            if op != "connect" {
+            if !matches!(op, "connect" | "restore") {
                 return Err("Connect the robot observation link first.".into());
             }
             *guard = Some(spawn(app).await?);

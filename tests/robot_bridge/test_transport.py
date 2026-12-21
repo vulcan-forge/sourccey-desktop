@@ -32,6 +32,8 @@ class Host:
         self.version = version
         self.running = True
         self.paused = False
+        self.drop_command = False
+        self.drop_observation = False
         self.delay_ms = 0
         self.actions = []
         self.control = {"actions_enabled": True, "owner": None}
@@ -50,11 +52,23 @@ class Host:
         self.observation_port = observation.bind_to_random_port(f"tcp://{self.ip}")
         self.ready.set()
         while self.running:
-            while command.poll(0):
+            if self.drop_command and command is not None:
+                command.close(linger=0)
+                command = None
+            elif not self.drop_command and command is None:
+                command = context.socket(zmq.PULL)
+                command.bind(f"tcp://{self.ip}:{self.command_port}")
+            if self.drop_observation and observation is not None:
+                observation.close(linger=0)
+                observation = None
+            elif not self.drop_observation and observation is None:
+                observation = context.socket(zmq.PUSH)
+                observation.bind(f"tcp://{self.ip}:{self.observation_port}")
+            while command is not None and command.poll(0):
                 action = proto.SourcceyRobotAction()
                 action.ParseFromString(command.recv())
                 self.actions.append(action)
-            if not self.paused:
+            if not self.paused and observation is not None:
                 state = proto.SourcceyRobotState(protocol_version=self.version)
                 state.left_arm_joints.shoulder_pan = 12.5
                 state.base_position.z_pos = 20
@@ -68,8 +82,9 @@ class Host:
                 except zmq.Again:
                     pass
             time.sleep(.015)
-        command.close()
-        observation.close()
+        for sock in (command, observation):
+            if sock is not None:
+                sock.close(linger=0)
         context.term()
 
     def close(self):
@@ -161,7 +176,14 @@ def test_joint_steps_and_controller_sequences_are_validated(pair):
     time.sleep(.2)
     assert any(action.left_arm_target_joints.shoulder_pan == 13.5 for action in host.actions)
     assert not worker.request("control", ipAddress=host.ip, control=args)["ok"]
-    oversized = {**args, "sequence": 2, "delta": 6}
+    for sequence, delta in enumerate((0.1, -10, 10), 2):
+        assert worker.request("control", ipAddress=host.ip, control={**args,"sequence":sequence,"delta":delta})["ok"]
+        time.sleep(.2)
+        msg = host.actions[-1]
+        assert msg.left_arm_target_joints.shoulder_pan == pytest.approx(12.5 + delta)
+        assert set(msg.update_fields) == {"left_shoulder_pan.pos", "untorque_left"}
+        assert not msg.untorque_left
+    oversized = {**args, "sequence": 5, "delta": 10.1}
     assert not worker.request("control", ipAddress=host.ip, control=oversized)["ok"]
 
 
@@ -243,3 +265,168 @@ def test_web_base_lease_allows_only_unrelated_desktop_parts(pair):
     time.sleep(.12)
     assert host.actions and all(list(action.update_fields)==["z.pos"] for action in host.actions)
     assert worker.request("status")["data"]["connections"][0]["commandsEnabled"]
+
+
+@pytest.mark.parametrize("direction,expected", [("up",27),("down",13)])
+def test_lift_ignores_wheel_speed_and_releases_at_reported_position(pair, direction, expected):
+    host, worker = pair
+    args = {"operation":"drive","controllerId":"manual","direction":direction}
+    for i, speed in enumerate((.8,.9,1.0),1):
+        assert worker.request("control", ipAddress=host.ip, control={**args,"speed":speed,"sequence":i})["ok"]
+        time.sleep(.12)
+        assert host.actions[-1].base_target_position.z_pos == expected
+    assert worker.request("control", ipAddress=host.ip, control={"controllerId":"manual","sequence":4,"operation":"release"})["ok"]
+    time.sleep(.1)
+    assert host.actions[-1].base_target_position.z_pos == 20
+    assert all(list(a.update_fields) == ["z.pos"] for a in host.actions)
+
+
+def await_status(worker, predicate, timeout=4):
+    end = time.monotonic() + timeout
+    while time.monotonic() < end:
+        status = worker.request("status")["data"]["connections"][0]
+        if predicate(status):
+            return status
+        time.sleep(.03)
+    pytest.fail(f"Transport state never reached: {status}")
+
+
+@pytest.mark.parametrize("channel", ["command", "observation"])
+def test_one_socket_failure_keeps_other_link_and_fences_input(pair, channel):
+    host, worker = pair
+    original = await_status(worker, lambda s: s["commandsEnabled"])
+    drive = dict(operation="drive", direction="forward", speed=.9, controllerId="manual",
+                 linkEpoch=original["linkEpoch"], sequence=1, durationMs=1000)
+    assert worker.request("control", ipAddress=host.ip, control=drive)["ok"]
+    setattr(host, "drop_" + channel, True)
+    down = await_status(worker, lambda s: not s[channel+"Ready"])
+    assert not down["commandsEnabled"] and not down["control"]["active"]
+    assert down["lastInterruption"]["channel"] == channel
+    frame = worker.request("camera", ipAddress=host.ip, camera="front")
+    if channel == "command":
+        assert down["observationsFresh"] and frame["ok"]
+        await_status(worker, lambda s: s["observationsReceived"] > down["observationsReceived"] + 5)
+    else:
+        assert down["commandReady"] and not frame["ok"]
+    setattr(host, "drop_" + channel, False)
+    restored = await_status(worker, lambda s: s["commandsEnabled"])
+    assert restored["connectedAt"] == original["connectedAt"]
+    assert restored["observationsReceived"] > original["observationsReceived"]
+    assert restored["linkEpoch"] != original["linkEpoch"]
+    assert not restored["control"]["active"]
+    assert not worker.request("control", ipAddress=host.ip, control=dict(drive, sequence=2))["ok"]
+    time.sleep(.08)
+    count = len(host.actions)
+    time.sleep(.2)
+    assert len(host.actions) == count
+    assert worker.request("control", ipAddress=host.ip, control=dict(
+        drive, linkEpoch=restored["linkEpoch"], sequence=3))["ok"]
+
+
+def test_workspace_detach_releases_motion_but_retains_camera_and_session(pair):
+    host, worker = pair
+    before = await_status(worker, lambda s: s["commandsEnabled"])
+    drive = dict(operation="drive", direction="forward", controllerId="hold",
+                 linkEpoch=before["linkEpoch"], sequence=1, durationMs=1000)
+    assert worker.request("control", ipAddress=host.ip, control=drive)["ok"]
+    assert worker.request("suspend", ipAddress=host.ip)["ok"]
+    after = await_status(worker, lambda s: s["commandsEnabled"])
+    assert before["connectedAt"] == after["connectedAt"]
+    assert not after["control"]["active"]
+    assert after["lastInterruption"]["reason"] == "detached"
+    assert worker.request("camera", ipAddress=host.ip, camera="front")["ok"]
+    assert not worker.request("control", ipAddress=host.ip, control=dict(drive, sequence=2))["ok"]
+    assert worker.request("disconnect", ipAddress=host.ip)["ok"]
+    assert worker.request("status")["data"]["connections"] == []
+
+
+def test_silent_observation_socket_repairs_without_replacing_command_socket(pair):
+    host, worker = pair
+    initial = await_status(worker, lambda s: s["commandsEnabled"])
+    host.paused = True
+    stalled = await_status(worker, lambda s: s["status"] == "stale")
+    assert stalled["commandReady"] and not stalled["observationsFresh"]
+    reset = await_status(worker, lambda s: s["lastInterruption"]["reason"] == "silent_reset", timeout=13)
+    assert reset["commandReady"] and not reset["commandsEnabled"]
+    host.paused = False
+    live = await_status(worker, lambda s: s["commandsEnabled"])
+    assert live["connectedAt"] == initial["connectedAt"]
+    assert not host.actions
+
+
+def test_worker_restore_uses_only_explicit_endpoint_and_no_motor_state(pair):
+    host, worker = pair
+    before = await_status(worker, lambda s: s["commandsEnabled"])
+    assert worker.request("disconnect", ipAddress=host.ip)["ok"]
+    assert worker.request("restore", ipAddress=host.ip, commandPort=host.command_port,
+                          observationPort=host.observation_port)["ok"]
+    after = await_status(worker, lambda s: s["commandsEnabled"])
+    assert after["linkEpoch"] != before["linkEpoch"]
+    assert after["lastInterruption"]["reason"] == "restored"
+    assert not after["control"]["active"] and not host.actions
+    assert not worker.request("connect", ipAddress=host.ip, commandPort=host.observation_port,
+                              observationPort=host.command_port)["ok"]
+    assert worker.connect(host)["data"]["connection"]["linkEpoch"] == after["linkEpoch"]
+
+
+def test_joint_waypoint_holds_absolute_position_with_delayed_feedback(pair):
+    host, worker = pair
+    live = await_status(worker, lambda status: status["jointWaypoints"])
+    # UI saw 12.0 and requested +1. The newer hardware sample is 12.5.
+    args = dict(operation="servo", side="left", joint="shoulder_pan", delta=1,
+                waypoint=13, controllerId="sim", linkEpoch=live["linkEpoch"], sequence=1)
+    assert worker.request("control", ipAddress=host.ip, control=args)["ok"]
+    time.sleep(.22)
+    assert [a.left_arm_target_joints.shoulder_pan for a in host.actions] == [13]
+    for n, target in enumerate((12, 16, 101, -101, True), 2):
+        assert not worker.request("control", ipAddress=host.ip, control=dict(args, sequence=n, waypoint=target))["ok"]
+    assert worker.request("control", ipAddress=host.ip, control=dict(args, sequence=7, waypoint=12.5))["ok"]
+    assert worker.request("control", ipAddress=host.ip, control=dict(args, sequence=8, delta=-1, waypoint=12))["ok"]
+    time.sleep(.1)
+    assert [a.left_arm_target_joints.shoulder_pan for a in host.actions] == [13, 12]
+
+
+def test_single_absolute_target_and_bounded_jog(pair):
+    host, worker = pair
+    live = await_status(worker, lambda status: status["jointTargets"])
+    args = dict(operation="servo", side="left", joint="shoulder_pan", controllerId="sim",
+                linkEpoch=live["linkEpoch"], target=-25)
+    def command(sequence, **changes):
+        control = dict(args, sequence=sequence, **changes)
+        return worker.request("control", ipAddress=host.ip, control=control)["ok"]
+    for n, bad in enumerate([dict(target=True), dict(target=101), dict(target=-101), dict(delta=1),
+                              dict(waypoint=10), dict(joint="gripper"), dict(jogDirection=-1),
+                              dict(target=13, jogDirection=-1), dict(linkEpoch="stale")], 1):
+        assert not command(n, **bad)
+    assert command(10)
+    time.sleep(.25)
+    assert [a.left_arm_target_joints.shoulder_pan for a in host.actions] == [-25]
+    assert command(11, target=13, jogDirection=1)
+    time.sleep(.11)
+    assert command(12, target=14, jogDirection=1)
+    time.sleep(.12)
+    assert [a.left_arm_target_joints.shoulder_pan for a in host.actions] == [-25, 13, 14]
+
+
+def test_stream_rate_limited_to_same_endpoint_or_continuous_jog(pair):
+    host, worker = pair
+    live = await_status(worker, lambda status: status["jointStreaming"])
+    def send(n, target, **more):
+        args = dict(operation="servo", side="left", joint="shoulder_pan", controllerId="stream",
+                    sequence=n, linkEpoch=live["linkEpoch"], target=target, **more)
+        return worker.request("control", ipAddress=host.ip, control=args)["ok"]
+    assert send(1, 100)
+    time.sleep(.055)
+    assert not send(2, -100)
+    assert send(3, 100)
+    time.sleep(.18)
+    assert not send(4, 30, jogDirection=1)
+    assert send(5, 17.5, jogDirection=1)
+    time.sleep(.05)
+    assert send(6, 22.5, jogDirection=1)
+    time.sleep(.05)
+    assert not send(7, 31, jogDirection=1)
+    assert send(8, 27.5, jogDirection=1)
+    time.sleep(.05)
+    assert not send(9, 33, jogDirection=1)
+    assert [a.left_arm_target_joints.shoulder_pan for a in host.actions] == [100, 100, 17.5, 22.5, 27.5]

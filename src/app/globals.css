@@ -2822,7 +2822,7 @@ body {
 .robot-error { font-size: 12px; line-height: 1.6; border: 1px solid #fa756540; background: #fa756510; color: #f9a397; padding: 12px; border-radius: 10px; overflow-wrap: anywhere; }
 .robot-servo-controls { margin-top: 12px; border-top: 1px solid var(--line); }
 .robot-servo-controls summary { min-height: 46px; display: flex; align-items: center; justify-content: space-between; font-size: 13px; cursor: pointer; }
-.robot-servo-controls select { width: 100%; margin-bottom: 8px; }
+.drive-hint .robot-subtle { margin-inline-start:12px; }
 .robot-servo-row { display: grid; grid-template-columns: minmax(0,1fr) 54px 44px 44px; gap: 7px; align-items: center; padding: 5px 0; font-size: 12px; }
 .robot-servo-row strong { font-family: monospace; color: var(--secondary); font-weight: 400; }
 .robot-servo-row button { display: grid; place-items: center; min-height: 40px; background: #ffffff05; border-radius: 8px; border: 1px solid var(--line); }
@@ -3234,13 +3234,13 @@ body {
 .discovery-beacon i + i {top:92px;left:7px;width:4px;height:4px;opacity:.75}
 .discovery-beacon svg {color:var(--studio-accent)}
 .workspace .connect-stage .discover-button,.workspace .connect-button {
-  background:#ffb478;color:#26180e;font-weight:600;font-size:14px;letter-spacing:-.1px;
-  border:1px solid #ffffff1c;box-shadow:0 2px 7px #0002;transition:background .16s,transform .16s;
+  background:var(--brand-gradient);color:#201207;font-weight:600;font-size:14px;letter-spacing:-.1px;
+  border:1px solid #ffffff1c;box-shadow:0 2px 7px #0002;transition:filter .14s,transform .14s;
 }
 .workspace .connect-stage .discover-button {margin-inline:auto;min-height:46px;border-radius:13px}
 .workspace .welcome .discover-button {width:min(100%,242px)}
-.workspace .connect-stage .discover-button:enabled:hover,.workspace .connect-button:enabled:hover {background:#ffbf8e;filter:none}
-.workspace .connect-stage .discover-button:enabled:active,.workspace .connect-button:enabled:active {background:#f4aa71;transform:translateY(1px)}
+.workspace .connect-stage .discover-button:enabled:hover,.workspace .connect-button:enabled:hover {filter:brightness(1.035)}
+.workspace .connect-stage .discover-button:enabled:active,.workspace .connect-button:enabled:active {filter:brightness(.97);transform:translateY(1px)}
 .workspace .robot-result {background:#ffffff04;border:1px solid #ffffff10;border-radius:13px;gap:12px}
 .workspace .robot-result strong {overflow-wrap:anywhere}
 .workspace .robot-result strong small {font-weight:400;color:var(--studio-subtle)}
@@ -3739,3 +3739,114 @@ dialog.ai-dialog.model-dialog[open] {display:flex;flex-direction:column}
 .operator-modes button[aria-pressed=true] {background:#ff9e5917;color:#ffc294;border-color:#ff9e5936}
 .operator-local .operator-video {height:clamp(130px,26vh,300px);aspect-ratio:auto}
 .operator-local .operator-video video {object-fit:contain}
+
+/* Fit two arms in the control panel, even when chat is docked. */
+.arm-pair {
+  display:grid;
+  grid-template-columns:repeat(auto-fit,minmax(min(100%,276px),1fr));
+  gap:12px;
+}
+.arm-pair > section { min-width:0; padding:12px; border-radius:12px; background:#ffffff04; border:1px solid #ffffff12; }
+.arm-pair h4 { display:flex; align-items:center; justify-content:space-between; margin:0 0 8px; font-size:14px; }
+.arm-pair h4 small { color:#ffb478; font-weight:400; }
+.arm-pair .robot-servo-row { display:grid; grid-template-columns:minmax(0,1fr) 48px 40px 40px; gap:5px; padding:4px 0; }
+.arm-pair span { overflow-wrap:anywhere; }
+.arm-pair strong { text-align:right; padding-right:4px; font-variant-numeric:tabular-nums; }
+.arm-pair button { display:grid; place-items:center; min-height:40px; background:#ffffff05; }
+.arm-pair button:enabled:hover { background:#ffffff12; }
+.arm-pair button:disabled { opacity:.38; }
+
+/* The same discovery card on an empty workspace and above a chat. */
+.workspace .connect-stage .connect-box.welcome {
+  position:relative; text-align:center; margin:0; width:min(100%,390px);
+  padding:clamp(22px,4vw,32px); border:1px solid #ffffff15; border-radius:20px;
+  background:#111923; box-shadow:0 12px 36px #0002;
+}
+.workspace .connect-stage .welcome .connect-box-title {display:flex;align-items:center;justify-content:center;flex-direction:column;gap:18px;margin-bottom:8px}
+.workspace .welcome .connect-box-title > button {position:absolute;left:14px;top:14px}
+.workspace .connect-stage .welcome h1 {font-size:clamp(23px,4vw,27px);line-height:1.2;letter-spacing:-.85px;font-weight:600}
+.workspace .welcome .discovery-hint {margin:0 0 24px;color:#a2b0c0;font-size:14px;line-height:1.5}
+.workspace .connect-stage .welcome .discover-button {width:100%;margin:0;min-height:46px;border-radius:12px;font-size:14px}
+@media(max-height:620px) { .workspace .welcome .discovery-beacon {display:none} }
+.joint-step,.joint-step label,.scan-dialog > div {display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.joint-step {margin:4px 0 14px;font-size:12px;color:#b7c4d2}
+.joint-step input,.joint-step button,.scan-dialog button {
+  color:#e5edf6;border-radius:9px;background:#ffffff08;border:1px solid #ffffff14;
+  padding:6px 10px;min-height:34px;min-width:38px;font-size:13px;
+}
+.joint-step label input {width:76px;background:#0d151e}
+.joint-step button[aria-pressed=true],.scan-dialog button[aria-pressed=true] {background:#ffb47818;border-color:#ffb47855;color:#ffc18e}
+.joint-step small {color:#ffb478}
+.robot-lidar-view.scan-tile {position:relative;width:100%;min-height:120px;aspect-ratio:16/9;background:#09131d;border-radius:12px;overflow:hidden}
+.scan-tile .scan-open {position:absolute;inset:0;width:100%;height:100%;display:grid;place-items:center;background:transparent;padding:0}
+.scan-tile .scan-open span,.scan-tile .scan-range {position:absolute;bottom:6px;left:6px;background:#101c29ec;border-radius:7px;padding:4px 7px;color:#d9e4ef;font:500 11px/1.3 system-ui}
+.scan-tile .scan-range {left:auto;right:6px;min-width:42px;min-height:28px;border:1px solid #ffffff25}
+.scan-tile .scan-open svg:not([role]) {position:absolute;right:9px;top:9px;width:15px;height:15px;color:#cdd9e7}
+.workspace .station-panel .robot-lidar-view.scan-tile .scan-open svg[role=img] {position:static;width:100%;height:98%;max-height:100%;min-height:0}
+.scan-tile svg .robot-lidar-grid {stroke:#45576a;stroke-width:.65}
+.scan-tile .scan-dialog {margin:auto;width:min(94vw,670px);max-height:95dvh;border:1px solid #ffffff22;border-radius:20px;background:#0e1823;padding:18px;color:#dce5ed}
+.scan-dialog::backdrop {background:#030910bc}
+.scan-dialog > div > :first-child {margin-right:auto;font-size:14px}
+.scan-dialog p {font-size:12px;color:#a0b1c3;margin:12px 0 0}
+.workspace .station-panel .robot-lidar-view.scan-tile .scan-dialog svg[role=img] {position:static;display:block;height:min(60dvh,82vw);width:100%;max-height:590px}
+.scan-tile .scan-dialog button svg {width:18px;height:18px}
+.scan-tile .scan-open:hover,.scan-tile .scan-range:hover,.joint-step button:hover {background-color:#ffffff0c}
+
+.joint-feedback { display:block; min-height:18px; font-size:12px; color:#ffc18e; margin-bottom:8px; }
+.joint-feedback::first-letter { text-transform:uppercase; }
+
+.arm-pair .arm-go {
+  margin: 0 0 9px;
+  padding: 10px 11px 11px;
+  border: 1px solid #b5d4fb16;
+  border-radius: 12px;
+  background: linear-gradient(115deg,#a0c1e508,transparent 85%),#0d151ecc;
+  font-variant-numeric: tabular-nums;
+  color: #eef4fc;
+}
+.arm-target-head,.arm-entry,.arm-scale {display:flex;align-items:center;gap:9px}
+.arm-target-head {justify-content:space-between}
+.arm-select {position:relative;min-width:0;display:flex;align-items:center}
+.arm-select svg {position:absolute;right:2px;pointer-events:none;color:#96a8be}
+.arm-pair .arm-select select {
+  width:100%;min-width:0; min-height:28px; padding:0 20px 0 1px;
+  font:inherit;font-size:13px;font-weight:550;appearance:none;cursor:pointer;
+  text-transform:capitalize;color:inherit;border:none;background:transparent;text-overflow:ellipsis
+}
+.arm-select option {background:#17212d;color:#eef4fc}
+.arm-reading {display:flex;align-items:baseline;gap:6px;white-space:nowrap;font-size:11px;color:#9eafc1}
+.arm-reading b {color:#87dace;font-size:13px;font-weight:550}
+.arm-scale {margin:4px 0 10px;gap:10px;color:#93a4b7;font-size:10px}
+.arm-scale div {position:relative;flex:1;height:4px;border-radius:6px;background:#93b2ce33}
+.arm-scale div::after {content:"";position:absolute;inset:-2px 50% -2px auto;border-left:1px solid #ffffff48}
+.arm-scale i,.arm-scale em {position:absolute;top:50%;transform:translate(-50%,-50%);z-index:1}
+.arm-scale i {width:8px;height:8px;border-radius:50%;background:#87dace;box-shadow:0 0 0 3px #87dace1d}
+.arm-scale em {width:3px;height:12px;border-radius:2px;background:#ffb678}
+.arm-value {min-width:0;flex:1;display:flex;align-items:center;background:#070e1688;border:1px solid #ffffff21;border-radius:9px}
+.arm-value:focus-within {border-color:#ffb47892;box-shadow:0 0 0 2px #ffb47812}
+.arm-pair .arm-entry .arm-adjust {width:34px;min-width:30px;min-height:38px;padding:0;flex-shrink:0;background:transparent;border:0;color:#c2d1df}
+.arm-pair .arm-entry .arm-adjust:enabled:is(:hover,:active) {background:#ffb47816;color:#ffc493}
+.arm-entry label {display:flex;align-items:center;justify-content:center;flex-direction:column;flex:1;min-width:0;cursor:text}
+.arm-value:has([data-invalid=true]) {border-color:#f38e7c}
+.arm-go small {display:block;font-size:11px;color:#ffab9c;margin-top:5px}
+.arm-entry label span {font-size:10px;line-height:12px;color:#a4b4c7}
+.arm-pair .arm-entry input {
+  width:100%;min-width:0;height:19px;padding:0;text-align:center;color:inherit;
+  font:inherit;font-weight:550;font-size:15px;background:none;outline:none;box-shadow:none;border:0;appearance:textfield
+}
+.arm-entry input::-webkit-inner-spin-button,.arm-entry input::-webkit-outer-spin-button {appearance:none;margin:0}
+.arm-pair .arm-entry button {
+  display:flex;align-items:center;justify-content:center;gap:7px;width:74px;
+  border:1px solid #ffb47844;border-radius:9px;color:#ffc493;background:#ffb4781c;
+  font-size:13px;font-weight:550;transition:background-color .15s
+}
+.arm-pair .arm-entry button:enabled:hover {background:#ffb4782b}
+.arm-pair .arm-entry button.arm-stop {background:#fa846b1a;border-color:#fa846b55;color:#ffa08d}
+.arm-pair [data-selected] > span:first-child {text-transform:capitalize}
+.arm-pair [data-selected=true] > strong {color:#87dace}
+.arm-pair [data-jogging=true]:enabled {color:#ffc493;background:#ffb47828;border-color:#ffb47870}
+.arm-pair button {touch-action:none;user-select:none;-webkit-touch-callout:none}
+.arm-pair :is(.robot-servo-row,.robot-joint-row) {grid-template-columns:minmax(0,1fr) 56px 40px 40px}
+.arm-pair :is(.robot-servo-row,.robot-joint-row) button:enabled:active {background:#ffb47836}
+
+.arm-pair .arm-jog-hint {display:block;margin:12px 0 5px;font-size:11px;line-height:1.5;color:#a4b4c7}

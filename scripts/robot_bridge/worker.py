@@ -14,6 +14,7 @@ import queue
 import sys
 import threading
 import time
+import uuid
 
 import zmq
 from zmq.utils.monitor import parse_monitor_message
@@ -25,9 +26,9 @@ from robot_control import MotionControls
 PREFERRED_PROTOCOL_VERSION = 1
 SUPPORTED_OBSERVATION_VERSIONS = (PREFERRED_PROTOCOL_VERSION, 0)
 CONNECT_TIMEOUT_SECONDS = 10
-STALE_SECONDS = 10
+OBSERVATION_FRESH = .75
+SILENT_LINK_SECONDS = 10
 MAX_CAMERA_BYTES = 1024 * 1024
-CAMERA_FRESH_SECONDS = 2
 context = zmq.Context()
 requests = queue.Queue()
 sessions = {}
@@ -50,25 +51,108 @@ def read_requests():
     requests.put({"op": "shutdown"})
 
 
+CHANNELS = {"command": ("commands", zmq.PUSH), "observation": ("observations", zmq.PULL)}
+
+
+def event(session, channel, reason):
+    session["link_events"] += 1
+    session["last_link_event"] = {"channel": channel, "reason": reason, "at": time.time(),
+                                  "number": session["link_events"]}
+    if reason != "handshake":
+        session["last_interruption"] = session["last_link_event"]
+
+
+def interrupt(session):
+    # Fence even a brief outage that begins and ends between two UI polls.
+    motion.stop(session)
+    session["epoch"] = uuid.uuid4().hex
+    session["needs_sample"] = True
+
+
+def close_channel(session, channel):
+    for key in (channel + "_monitor", CHANNELS[channel][0]):
+        sock = session.pop(key, None)
+        if sock is not None:
+            sock.close(linger=0)
+
+
+def open_channel(session, channel):
+    name, kind = CHANNELS[channel]
+    close_channel(session, channel)
+    session[channel + "_ready"] = False
+    session[channel + "_opened"] = time.monotonic()
+    sock = session[name] = context.socket(kind)
+    for option, value in ((zmq.LINGER, 0), (zmq.IMMEDIATE, 1), (zmq.SNDHWM, 2),
+                          (zmq.RCVHWM, 2), (zmq.MAXMSGSIZE, 16 * 1024 * 1024),
+                          (zmq.RECONNECT_IVL_MAX, 1000), (zmq.TCP_KEEPALIVE, 1),
+                          (zmq.HEARTBEAT_IVL, 1500), (zmq.HEARTBEAT_TIMEOUT, 5000)):
+        sock.setsockopt(option, value)
+    session[channel + "_monitor"] = sock.get_monitor_socket(
+        events=zmq.EVENT_HANDSHAKE_SUCCEEDED | zmq.EVENT_DISCONNECTED)
+    try:
+        sock.connect(f"tcp://{session['ip']}:{session[channel + '_port']}")
+    except zmq.ZMQError:
+        close_channel(session, channel)
+        raise
+
+
+def service_links(session):
+    for channel in CHANNELS:
+        monitor = session.get(channel + "_monitor")
+        if monitor is None:
+            if time.monotonic() - session[channel + "_opened"] >= 1:
+                open_channel(session, channel)
+            continue
+        while monitor.poll(0):
+            connected = parse_monitor_message(monitor.recv_multipart())["event"] == zmq.EVENT_HANDSHAKE_SUCCEEDED
+            session[channel + "_ready"] = connected
+            event(session, channel, "handshake" if connected else "disconnected")
+            if connected:
+                session[channel + "_opened"] = time.monotonic()
+            else:
+                interrupt(session)
+                if channel == "observation":
+                    session["last_packet"] = None
+                    session.pop("clock_samples", None)
+    now = time.monotonic()
+    last = session["last_packet"]
+    if last and now - last > OBSERVATION_FRESH and not session["needs_sample"]:
+        interrupt(session)
+        event(session, "observation", "sample_gap")
+    # ZMQ owns TCP retries. Only rebuild a handshaken but silent PULL,
+    # never a healthy PUSH or a channel already trying to reconnect.
+    if (not session["pending"] and session["observation_ready"] and
+            now - max(session["observation_opened"], last or 0) >= SILENT_LINK_SECONDS):
+        event(session, "observation", "silent_reset")
+        session["last_packet"] = None
+        session.pop("clock_samples", None)
+        open_channel(session, "observation")
+
+
 def close_session(ip):
     session = sessions.pop(ip, None)
     if session:
         motion.stop(session)
-        for key in ("monitor", "observations", "commands"):
-            session[key].close(linger=0)
+        for channel in CHANNELS:
+            close_channel(session, channel)
     return session
 
 
 def status(session):
     age = time.monotonic() - session["last_packet"] if session["last_packet"] else None
-    connected = age is not None and age < STALE_SECONDS and session["command_ready"]
+    observing = session["observation_ready"] and age is not None and age <= OBSERVATION_FRESH
+    connected = observing and session["command_ready"] and not session["needs_sample"]
     capabilities = session.get("observation", {}).get("telemetry", {}).get("capabilities", {})
     host_control = session.get("observation", {}).get("telemetry", {}).get("control", {})
-    commands_enabled = bool(host_control.get("actions_enabled") is True and host_control.get("owner") in (None, "lan") and connected and age <= .75 and session.get("protocol_version") == 1
+    commands_enabled = bool(host_control.get("actions_enabled") is True and host_control.get("owner") in (None, "lan") and connected and session.get("protocol_version") == 1
                             and capabilities.get("command_expiry") and capabilities.get("stop_motion"))
     return {"ipAddress": session["ip"], "commandPort": session["command_port"],
             "observationPort": session["observation_port"],
             "status": "connecting" if session["pending"] else "connected" if connected else "stale",
+            "jointStreaming": True, "jointTargets": True, "jointWaypoints": True, "commandReady": session["command_ready"], "observationsFresh": observing,
+            "observationReady": session["observation_ready"], "linkEpoch": session["epoch"],
+            "lastLinkEvent": session.get("last_link_event"),
+            "lastInterruption": session.get("last_interruption"),
             "mode": "manual-ready" if commands_enabled else "observation-only",
             "commandsEnabled": commands_enabled,
             "control": motion.status(session), "hostControl": host_control,
@@ -149,17 +233,30 @@ try:
                 if not (ip.startswith("10.") or ip.startswith("192.168.") or
                         address in ipaddress.IPv4Network("172.16.0.0/12")):
                     raise ValueError("Use a private robot IPv4 address.")
+                if op == "suspend":
+                    if ip in sessions:
+                        interrupt(sessions[ip])
+                        event(sessions[ip], "workspace", "detached")
+                    emit(request_id, {"status": "suspended"})
+                    continue
                 if op == "control":
                     session = sessions.get(ip)
                     if not session:
                         raise ValueError("Connect to the robot first.")
-                    emit(request_id, motion.handle(session, request.get("control")))
+                    control = request.get("control")
+                    if isinstance(control, dict) and control.get("operation") in ("drive", "servo"):
+                        service_links(session)
+                        if control.get("linkEpoch", session["epoch"]) != session["epoch"]:
+                            raise ValueError("Link recovered. Press again to move.")
+                        if session["needs_sample"]:
+                            raise ValueError("Fresh observations are required before moving.")
+                    emit(request_id, motion.handle(session, control))
                     continue
                 if op == "camera":
                     session = sessions.get(ip)
-                    if not session or not session["last_packet"] or not session["command_ready"]:
+                    if not session or not session["last_packet"] or not session["observation_ready"]:
                         raise ValueError("No active robot observation link.")
-                    if time.monotonic() - session["last_packet"] > CAMERA_FRESH_SECONDS:
+                    if time.monotonic() - session["last_packet"] > OBSERVATION_FRESH:
                         raise ValueError("Camera feed is stale. Waiting for fresh robot observations.")
                     camera = request.get("camera")
                     if not isinstance(camera, str) or not 1 <= len(camera) <= 80:
@@ -176,52 +273,47 @@ try:
                         emit(old["pending"], error="Connection was cancelled.")
                     emit(request_id, {"ipAddress": ip, "status": "disconnected", "commandsEnabled": False})
                     continue
-                if op != "connect":
+                if op not in ("connect", "restore"):
                     raise ValueError("Unsupported robot operation.")
                 for key in ("commandPort", "observationPort"):
                     if type(request.get(key)) is not int or not 1 <= request[key] <= 65535:
                         raise ValueError("Invalid advertised robot port.")
                 old = sessions.get(ip)
-                if old and status(old)["status"] == "connected":
-                    emit(request_id, {"connection": status(old)})
+                if old:
+                    if (old["command_port"], old["observation_port"]) != (request["commandPort"], request["observationPort"]):
+                        raise ValueError("Robot ports changed. Disconnect before selecting the new endpoint.")
+                    if op == "restore" or status(old)["status"] == "connected":
+                        emit(request_id, {"connection": status(old)})
+                        continue
+                    if old["pending"]:
+                        raise ValueError("This robot is already connecting.")
+                    # A manual retry verifies the existing sockets without tearing them down.
+                    old.update(pending=request_id, deadline=time.monotonic() + CONNECT_TIMEOUT_SECONDS)
                     continue
-                if old and old["pending"]:
-                    raise ValueError("This robot is already connecting.")
-                close_session(ip)
                 if len(sessions) >= 4:
                     raise ValueError("Disconnect a robot before opening another connection (maximum four).")
-                commands, observations = context.socket(zmq.PUSH), context.socket(zmq.PULL)
-                for sock in (commands, observations):
-                    sock.setsockopt(zmq.LINGER, 0)
-                    sock.setsockopt(zmq.IMMEDIATE, 1)
-                    sock.setsockopt(zmq.SNDHWM, 2)
-                    sock.setsockopt(zmq.RCVHWM, 2)
-                    sock.setsockopt(zmq.MAXMSGSIZE, 16 * 1024 * 1024)
-                    sock.setsockopt(zmq.RECONNECT_IVL_MAX, 1000)
-                    sock.setsockopt(zmq.TCP_KEEPALIVE, 1)
-                    sock.setsockopt(zmq.HEARTBEAT_IVL, 1500)
-                    sock.setsockopt(zmq.HEARTBEAT_TIMEOUT, 5000)
-                monitor = commands.get_monitor_socket(events=zmq.EVENT_HANDSHAKE_SUCCEEDED | zmq.EVENT_DISCONNECTED)
-                sessions[ip] = {"ip": ip, "commands": commands, "observations": observations, "monitor": monitor,
-                                "command_port": request["commandPort"], "observation_port": request["observationPort"],
-                                "pending": request_id, "deadline": time.monotonic() + CONNECT_TIMEOUT_SECONDS,
-                                "last_packet": None, "command_ready": False, "received": 0}
-                commands.connect(f"tcp://{ip}:{request['commandPort']}")
-                observations.connect(f"tcp://{ip}:{request['observationPort']}")
+                session = sessions[ip] = {
+                    "ip": ip, "command_port": request["commandPort"], "observation_port": request["observationPort"],
+                    "pending": request_id if op == "connect" else None, "deadline": time.monotonic() + CONNECT_TIMEOUT_SECONDS,
+                    "last_packet": None, "received": 0, "epoch": uuid.uuid4().hex, "needs_sample": True,
+                    "link_events": 0, "established": op == "restore"}
+                try:
+                    for channel in CHANNELS:
+                        open_channel(session, channel)
+                except Exception:
+                    close_session(ip)
+                    raise
+                if op == "restore":
+                    event(session, "worker", "restored")
+                    emit(request_id, {"connection": status(session)})
             except Exception as error:
                 emit(request_id, error=str(error)[:300])
         for ip, session in list(sessions.items()):
             try:
-                while session["monitor"].poll(0):
-                    event = parse_monitor_message(session["monitor"].recv_multipart())
-                    session["command_ready"] = event["event"] == zmq.EVENT_HANDSHAKE_SUCCEEDED
-                    if not session["command_ready"]:
-                        motion.stop(session)
-                        session["last_packet"] = None
-                        session.pop("clock_samples", None)
+                service_links(session)
                 # Drain complete messages explicitly, keeping only the latest state.
                 # Small queues bound memory without relying on CONFLATE readiness.
-                for _ in range(8):
+                for _ in range(8 if session["observation_ready"] else 0):
                     try:
                         packet = session["observations"].recv(zmq.NOBLOCK)
                     except zmq.Again:
@@ -229,7 +321,7 @@ try:
                     try:
                         version, observation, frames = parse_observation(packet)
                     except Exception as error:
-                        if session["pending"]:
+                        if session["pending"] and not session["established"]:
                             raise
                         session["invalid_packets"] = session.get("invalid_packets", 0) + 1
                         session["last_error"] = str(error)[:300]
@@ -243,25 +335,32 @@ try:
                         samples = [(at, offset) for at, offset in session.get("clock_samples", ()) if now-at < 2]
                         samples.append((now, host-now*1000))
                         session["clock_samples"] = samples[-64:]
+                    if session["command_ready"]:
+                        session["needs_sample"] = False
+                    if not session.get("connected_at") and session["command_ready"]:
+                        session["connected_at"] = time.time()
                     session.update(protocol_version=version, observation=observation, frames=frames, last_packet=now,
                                    last_at=time.time(), received=session["received"] + 1, last_error=None)
                 motion.tick(session)
                 if session["pending"]:
-                    if session["last_packet"] and session["command_ready"]:
+                    if not session["needs_sample"] and session["command_ready"] and session["last_packet"]:
                         request_id = session["pending"]
-                        session.update(pending=None, connected_at=time.time())
+                        session.update(pending=None, established=True)
                         emit(request_id, {"connection": status(session)})
                     elif time.monotonic() > session["deadline"]:
                         missing = []
                         if not session["command_ready"]:
                             missing.append(f"command handshake on port {session['command_port']}")
-                        if not session["last_packet"]:
+                        if not session["last_packet"] or session["needs_sample"]:
                             missing.append(f"observations on port {session['observation_port']}")
                         raise ValueError(f"No verified Sourccey connection within {CONNECT_TIMEOUT_SECONDS} seconds: waiting for " + " and ".join(missing) + ". Check the robot host and network.")
             except Exception as error:
                 pending = session["pending"]
                 if pending:
-                    close_session(ip)
+                    if session["established"]:
+                        session["pending"] = None
+                    else:
+                        close_session(ip)
                     emit(pending, error=str(error)[:300])
                 else:
                     # Established links survive temporary transport errors. ZMQ

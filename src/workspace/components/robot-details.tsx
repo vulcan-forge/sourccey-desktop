@@ -1,4 +1,6 @@
 "use client";
+import { ArmPanel } from "./arm-panel";
+import { LidarView } from "./manual-instruments";
 import { DriveToolbar, useDriveKeyboard, useDriveDefault, driveLevels } from "./drive-toolbar";
 import { StudioTab, StudioTabButtons } from "./studio-tabs";
 import { RobotLogs, ActivityList } from "./robot-activity";
@@ -15,7 +17,7 @@ import { BackButton } from "./back-button";
 import Image from "next/image";
 import { useManualDrive } from "../hooks/use-manual-drive";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Activity, ArrowDown, ArrowLeft, ArrowRight, ArrowUp, Bot, Box, Camera, ChevronDown, Eye, Gauge, Minus, Pause, Play, Plus, Radio, RotateCcw, RotateCw, Settings2, Unplug } from "./icons";
+import { Activity, ArrowDown, ArrowLeft, ArrowRight, ArrowUp, Bot, Box, Camera, ChevronDown, Eye, Gauge, Pause, Play, Radio, RotateCcw, RotateCw, Settings2, Unplug } from "./icons";
 import type { useRobotWorkspace } from "../hooks/use-robot-workspace";
 import { robotTool, type RobotEvent, type RobotConnection } from "../lib/robot-runtime";
 
@@ -34,13 +36,14 @@ function CameraFeed({ id, name, active, still=false }: { id: string; name: strin
   const [frame, setFrame] = useState<{ jpegBase64: string; observedAt: number } | null>(null);
   const [error, setError] = useState("");
   useEffect(() => {
-    setFrame(null); setError("");
     if (!active) return;
     const controller = new AbortController(); let timer: ReturnType<typeof setTimeout>;
     const next = async () => {
-      if (document.hidden) { timer = setTimeout(() => void next(), 1000); return; }
+      if (document.hidden) { setError("Paused"); timer = setTimeout(() => void next(), 1000); return; }
       try {
-        const data = await robotTool<{ jpegBase64: string; observedAt: number }>(id, "get_robot_camera", { camera: name }, controller.signal);
+        const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(1800)]);
+        const data = await robotTool<{ jpegBase64: string; observedAt: number }>(id, "get_robot_camera", { camera: name }, signal);
+        signal.throwIfAborted();
         if (!controller.signal.aborted) { setFrame(data); setError(""); }
       } catch (e) { if (!controller.signal.aborted) setError(e instanceof Error ? e.message : String(e)); }
       finally { if (!still && !controller.signal.aborted) timer = setTimeout(() => void next(), 500); }
@@ -50,14 +53,7 @@ function CameraFeed({ id, name, active, still=false }: { id: string; name: strin
   return <article className="robot-camera-tile" aria-label={`${label(name)} camera`}>
     {frame ? <Image fill unoptimized sizes="(max-width: 700px) 50vw, 480px" src={`data:image/jpeg;base64,${frame.jpegBase64}`} alt={`${label(name)} robot camera`} /> : <div className="robot-camera-placeholder"><Camera size={26} /><span>{active ? "Waiting for a frame" : "Camera paused"}</span></div>}
     <span className="robot-camera-name"><Camera size={12} />{label(name)}</span>
-    <span className="robot-camera-freshness">{error ? "Feed unavailable" : !active ? "Paused" : frame ? new Date(frame.observedAt * 1000).toLocaleTimeString() : "Connecting"}</span>
-  </article>;
-}
-function LidarView({ value, fresh }: { value: unknown; fresh: boolean }) {
-  const lidar=value as { healthy?: boolean; scan?: { rotation_hz?: number; points?: unknown[] } } | undefined;
-  const points=Array.isArray(lidar?.scan?.points)?lidar.scan.points.slice(0,720):[];
-  return <article className="robot-lidar-view" aria-label="LiDAR observation"><header><span><Radio size={14}/>LiDAR</span><small>{!points.length?"No scan":fresh&&lidar?.healthy?"Live":"Last received scan"} · {points.length} returns</small></header>
-    <svg viewBox="-110 -110 220 220" role="img" aria-label="Top-down LiDAR distances, front at the top, range six metres"><g className="robot-lidar-grid">{[33.33,66.66,100].map(r=><circle key={r} r={r}/>)}<path d="M-100 0H100M0-100V100"/></g><text x="4" y="-93">FRONT</text>{points.map((point,index)=>{if(!Array.isArray(point)||typeof point[0]!=="number"||typeof point[1]!=="number"||!Number.isFinite(point[0])||!Number.isFinite(point[1])||point[1]<=0||point[1]>6)return null;const angle=point[0]*Math.PI/180,distance=point[1]*100/6;return <circle key={index} className="robot-lidar-return" cx={Math.sin(angle)*distance} cy={-Math.cos(angle)*distance} r="1.25"/>;})}<path className="robot-lidar-origin" d="M0-5L4 4H-4Z"/></svg>
+    <span className="robot-camera-freshness">{frame && (error || !active) ? "Last frame · stale" : error ? "Feed unavailable" : !active ? "Paused" : frame ? new Date(frame.observedAt * 1000).toLocaleTimeString() : "Connecting"}</span>
   </article>;
 }
 function StatusHistory({id, tab}:{id:string; tab:string}) {
@@ -205,7 +201,7 @@ function ConnectedRobotDetails({ w, onPackages }: { w: Workspace; onPackages: ()
   const panel = useRef<HTMLElement>(null);
   const {robotView:section,setRobotView:setSection,camera:feed,setCamera:setFeed}=w; const [photo,setPhoto]=useState(0); const [statusTab, setStatusTab] = useState("observations");
   const [expandedStatus,setExpandedStatus]=useState(false);
-  const [preview, setPreview] = useState(true);  const [arm,setArm] = useState("left");
+  const [preview, setPreview] = useState(true);
   const { runtime, rightOpen, setRightOpen } = w;
   useEffect(()=>{ if(!rightOpen || section!=="status") setExpandedStatus(false); },[section,rightOpen,w.selected]);
   useEffect(()=>{
@@ -234,18 +230,22 @@ function ConnectedRobotDetails({ w, onPackages }: { w: Workspace; onPackages: ()
   const [level, setLevel] = useState(1);
   const speed = driveLevels[level] ?? driveLevels[0];
   const fresh = runtime.fresh && runtime.snapshot?.robotId === w.selected;
+  const refresh=runtime.refresh;
+  const readFeedback=useCallback((signal:AbortSignal)=>refresh(w.selected,signal),[refresh,w.selected]);
   const ready = fresh && connection?.commandsEnabled === true && !runtime.snapshot?.activeOperation;
   const available = ready && !runtime.pending;
   useDriveDefault(w.selected, rightOpen && showPad,
     fresh ? connection?.hostControl?.actions_enabled : undefined, ready, setArmed);
   const manual = available && armed && rightOpen && showPad;
   const drive = useManualDrive(w.selected, manual, speed, error => {
-    if (!error.includes("Another driver is using")) setArmed(false);
+    // The failed hold is already released. A rejected packet must not
+    // toggle the local lock. Link loss and Stop still disarm independently.
     runtime.setError(error);
-  });
+  }, connection?.linkEpoch);
 
   const control = connection?.hostControl;
-  const hint = !fresh ? "Waiting for live observations"
+  const hint = !fresh ? "Motion paused · Waiting for live observations"
+    : connection?.commandReady === false ? "Reconnecting controls · Motion paused"
     : control?.actions_enabled === false ? "Start the robot to drive"
     : control?.owner && control.owner !== "lan" ? "Another controller is driving"
     : runtime.snapshot?.activeOperation ? "Another operation is running"
@@ -253,7 +253,6 @@ function ConnectedRobotDetails({ w, onPackages }: { w: Workspace; onPackages: ()
     : !armed ? "Select Enable to drive"
     : busy("base") ? "Wheels in use by web"
     : busy("lift") ? "Lift in use by web"
-    : busy(arm) ? "Selected arm in use by web"
     : !baseReady ? "Wheel controls unavailable"
     : "WASD / arrows drive · Z/X rotate · Q/E lift · Release to stop";
   const hold=drive.hold, release=drive.release;
@@ -283,13 +282,13 @@ function ConnectedRobotDetails({ w, onPackages }: { w: Workspace; onPackages: ()
       }}>
       <header className="robot-panel-header panel-heading"><BackButton data-robot-close label="Close robotics" onClick={()=>w.setRightOpen(false)}/><Identity info={info}/></header>
       <div className="robot-panel-body">
-        <div className="robot-link-status"><span><i className={runtime.fresh?"is-live":""}/>{runtime.fresh?"Connected":w.selected?"Waiting for observations":"No robot connected"}</span>{w.selected?<button onClick={w.disconnect}><Unplug size={14}/>Disconnect</button>:<button onClick={()=>{w.setDiscover(true);w.setRightOpen(false);}}>Discover robots<ArrowRight size={14}/></button>}</div>
+        <div className="robot-link-status"><span><i className={runtime.fresh?"is-live":""}/>{runtime.fresh?(connection?.commandReady===false?"Reconnecting controls":"Connected"):w.selected?"Reconnecting…":"No robot connected"}</span>{w.selected?<button onClick={w.disconnect}><Unplug size={14}/>Disconnect</button>:<button onClick={()=>{w.setDiscover(true);w.setRightOpen(false);}}>Discover robots<ArrowRight size={14}/></button>}</div>
         {runtime.error&&<p className="robot-error" role="alert">{runtime.error}</p>}
-        {runtime.unavailable&&<p className="robot-note" role="status">Observation service is unavailable. Last received values are retained; movement is paused.</p>}
+
         <SectionTabs desktop value={section} onChange={next=>{setSection(next);setFeed("all");if(next!=="drive" && next!=="teleoperator")setArmed(false);if(next==="drive")setPreview(true)}}><StudioTabButtons tabs={w.studio}/></SectionTabs>
         {w.studio.active && <StudioTab key={w.studio.active.key} tabs={w.studio} telemetry={connection?.observation?.telemetry}
-          fresh={fresh} lidar={<LidarView value={lidar} fresh={fresh}/>} activity={<ActivityList activity={w.activity}/>}
-          camera={name=><CameraFeed id={w.selected!} name={name} active={fresh && !!cameras.find(c=>c.name===name)?.imageAvailable}/>}/>}
+          fresh={fresh} lidar={<LidarView leftPan={connection?.observation?.state?.["left_shoulder_pan.pos"]} zoom={w.studio.zoom} value={lidar} fresh={fresh}/>} activity={<ActivityList activity={w.activity}/>}
+          camera={name=><CameraFeed key={JSON.stringify([w.selected,name])} id={w.selected!} name={name} active={fresh && !!cameras.find(c=>c.name===name)?.imageAvailable}/>}/>}
         {section==="settings" && <SshSettings key={String(w.selected)+info.ip} robot={w.selected||""} ip={info.ip}/>}
         {(section==="cameras"||section==="images")&&<section>
           <div className="robot-driving-heading">
@@ -302,12 +301,12 @@ function ConnectedRobotDetails({ w, onPackages }: { w: Workspace; onPackages: ()
           <div className="robot-camera-grid">{(section==="cameras" && feed==="all"
             ? [...cameraKeys.map(name => cameras.find(c=>c.name===name) || {name,imageAvailable:false}), ...cameras.filter(c=>!cameraKeys.includes(c.name))]
             : cameras).filter(c=>feed==="all"||feed===c.name).map(c=>
-            <CameraFeed key={section+c.name+photo} id={w.selected!} name={c.name} active={runtime.fresh&&c.imageAvailable} still={section==="images"}/>
+            <CameraFeed key={JSON.stringify([w.selected,section,c.name,photo])} id={w.selected!} name={c.name} active={runtime.fresh&&c.imageAvailable} still={section==="images"}/>
           )}
-            {section==="cameras" && feed==="all" && <LidarView value={lidar} fresh={runtime.fresh}/>}
+            {section==="cameras" && feed==="all" && <LidarView leftPan={connection?.observation?.state?.["left_shoulder_pan.pos"]} zoom={w.studio.zoom} value={lidar} fresh={runtime.fresh}/>}
           </div>
         </section>}
-        {section==="lidar"&&(lidar?<LidarView value={lidar} fresh={runtime.fresh}/>:<p className="robot-note">Waiting for a LiDAR scan.</p>)}
+        {section==="lidar"&&(lidar?<LidarView leftPan={connection?.observation?.state?.["left_shoulder_pan.pos"]} zoom={w.studio.zoom} value={lidar} fresh={runtime.fresh}/>:<p className="robot-note">Waiting for a LiDAR scan.</p>)}
         {(section==="qa"||section==="calibration")&&<Diagnostics key={section} calibration={section==="calibration"} fresh={runtime.fresh} caps={capabilities} cameras={cameras.map(c=>({name:c.name,ok:c.imageAvailable}))} lidar={(lidar as {healthy?:boolean}|undefined)?.healthy}/>}
         {(section==="drive" || section==="teleoperator")&&<section id="robot-drive-panel" aria-label="Full controls">
           <div className="drive-console">
@@ -322,16 +321,30 @@ function ConnectedRobotDetails({ w, onPackages }: { w: Workspace; onPackages: ()
           </div>
           {preview && <div className="robot-camera-grid">
             {[...cameraKeys.map(name=>cameras.find(c=>c.name===name)||{name,imageAvailable:false}),...cameras.filter(c=>!cameraKeys.includes(c.name))].map(c=>
-              <CameraFeed key={c.name} id={w.selected!} name={c.name} active={runtime.fresh&&c.imageAvailable}/>)}
-            <LidarView value={lidar} fresh={runtime.fresh}/>
+              <CameraFeed key={JSON.stringify([w.selected,c.name])} id={w.selected!} name={c.name} active={runtime.fresh&&c.imageAvailable}/>)}
+            <LidarView leftPan={connection?.observation?.state?.["left_shoulder_pan.pos"]} zoom={w.studio.zoom} value={lidar} fresh={runtime.fresh}/>
           </div>}
           </>}
           {showPad && <section className="robot-manual-controls">
-            <DriveToolbar level={level} select={i=>{release();setLevel(i)}} ready={available}
+            <DriveToolbar level={level} select={setLevel} ready={available}
               locked={!armed || !ready} toggle={()=>{release();setArmed(v=>!v)}}/>
             <div className="robot-drive-layout"><div className="robot-direction-pad">{[["turn_left","Rotate left",RotateCcw],["forward","Forward",ArrowUp],["turn_right","Rotate right",RotateCw],["left","Left",ArrowLeft],["backward","Backward",ArrowDown],["right","Right",ArrowRight]].map(([direction,name,Icon])=>{const DirectionIcon=Icon as typeof ArrowUp;return <button key={direction as string} aria-label={`Move ${String(name).toLowerCase()}`} disabled={!manual || !baseReady} {...press(direction as string)}><DirectionIcon size={20}/><span>{name as string}</span></button>;})}</div><div className="robot-lift-pad"><button disabled={!manual || !liftReady} aria-label="Lift up" {...press("up")}><ArrowUp size={18}/>Lift</button><button disabled={!manual || !liftReady} aria-label="Lift down" {...press("down")}><ArrowDown size={18}/>Lower</button></div></div>
-            <p className="drive-hint">{hint}</p>
-            <details className="robot-servo-controls"><summary>Arm joints<ChevronDown size={14}/></summary><select aria-label="Arm side" value={arm} onChange={e=>setArm(e.target.value)}><option value="left">Left arm</option><option value="right">Right arm</option></select>{JOINTS.map(joint=><div className="robot-servo-row" key={joint}><span>{label(joint)}</span><strong>{number(connection?.observation?.state[`${arm}_${joint}.pos`])}</strong><button aria-label={`Decrease ${joint}`} disabled={!manual || busy(arm) || !capabilities?.arms?.[arm]?.ready || capabilities?.joint_units!=="normalized" || connection?.observation?.state[`${arm}_${joint}.pos`]==null} onClick={()=>void runtime.run("step_robot_joint",{side:arm,joint,delta:-1})}><Minus size={15}/></button><button aria-label={`Increase ${joint}`} disabled={!manual || busy(arm) || !capabilities?.arms?.[arm]?.ready || capabilities?.joint_units!=="normalized" || connection?.observation?.state[`${arm}_${joint}.pos`]==null} onClick={()=>void runtime.run("step_robot_joint",{side:arm,joint,delta:1})}><Plus size={15}/></button></div>)}</details>
+            <div className="drive-hint" role="status">{hint}
+            </div>
+            <ArmPanel key={w.selected} streaming={connection?.jointStreaming===true} absolute={connection?.jointTargets===true} readFeedback={readFeedback} fault={connection?.linkEpoch} desktop control={w.studio.armControl} plan={w.studio.armPlan}
+              enabled={manual} positions={connection?.observation?.state} busy={busy}
+              available={side=>!busy(side) && capabilities?.arms?.[side]?.ready===true && capabilities.joint_units==="normalized"}
+              send={async(side,joint,target,direction,signal)=>{
+                if (!w.selected) return false;
+                try {
+                  await robotTool(w.selected,"step_robot_joint",{side,joint,target,jog_direction:direction,link_epoch:connection?.linkEpoch},signal);
+                  return true;
+                } catch(error) {
+                  if(signal?.aborted) return false;
+                  runtime.setError(error instanceof Error ? error.message : String(error));
+                  return false;
+                }
+              }}/>
           </section>}
           </div>
         </section>}
@@ -346,7 +359,7 @@ function ConnectedRobotDetails({ w, onPackages }: { w: Workspace; onPackages: ()
 
       </div>
       <StartActions stopStatus={w.activity.stopStatus} logs={<RobotLogs activity={w.activity} onOpen={drive.release}/>} key={String(w.selected)+info.ip} robot={w.selected || ""} ip={info.ip}
-        fresh={runtime.fresh && runtime.snapshot?.robotId===w.selected} enabled={connection?.hostControl?.actions_enabled}
+        fresh={runtime.fresh && runtime.snapshot?.robotId===w.selected} commandsReady={connection?.commandReady!==false} enabled={connection?.hostControl?.actions_enabled}
         owner={connection?.hostControl?.owner} busy={!!runtime.snapshot?.activeOperation || !!runtime.pending}
         settings={()=>{setArmed(false);setSection("settings")}}
         refresh={runtime.refresh}

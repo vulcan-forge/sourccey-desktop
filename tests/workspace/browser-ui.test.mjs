@@ -22,8 +22,44 @@ const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
 page.setDefaultTimeout(10000);
 const errors = [];
 page.on('pageerror', e => errors.push(e.message));
-await page.addInitScript(({ frame }) => {
+// The SLAM profile maps reported normalized positions to the Mk V joint angles.
+// A standalone Desktop checkout can run the same motor model in normalized units.
+const profilePath=join(process.cwd(),"..","sourccey-slam","profiles","mk-v-parked.json");
+const profile=existsSync(profilePath)?JSON.parse(await readFile(profilePath,"utf8")):{};
+await page.addInitScript(({ frame,profile }) => {
   const state = window.__workspaceTest = { calls: [], updateFailure: 'check', connected: false, installed: false, installAttempts: 0, hasRobot: false, stale: false, active: null, actions: [], events: [], download: {running:false,status:"",downloadedBytes:0,totalBytes:0}, packageModels: [], slamConnected:false, visuals:[] };
+  // A virtual arm with finite acceleration, quantized feedback and observation lag.
+  // Only the mocked IPC adapter below can send to it. There is no robot endpoint.
+  const axes={};
+  const samples=[];
+  const trace=[];
+  for(const side of ["left","right"]) for(const joint of ["shoulder_pan","shoulder_lift","elbow_flex","wrist_flex","wrist_roll","gripper"]) {
+    const name=side+"_"+joint;
+    const position=joint==="gripper"?22:joint!=="shoulder_pan"?0:side==="left"?12.5:-3;
+    axes[name+".pos"]={position,goal:position,speed:0,curve:profile[name]||[1,0]};
+  }
+  const sample=()=>Object.fromEntries(Object.entries(axes).map(([key,a])=>[key,Math.round(a.position*20)/20]));
+  state.sim={on:false,feedback:sample(),trace,axes};
+  setInterval(()=>{
+    if(!state.sim.on)return;
+    for(const a of Object.values(axes)){
+      // Host watchdog replaces Goal_Position with Present_Position on expiry.
+      if(a.deadline && performance.now()>=a.deadline && Math.abs(a.goal-a.position)>.35) {
+        a.goal=a.position;a.deadline=0;state.sim.cutoffs=(state.sim.cutoffs??0)+1;
+      }
+      const diff=a.goal-a.position;
+      const desired=Math.sign(diff)*Math.min(45,Math.sqrt(2*120*Math.abs(diff)));
+      a.speed+=Math.max(-2.4,Math.min(2.4,desired-a.speed));
+      if(Math.abs(diff)<=Math.abs(a.speed*.02)){a.position=a.goal;a.speed=0;}
+      else a.position+=a.speed*.02;
+      a.angle=a.position*a.curve[0]+a.curve[1];
+    }
+    samples.push(sample());
+    if(samples.length>4) {
+      const lagged=samples.shift();
+      state.sim.feedback=state.sim.trackJog?sample():lagged;
+    }
+  },20);
   const connection = () => ({ connected: true, provider: 'codex', model: 'codex-test', connections: [{ provider: 'codex', model: 'codex-test', models: [{ id: 'codex-test', name: 'Test Codex' }] }], tools: [] });
   window.isTauri = true;
   window.__TAURI_EVENT_PLUGIN_INTERNALS__ = {unregisterListener:()=>{}};
@@ -76,16 +112,41 @@ await page.addInitScript(({ frame }) => {
           }
           if (args.action !== 'tool') return { ok: true, data: { bridges: [] } };
           const { name, arguments: input } = args.body;
+          if (name==="connect_robot") { state.stale=false; return {ok:true,data:{}}; }
           if (name==="drive_robot" && state.delayDrive) {
             state.delayDrive=false;
             await new Promise(resolve=>{state.failReleased=resolve;});
             return {ok:false,data:{error:"Outdated control request ignored."}};
           }
+          if(state.sim.on && name==="step_robot_joint") {
+            const key=input.side+"_"+input.joint+".pos";
+            const motor=axes[key], at=performance.now();
+            const position=Math.round(motor.position*20)/20;
+            if(state.sim.legacy && input.target!==undefined) throw Error("Unexpected absolute waypoint");
+            const goal=input.target??(position+input.delta);
+            trace.push({key,at,position,goal});
+            if((input.jog_direction && Math.abs(goal-position)>20.001) || goal>100 || goal<(key.includes("gripper")?0:-100))
+              throw Error("Unsafe step");
+            if (input.jog_direction && state.sim.trackJog) {
+              motor.position=goal;motor.speed=0;
+            }
+            if(!state.sim.blocked) {
+              motor.goal=goal;
+              motor.deadline=input.jog_direction?0:at+300;
+            }
+            return {ok:true,data:{target:goal}};
+          }
+          // Real position changes arrive after the IPC acknowledgement.
+          if(name==="step_robot_joint" && state.follow && input.side==="left")
+            setTimeout(()=>{state.pan=input.target??((state.pan??12.5)+input.delta);},120);
           if (name === 'get_robot_actions') return {ok:true,data:{actions:state.actions.slice().reverse()}};
           if (name === 'get_robot_events') return {ok:true,data:{events:state.events.slice().reverse()}};
+          if (state.delayJointRead && (name==='get_robot_observations'||name==='get_robot_capabilities'))
+            await new Promise(resolve=>setTimeout(resolve,900));
           if (name === 'get_robot_capabilities' || name === 'get_robot_observations') return { ok:true, data: { robotId:'lan-test', lerobotInstalled:state.installed, executionTransport:true, activeOperation:state.active, actions:state.actions, events:state.events, connection: {
-            ipAddress:'192.168.1.20', status:state.stale?'stale':'connected', commandsEnabled:!state.stale&&!state.standby, hostControl:{log:state.log || [{at:1733200000000,event:"relay.connected"}],actions_enabled:!state.standby,owner:state.standby?null:"lan"}, commandPort:5555, observationPort:5556, protocolVersion:1, observationsReceived:144, observationAgeSeconds:state.stale?4:0.03,
-            observation:{state:{'left_shoulder_pan.pos':12.5,'left_gripper.pos':22,'right_shoulder_pan.pos':-3,'z.pos':20,'x.vel':0,'y.vel':0,'theta.vel':0},cameras:[{name:'front_left',imageAvailable:true,jpegBytes:200}],telemetry:{motors:{left_gripper:{age_s:.15,connected:true},right_gripper:{age_s:.3,connected:false}},capabilities:{base_ready:true,lift_ready:true,joint_units:"normalized",arms:{left:{ready:true},right:{ready:true}}},battery:{state_of_charge:75,voltage:12.6},imu:{temperature_c:24},lidar:{healthy:true,scan:{points:[[90,2,100],[180,1,90]]}}},packetBytes:2048}
+            ipAddress:'192.168.1.20', jointStreaming:true, jointTargets:!state.sim.legacy,linkEpoch:state.epoch||'first', commandReady:!state.commandsDown, observationsFresh:!state.stale,
+            status:state.stale||state.commandsDown?'stale':'connected', commandsEnabled:!state.commandsDown&&!state.stale&&!state.standby, hostControl:{log:state.log || [{at:1733200000000,event:"relay.connected"}],actions_enabled:!state.standby,owner:state.standby?null:"lan"}, commandPort:5555, observationPort:5556, protocolVersion:1, observationsReceived:144, observationAgeSeconds:state.stale?4:0.03,
+            observation:{state:state.sim.on?state.sim.feedback:{'left_shoulder_pan.pos':state.pan??12.5,'left_gripper.pos':22,'right_shoulder_pan.pos':-3,'z.pos':20,'x.vel':0,'y.vel':0,'theta.vel':0},cameras:[{name:'front_left',imageAvailable:true,jpegBytes:200}],telemetry:{motors:{left_gripper:{age_s:.15,connected:true},right_gripper:{age_s:.3,connected:false}},capabilities:{base_ready:true,lift_ready:true,joint_units:"normalized",arms:{left:{ready:true},right:{ready:true}}},battery:{state_of_charge:75,voltage:12.6},imu:{temperature_c:24},lidar:{healthy:true,scan:{points:[[90,2,100],[180,1,90],[270,0.35,90],[181,0.15,70],[342,0.32,70],[96.681,0.029,12],[97.367,0.028,14],[98.054,0.028,16],[98.74,0.028,17],[99.42,0.028,20],[100.135,0.028,21],[100.851,0.028,24],[101.566,0.028,26],[102.282,0.027,27],[102.997,0.027,29],[103.713,0.026,31],[104.428,0.026,31],[105.144,0.026,31],[105.859,0.026,31],[106.575,0.027,31],[107.29,0.027,31],[108,0.028,30],[108.713,0.028,29],[109.425,0.028,27],[110.138,0.029,26],[110.851,0.029,24],[111.564,0.029,22],[112.276,0.029,21],[112.989,0.029,18],[113.702,0.029,17],[114.415,0.029,16],[115.127,0.03,15],[115.84,0.03,13],[116.56,0.032,12],[117.275,0.033,11],[117.991,0.035,10],[189.032,0.248,34],[189.741,0.246,108],[190.45,0.243,166],[191.2,0.24,169],[191.903,0.239,168],[192.605,0.239,166],[193.308,0.239,161],[194.011,0.241,145],[194.714,0.244,96],[195.416,0.247,86],[196.119,0.25,133],[196.822,0.262,139],[337.571,0.226,67],[338.28,0.225,107],[338.99,0.224,97],[339.706,0.221,82],[340.423,0.217,77],[341.139,0.215,70],[341.855,0.214,68],[342.572,0.216,56],[343.288,0.218,46],[344.005,0.221,49],[344.721,0.224,48],[345.437,0.228,52],[346.154,0.231,60]]}}},packetBytes:2048}
           } } };
           if (name === 'get_harness_context') return {ok:true,data:{slamAssociation:state.harnessSourceMismatch ? {status:'not_verified',reason:'SLAM is receiving a different robot.'} : {status:'verified',method:'adapter_address',reason:'Synthetic matching live robot source.'}}};
           if (name === 'get_harness_visuals') {
@@ -159,6 +220,7 @@ await page.addInitScript(({ frame }) => {
     send(raw) {
       const data = JSON.parse(raw);
       const robot={id:'lan-test',name:'Sourccey',model:'Mobile manipulator',battery:75,latency:12,temperature:24,signal:90,readOnly:false,bridgeId:'desktop-lan',ipAddress:'192.168.1.20',commandPort:5555,observationPort:5556};
+      if (data.type === 'discover') state.dropDiscovery=()=>{ this.close(); this.onclose?.(); };
       if (data.type === 'discover') setTimeout(() => this.onmessage?.({ data: JSON.stringify({ type: 'discovered', robots: state.hasRobot?[robot]:[] }) }), 0);
       if (data.type === 'connect' && state.rejectOnce) {
         state.rejectOnce = false;
@@ -171,10 +233,11 @@ await page.addInitScript(({ frame }) => {
     close() { this.readyState = 3; clearInterval(this.timer); }
   }
   window.WebSocket = MockSocket;
-}, {frame:(await readFile(new URL("./fixtures/camera.jpg",import.meta.url))).toString("base64")});
+}, {profile,frame:(await readFile(new URL("./fixtures/camera.jpg",import.meta.url))).toString("base64")});
 try {
   await page.goto(`http://127.0.0.1:${server.address().port}/`);
   await page.getByRole('button', { name: 'Discover robots', exact: true }).waitFor();
+  assert.match(await page.getByRole('button',{name:'Discover robots',exact:true}).evaluate(el=>getComputedStyle(el).backgroundImage),/linear-gradient/);
   assert.equal(await page.getByRole('textbox', { name: 'Message your robot' }).count(), 0);
   await page.waitForFunction(()=>document.querySelectorAll('#workspace-navigation').length===1);
   assert.equal(await page.locator('#workspace-navigation').isVisible(), false);
@@ -343,6 +406,16 @@ try {
   assert(await forwardButton.isEnabled(),"chat focus releases motion without turning controls off");
   await forwardButton.click();
   await page.evaluate(()=>{window.__workspaceTest.delayDrive=true;});
+  const beforeStall = (await manualCalls()).length;
+  await page.keyboard.down("w");
+  await page.waitForFunction(()=>window.__workspaceTest.failReleased);
+  await page.waitForTimeout(550);
+  await page.evaluate(()=>{window.__workspaceTest.failReleased();window.__workspaceTest.failReleased=null;});
+  await page.waitForTimeout(320);
+  assert.deepEqual((await manualCalls()).slice(beforeStall),["forward","release"]);
+  await page.keyboard.up("w");
+  assert(await forwardButton.isEnabled());
+  await page.evaluate(()=>{window.__workspaceTest.delayDrive=true;});
   await page.keyboard.press("w");
   await page.waitForFunction(()=>window.__workspaceTest.failReleased);
   await page.keyboard.down("s");
@@ -353,6 +426,14 @@ try {
   assert(await forwardButton.isEnabled(),"a released command cannot disable current controls");
   console.log("PASS keyboard after Start, shortcuts, overlapping holds, chat focus and delayed errors");
   await forwardButton.click();
+  await page.keyboard.down("w");
+  const changeStart=(await manualCalls()).length;
+  await robot.getByRole("button",{name:"Fast",exact:true}).click();
+  await page.waitForFunction(()=>window.__workspaceTest.calls.some(c=>c.args?.body?.name==="drive_robot" && c.args.body.arguments.speed===1 && c.args.body.arguments.direction==="forward"));
+  assert(!(await manualCalls()).slice(changeStart).includes("release"));
+  await page.keyboard.up("w");
+  assert(await forwardButton.isEnabled());
+  assert.equal((await manualCalls()).at(-1),"release");
   await page.waitForFunction(()=>window.__workspaceTest.calls.some(c=>c.args?.body?.name==='drive_robot' && c.args.body.arguments.speed===0.9));
   for(const [name,speed] of [["Slow",0.8],["Medium",0.9],["Fast",1]]) {
     await robot.getByRole('button',{name,exact:true}).click();
@@ -371,9 +452,174 @@ try {
   assert.equal(await robot.getByRole('tab',{name:'LeRobot',exact:true}).count(),0);
   assert.equal(await robot.locator('.station-nav button').count(),3);
   await robot.getByRole('button',{name:'Lift up',exact:true}).click();
+  await robot.getByText('LiDAR · 35 cm',{exact:true}).waitFor();
+  await robot.getByRole('button',{name:'Expand LiDAR'}).click();
+  await page.getByRole('dialog',{name:'LiDAR detail'}).getByRole('button',{name:'1 m',exact:true}).click();
+  const scan=page.getByRole('dialog',{name:'LiDAR detail'});
+  const orange=scan.locator('circle[fill="#ffac65"]');
+  assert.equal(await orange.count(),3,"preserve real obstacles in front and on both sides");
+  await scan.getByRole('button',{name:'Raw scan'}).click();
+  assert.equal(await orange.count(),59);
+  await scan.getByRole('button',{name:'Raw scan'}).click();
+  await page.getByRole('button',{name:'Close LiDAR'}).click();
+  await robot.getByLabel('LiDAR observation').getByRole('img',{name:/1 metre radius/}).waitFor();
   await robot.locator('.robot-servo-controls > summary').click();
-  await robot.getByRole('button',{name:'Increase shoulder_pan',exact:true}).click();
-  await page.waitForFunction(()=>window.__workspaceTest.calls.some(c=>c.args?.body?.name==='step_robot_joint'));
+  await robot.getByLabel('Joint step',{exact:true}).fill('101');
+  assert(await robot.getByLabel('Increase left shoulder_pan').isDisabled());
+  await robot.getByRole('button',{name:'10',exact:true}).click();
+  for (const side of ['left','right']) {
+    if (side==='right') await page.waitForTimeout(200);
+    if (side==='right') await robot.getByLabel('Joint step',{exact:true}).fill('0.25');
+    await robot.getByRole('button',{name:'Increase '+side+' shoulder_pan',exact:true}).click();
+    await page.waitForFunction(side=>window.__workspaceTest.calls.some(c=>c.args?.body?.name==='step_robot_joint' && c.args.body.arguments.side===side && c.args.body.arguments.target===(side==="left"?22.5:-2.75)),side);
+    await robot.getByText(new RegExp(side+" shoulder pan · No movement confirmed")).first().waitFor();
+    assert.equal(await robot.getByLabel(side+" target position").inputValue(),side==="left"?"22.5":"-2.75");
+  }
+  await robot.getByText(/right shoulder pan · No movement confirmed/).waitFor();
+  await page.evaluate(()=>{window.__workspaceTest.follow=true;});
+  const goal=robot.getByLabel("left target position");
+  const go=robot.getByLabel("Go to left shoulder_pan");
+  await goal.fill("101");
+  assert(await go.isDisabled());
+  await goal.fill("60");
+  await robot.locator(".arm-pair").evaluate(e=>e.scrollIntoView({block:"center"}));
+  await robot.locator(".arm-pair").screenshot({path:join(tmpdir(),"studio-arm-targets.png")});
+  await goal.fill("16.5");
+  await go.click();
+  await page.waitForFunction(()=>Math.abs(window.__workspaceTest.pan-16.5)<.01);
+  await go.waitFor();
+  await robot.getByLabel("Joint step",{exact:true}).fill("10");
+  const jog=robot.getByLabel("Increase left shoulder_pan");
+  await jog.hover();
+  await page.mouse.down();
+  await page.waitForFunction(()=>window.__workspaceTest.pan>18);
+  await page.mouse.up();
+  await page.waitForTimeout(160);
+  const stoppedAt=await page.evaluate(()=>window.__workspaceTest.pan);
+  await page.waitForTimeout(450);
+  assert.equal(await page.evaluate(()=>window.__workspaceTest.pan),stoppedAt);
+  const minus=robot.getByLabel("Decrease left shoulder_pan");
+  await minus.hover();
+  await page.mouse.down();
+  await page.waitForFunction(n=>window.__workspaceTest.pan<n-1,stoppedAt)
+    .catch(async error=>{
+      console.error("Reverse jog",await page.evaluate(()=>[window.__workspaceTest.pan,
+        document.querySelector(".joint-feedback")?.textContent,
+        window.__workspaceTest.calls.filter(c=>c.args?.body?.name==="step_robot_joint").slice(-5).map(c=>c.args.body.arguments)]));
+      throw error;
+    });
+  await page.evaluate(()=>{window.__workspaceTest.stale=true;});
+  await page.waitForFunction(()=>document.querySelector('[aria-label="Decrease left shoulder_pan"]').disabled);
+  const stepCount=()=>page.evaluate(()=>window.__workspaceTest.calls.filter(c=>c.args?.body?.name==="step_robot_joint").length);
+  const atLoss=await stepCount();
+  const savedGoal=await goal.inputValue();
+  await page.evaluate(()=>Object.assign(window.__workspaceTest,{epoch:"after-arm-gap",stale:false}));
+  await page.waitForFunction(()=>!document.querySelector('[aria-label="Decrease left shoulder_pan"]').disabled);
+  await page.mouse.up();
+  await page.waitForTimeout(450);
+  assert.equal(await stepCount(),atLoss,"a lost hold cannot restart or send a click after recovery");
+  assert.equal(await goal.inputValue(),savedGoal);
+  assert(await goal.isVisible());
+  await minus.focus();
+  await page.keyboard.down("Space");
+  await page.waitForFunction(n=>window.__workspaceTest.calls.filter(c=>c.args?.body?.name==="step_robot_joint").length>=n+2,atLoss);
+  await page.keyboard.up("Space");
+  const released=await stepCount();
+  await page.waitForTimeout(500);
+  assert.equal(await stepCount(),released,"keyboard release ends repeating joint commands");
+  await page.evaluate(()=>{window.__workspaceTest.follow=false;window.__workspaceTest.pan=12.5;});
+  await page.evaluate(()=>{window.__workspaceTest.sim.on=true;});
+  await page.waitForTimeout(1100);
+  const simTrace=()=>page.evaluate(()=>window.__workspaceTest.sim.trace);
+  const reach=async goalValue=>{
+    await page.waitForFunction(v=>Math.abs(window.__workspaceTest.sim.feedback["left_shoulder_pan.pos"]-v)<=.06,goalValue);
+    await go.waitFor();
+  };
+  await robot.getByLabel("Joint step",{exact:true}).fill("1");
+  await goal.fill("15");
+  const plusTarget=robot.getByRole("button",{name:"Increase left target",exact:true});
+  const minusTarget=robot.getByRole("button",{name:"Decrease left target",exact:true});
+  await plusTarget.hover();await page.mouse.down();await page.waitForTimeout(630);await page.mouse.up();
+  const edited=Number(await goal.inputValue());
+  assert(edited>=18);
+  await minusTarget.focus();await page.keyboard.down("Space");await page.waitForTimeout(545);await page.keyboard.up("Space");
+  assert(Number(await goal.inputValue())<=edited-2);
+  assert.equal((await simTrace()).length,0,"editing a target must never start a motor");
+  for (const destination of [-25,100,-100,14.5]) {
+    const start=(await simTrace()).length;
+    await goal.fill(String(destination));
+    if (destination>0) await goal.press("Enter"); else await go.click();
+    await reach(destination);
+    const sent=(await simTrace()).slice(start);
+    assert(sent.length>1 && sent.every(p=>p.goal===destination),"renew only the original endpoint");
+    assert.equal(await page.evaluate(()=>window.__workspaceTest.sim.cutoffs??0),0);
+  }
+  // Separate commanded velocity from mechanical top speed: immediate
+  // simulated servo, asynchronous encoder and native IPC polling.
+  await page.evaluate(()=>{window.__workspaceTest.sim.trackJog=true;});
+  for(const speed of [1,10,100]){
+    await robot.getByRole("button",{name:String(speed),exact:true}).click();
+    const beforeHold=(await simTrace()).length;
+    await minus.hover();await page.mouse.down();
+    await page.waitForFunction(n=>{
+      const t=window.__workspaceTest.sim.trace;
+      return t.length>n && t.at(-1).at-t[n].at>=760;
+    },beforeHold);
+    await page.mouse.up();
+    const held=(await simTrace()).slice(beforeHold);
+    const rate=(held[0].goal-held.at(-1).goal)*1000/(held.at(-1).at-held[0].at);
+    console.log("Jog preset",speed,"commanded units/s",rate.toFixed(2));
+    assert(Math.abs(rate-speed)<speed*.08,"each preset must produce the selected commanded velocity");
+    assert(held.every((p,i)=>p.goal<p.position+.05 && p.position-p.goal<=20.001 &&
+      (!i || (p.goal<held[i-1].goal && held[i-1].goal-p.goal<=7.501))));
+    await page.waitForTimeout(400);
+    assert.equal((await simTrace()).length,held.length+beforeHold,"release must stop jogging");
+  }
+  await page.evaluate(()=>{window.__workspaceTest.sim.trackJog=false;});
+  const rightGoal=robot.getByLabel("right target position");
+  await rightGoal.fill("0"); await rightGoal.press("Enter");
+  await page.waitForFunction(()=>Math.abs(window.__workspaceTest.sim.feedback["right_shoulder_pan.pos"])<=.051);
+  await robot.getByLabel("Go to right shoulder_pan").waitFor();
+  // Never silently downgrade a target to deltas on an older bridge.
+  await page.evaluate(()=>{window.__workspaceTest.sim.legacy=true;});
+  await page.waitForTimeout(1300);
+  const oldCount=(await simTrace()).length;
+  await goal.fill("17.5");await go.click();
+  await robot.getByText("Restart Desktop to enable joint targets").waitFor();
+  assert.equal((await simTrace()).length,oldCount);
+  await page.evaluate(()=>{window.__workspaceTest.sim.legacy=false;});
+  await page.waitForTimeout(1300);
+  const beforeStop=(await simTrace()).length;
+  await goal.fill("75");await go.click();
+  await page.waitForFunction(n=>window.__workspaceTest.sim.trace.length>=n+2,beforeStop);
+  await page.keyboard.press("Escape");
+  const afterStop=(await simTrace()).length;
+  await page.waitForTimeout(650);
+  assert.equal((await simTrace()).length,afterStop,"Escape cancels absolute target renewal");
+  await page.evaluate(()=>{window.__workspaceTest.delayJointRead=true;});
+  await goal.fill("65");await goal.press("Enter");
+  await robot.getByText("Position unavailable · Try again").waitFor({timeout:2000});
+  await page.evaluate(()=>{window.__workspaceTest.delayJointRead=false;});
+  await page.waitForTimeout(550);
+  assert.equal((await simTrace()).length,afterStop,"a late initial read cannot resurrect a target");
+  assert(await goal.isEnabled(),"a delayed read must release the target editor");
+  const beforeStallCount=(await simTrace()).length;
+  await page.evaluate(()=>{window.__workspaceTest.sim.blocked=true;});
+  await goal.fill("80");
+  await go.click();
+  await robot.getByText(/left shoulder pan · No movement confirmed/).first().waitFor();
+  await page.waitForTimeout(350);
+  const stalled=(await simTrace()).slice(beforeStallCount);
+  assert(stalled.length>1 && stalled.length<=8 && stalled.every(p=>p.goal===80),
+    "stalled motion must send only the requested endpoint, for a bounded window");
+  await page.waitForTimeout(400);
+  assert.equal((await simTrace()).length,beforeStallCount+stalled.length);
+  const angles=await page.evaluate(()=>Object.values(window.__workspaceTest.sim.axes).map(a=>a.angle));
+  assert.equal(angles.length,12);
+  assert(angles.every(Number.isFinite));
+  console.log("PASS virtual 12-joint arm, target adjustment, Go, Enter, full travel with watchdog, 100-unit step, legacy protection and stall cutoff");
+  await page.evaluate(()=>{window.__workspaceTest.sim.on=false;});
+  console.log("PASS clockwise LiDAR, absolute joint target, held jog and release");
   assert.equal(await page.evaluate(()=>window.__workspaceTest.calls.some(c=>c.command==='install_package')),false,'Built-in driving never requests LeRobot installation');
   await setting("Camera teleoperator");
 
@@ -420,7 +666,7 @@ try {
   await robot.getByText('12.50',{exact:true}).waitFor();
   await robot.getByRole('tab',{name:'Actions',exact:true}).click();
   await robot.getByText('Drive robot',{exact:true}).first().waitFor();
-  await robot.getByText('Step robot joint',{exact:true}).waitFor();
+  await robot.getByText('Step robot joint',{exact:true}).nth(1).waitFor();
   assert.equal(await callsFor("get_robot_actions"),1);
   await page.waitForTimeout(1700);
   assert.equal(await callsFor("get_robot_actions"),1);
@@ -441,6 +687,23 @@ try {
   assert.equal(await robot.isVisible(),true);
   await page.waitForFunction(()=>{const image=document.querySelector('img[alt="Front left robot camera"]');return image?.complete&&image.naturalWidth>0;});
   await page.screenshot({path:join(tmpdir(), 'sourccey-robot-panel.png')});
+  const connects = await callsFor("connect_robot");
+  const camera = robot.locator('.robot-camera-tile img').first();
+  await camera.waitFor();
+  await page.evaluate(()=>{window.__workspaceTest.commandsDown=true;});
+  await robot.locator(".drive-hint").filter({hasText:"Reconnecting controls"}).waitFor();
+  assert(await robot.getByLabel('Move forward',{exact:true}).isDisabled());
+  const frames = await callsFor("get_robot_camera");
+  await page.waitForFunction(n=>window.__workspaceTest.calls.filter(c=>c.args?.body?.name==="get_robot_camera").length>n,frames);
+  await page.evaluate(()=>{window.__workspaceTest.stale=true;});
+  await robot.getByText('Last frame · stale',{exact:true}).first().waitFor();
+  assert(await camera.isVisible());
+  await page.evaluate(()=>window.__workspaceTest.dropDiscovery());
+  await page.waitForTimeout(1800);
+  assert.equal(await callsFor("connect_robot"),connects);
+  await page.evaluate(()=>Object.assign(window.__workspaceTest,{stale:false,commandsDown:false,epoch:'second'}));
+  assert(await robot.isVisible());
+  await page.waitForFunction(()=>!document.querySelector('[aria-label="Move forward"]').disabled);
   await page.evaluate(()=>{window.__workspaceTest.stale=true;});
   await page.waitForFunction(()=>document.querySelector('[aria-label="Move forward"]').disabled);
   await robot.locator(".drive-hint").filter({hasText:"Waiting for live observations"}).waitFor();
@@ -669,4 +932,9 @@ try {
   await page.setViewportSize({ width: 840, height: 650 });
   assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
   console.log('PASS compact desktop layout');
+  await page.addInitScript(()=>document.addEventListener("DOMContentLoaded",()=>{window.__workspaceTest.hasRobot=true;}));
+  await page.reload();
+  await page.getByRole("button",{name:/Show robot details|Hide robot details/}).waitFor();
+  assert.equal((await manualCalls()).length,0);
+  console.log("PASS same-tab rediscovery without motion");
 } catch(error) { console.error('Browser errors:',errors,await page.evaluate(()=>({calls:window.__workspaceTest.calls.filter(c=>c.args.area==='camera').map(c=>c.args.action).slice(-10),error:document.querySelector('.camera-operator [role=alert]')?.textContent,focus:document.hasFocus(),cam:window.__workspaceTest.camera}))); await page.screenshot({path:join(tmpdir(), 'sourccey-robot-test-failure.png')}); throw error; } finally { await browser.close(); await new Promise(resolve => server.close(resolve)); }

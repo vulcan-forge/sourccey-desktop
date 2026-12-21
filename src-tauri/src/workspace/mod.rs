@@ -81,9 +81,14 @@ async fn send(socket: &mut WebSocket, value: Value) -> bool {
 }
 async fn session(socket: WebSocket, token: String) {
     let mut connected = HashSet::<String>::new();
+    let native = registry::native_owner(&token);
     session_loop(socket, token.clone(), &mut connected).await;
     for id in connected {
-        let _ = registry::browser_tool(&token, "disconnect_robot", &json!({"robot_id":id})).await;
+        if native {
+            execution::detach_workspace(&id).await;
+        } else {
+            let _ = registry::browser_tool(&token, "disconnect_robot", &json!({"robot_id":id})).await;
+        }
     }
 }
 fn unique_robot<'a>(list: &'a Value, id: &str) -> Option<&'a Value> {

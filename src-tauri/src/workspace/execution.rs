@@ -28,10 +28,15 @@ struct History {
     active: Option<String>,
     connected: bool,
     ip: Option<String>,
+    endpoint: Option<Value>,
+    last_link_event: Option<Value>,
+    next_restore: Option<std::time::Instant>,
     status: Option<String>,
     key_generation: u64,
 }
 static HISTORY: OnceLock<Mutex<HashMap<String, History>>> = OnceLock::new();
+// Only session lifecycle changes share this lock. Never block a stop on a handshake.
+static LIFECYCLE: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 static OPERATION: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 static PACKAGE_MAINTENANCE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 pub struct PackageMaintenance;
@@ -61,6 +66,44 @@ pub(super) fn app() -> Result<AppHandle, String> {
         .ok_or("Desktop robot execution is unavailable".into())
 }
 
+// The discovery socket is not the lifetime of a native LAN connection.
+// Release local work on detach, retaining only the verified endpoint and sensors.
+pub(super) async fn detach_workspace(id: &str) {
+    let ip = history().get(id).filter(|h| h.connected).and_then(|h| h.ip.clone());
+    let (Some(ip), Ok(handle)) = (ip, app()) else { return };
+    let result = super::robot_io::request(&handle, "suspend", json!({"ipAddress":ip})).await;
+    super::camera_teleop::stop(id, "Workspace detached.").await;
+    let stopped = stop_lerobot(&handle, id).await;
+    record(id, "workspace_link", "detached",
+        json!({"releaseError":result.err(),"operationError":stopped.err()}), false);
+}
+
+pub(super) fn connected_endpoints() -> HashMap<String, Value> {
+    history().iter().filter(|(_, h)| h.connected)
+        .filter_map(|(id, h)| Some((id.clone(), h.endpoint.clone()?))).collect()
+}
+
+fn missing_endpoint(entry: &mut History, ip: Option<&str>) -> Option<Value> {
+    if !entry.connected || entry.ip.as_deref() != ip
+        || entry.next_restore.is_some_and(|at| at > std::time::Instant::now()) {
+        return None;
+    }
+    let endpoint = entry.endpoint.clone()?;
+    entry.next_restore = Some(std::time::Instant::now() + std::time::Duration::from_secs(3));
+    Some(endpoint)
+}
+
+async fn recover_missing_worker(handle: &AppHandle, id: &str, ip: Option<&str>) {
+    let Ok(_guard) = LIFECYCLE.try_lock() else { return };
+    // A stale monitor snapshot must never undo an explicit Disconnect.
+    let endpoint = history().get_mut(id).and_then(|entry| missing_endpoint(entry, ip));
+    if let Some(endpoint) = endpoint {
+        let result = super::robot_io::request(handle, "restore", endpoint).await;
+        record(id, "robot_transport", if result.is_ok() { "restoring" } else { "failed" },
+               json!({"error":result.err()}), false);
+    }
+}
+
 pub fn initialize(handle: AppHandle) {
     if APP.set(handle.clone()).is_err() {
         return;
@@ -68,6 +111,7 @@ pub fn initialize(handle: AppHandle) {
     let monitor = handle.clone();
     tauri::async_runtime::spawn(async move {
         let mut timer = tokio::time::interval(std::time::Duration::from_millis(500));
+        timer.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
         loop {
             timer.tick().await;
             super::camera_teleop::watchdog().await;
@@ -90,36 +134,32 @@ pub fn initialize(handle: AppHandle) {
                 if let Some(connection) = connection {
                     super::registry::update_native_observation(&id, connection);
                 }
-                let state = if connection.is_some_and(|c| {
-                    c["observationAgeSeconds"]
-                        .as_f64()
-                        .is_some_and(|age| age > 1.0)
-                }) {
-                    "stale"
-                } else {
-                    connection
-                        .and_then(|c| c["status"].as_str())
-                        .unwrap_or("disconnected")
+                let state = if data.is_err() { "transport_error" } else {
+                    connection.and_then(|c| c["status"].as_str()).unwrap_or("disconnected")
                 };
+                let event = connection.and_then(|c| c.get("lastLinkEvent")).cloned();
                 let changed = {
                     let mut h = history();
                     let entry = h.entry(id.clone()).or_default();
-                    let changed = entry.status.as_deref() != Some(state);
+                    let changed = entry.status.as_deref() != Some(state) || entry.last_link_event != event;
                     entry.status = Some(state.into());
+                    entry.last_link_event = event.clone();
                     changed
                 };
                 if changed {
-                    record(
-                        &id,
-                        "observation_link",
-                        state,
-                        json!({"status":state}),
-                        false,
-                    );
+                    record(&id, "observation_link", state, json!({
+                        "event":event, "workerError":data.as_ref().err(),
+                        "commandReady":connection.map(|c| &c["commandReady"]),
+                        "observationReady":connection.map(|c| &c["observationReady"]),
+                        "ageSeconds":connection.map(|c| &c["observationAgeSeconds"]),
+                        "lastInterruption":connection.map(|c| &c["lastInterruption"]),
+                        "invalidPackets":connection.map(|c| &c["invalidPackets"]),
+                        "lastObservationError":connection.map(|c| &c["lastObservationError"])
+                    }), false);
                 }
                 if active.is_some()
                     && connection.is_none_or(|c| {
-                        c["observationAgeSeconds"]
+                        c["commandReady"] == false || c["observationAgeSeconds"]
                             .as_f64()
                             .is_none_or(|age| age > 2.0)
                     })
@@ -136,6 +176,10 @@ pub fn initialize(handle: AppHandle) {
                         json!({"message":result.err().unwrap_or_else(||"Local process stopped after observation loss".into())}),
                         false,
                     );
+                }
+                // A living worker owns all socket retries, even while stale.
+                if connection.is_none() && data.is_ok() {
+                    recover_missing_worker(&monitor, &id, ip.as_deref()).await;
                 }
             }
         }
@@ -280,9 +324,9 @@ pub fn tools(lerobot: bool) -> Vec<Value> {
         schema("get_robot_actions","Read bounded action history including failed and successful requests.",json!({"limit":{"type":"integer","minimum":1,"maximum":50}}),&[]),
         schema("get_robot_events","Read connection, action, error and LeRobot process events.",json!({"limit":{"type":"integer","minimum":1,"maximum":50}}),&[]),
         schema("get_robot_camera","Read a fresh advertised camera JPEG frame. Returns image data and capture time.",json!({"camera":{"type":"string","maxLength":80}}),&["camera"]),
-        schema("drive_robot","Send a bounded base or lift movement; requires fresh observations and advertised hardware support. Sent is not proof of movement.",json!({"direction":{"type":"string","enum":["forward","backward","left","right","turn_left","turn_right","up","down"]},"speed":{"type":"number","minimum":0.05,"maximum":1},"duration_ms":{"type":"integer","minimum":100,"maximum":1000},"controller_id":{"type":"string","maxLength":100},"sequence":{"type":"integer","minimum":0,"maximum":9007199254740991u64}}),&["direction"]),
+        schema("drive_robot","Send a bounded base or lift movement; requires fresh observations and advertised hardware support. Sent is not proof of movement.",json!({"link_epoch":{"type":"string","maxLength":64},"direction":{"type":"string","enum":["forward","backward","left","right","turn_left","turn_right","up","down"]},"speed":{"type":"number","minimum":0.05,"maximum":1},"duration_ms":{"type":"integer","minimum":100,"maximum":1000},"controller_id":{"type":"string","maxLength":100},"sequence":{"type":"integer","minimum":0,"maximum":9007199254740991u64}}),&["direction"]),
         schema("release_robot","Release a manual controller without disarming robot actions. Controller and sequence fence delayed input.",json!({"controller_id":{"type":"string","maxLength":100},"sequence":{"type":"integer","minimum":0,"maximum":9007199254740991u64}}),&["controller_id","sequence"]),
-        schema("step_robot_joint","Step a calibrated arm joint by at most five normalized units, using fresh reported position.",json!({"side":{"type":"string","enum":["left","right"]},"joint":{"type":"string","enum":["shoulder_pan","shoulder_lift","elbow_flex","wrist_flex","wrist_roll","gripper"]},"delta":{"type":"number","minimum":-5,"maximum":5}}),&["side","joint","delta"]),
+        schema("step_robot_joint","Send one calibrated joint target (-100..100, gripper 0..100) or one relative delta (up to ten units). Use exactly one. jog_direction is only for a bounded held jog.",json!({"link_epoch":{"type":"string","maxLength":64},"side":{"type":"string","enum":["left","right"]},"joint":{"type":"string","enum":["shoulder_pan","shoulder_lift","elbow_flex","wrist_flex","wrist_roll","gripper"]},"delta":{"type":"number","minimum":-10,"maximum":10},"waypoint":{"type":"number","minimum":-100,"maximum":100},"target":{"type":"number","minimum":-100,"maximum":100},"jog_direction":{"type":"number","enum":[-1,1]}}),&["side","joint"]),
         schema("stop_robot","Stop local teleop, replay or policy processes and send stop_motion to the host. Inspect reported state to confirm physical stopping.",json!({}),&[]),
     ];
     if lerobot {
@@ -303,8 +347,16 @@ fn validate(name: &str, args: &Value) -> Result<(), String> {
         .find(|t| t["name"] == name)
         .ok_or("Unknown robot tool")?;
     validate_schema(&definition["inputSchema"],args)?;
-    if name == "step_robot_joint" && args["delta"].as_f64() == Some(0.0) {
-        return Err("Joint delta must be nonzero".into());
+    if name == "step_robot_joint" {
+        let absolute = args.get("target").is_some();
+        if absolute == args.get("delta").is_some()
+            || args["delta"].as_f64() == Some(0.0)
+            || (absolute && args.get("waypoint").is_some())
+            || (!absolute && args.get("jog_direction").is_some())
+            || (args["joint"] == "gripper" && args["target"].as_f64().is_some_and(|t| t < 0.0))
+        {
+            return Err("Choose one valid joint target or nonzero delta".into());
+        }
     }
     if name == "set_lerobot_teleop_keys"
         && args["keys"]
@@ -398,7 +450,7 @@ pub(super) async fn camera_guard(id:&str) -> Result<tokio::sync::MutexGuard<'sta
 }
 pub(super) async fn live(robot: &Value) -> Result<Value, String> {
     let (id, ip) = target(robot)?;
-    if !history().get(id).is_some_and(|h| h.connected) {
+    if !history().get(id).is_some_and(|h| h.connected && h.ip.as_deref() == Some(ip)) {
         return Err("Connect this robot first".into());
     }
     let data = super::robot_io::request(&app()?, "status", json!({})).await?;
@@ -506,12 +558,17 @@ async fn execute_inner(robot: &Value, name: &str, args: &Value) -> Result<Value,
         if robot["hostRunning"] == false {
             return Err("Start the robot host before connecting".into());
         }
-        let result = super::robot_io::request(&app,"connect",json!({"ipAddress":ip,"commandPort":robot["commandPort"].as_u64().unwrap_or(5555),"observationPort":robot["observationPort"].as_u64().unwrap_or(5556)})).await?;
+        let _guard = LIFECYCLE.lock().await;
+        let endpoint = json!({"ipAddress":ip,"commandPort":robot["commandPort"].as_u64().unwrap_or(5555),
+                              "observationPort":robot["observationPort"].as_u64().unwrap_or(5556)});
+        let result = super::robot_io::request(&app, "connect", endpoint.clone()).await?;
         {
             let mut h = history();
             let entry = h.entry(id.into()).or_default();
             entry.connected = true;
             entry.ip = Some(ip.into());
+            entry.endpoint = Some(endpoint);
+            entry.next_restore = None;
         }
         return Ok(result);
     }
@@ -534,8 +591,16 @@ async fn execute_inner(robot: &Value, name: &str, args: &Value) -> Result<Value,
             errors.push(error);
         }
         if name == "disconnect_robot" {
-            let _ = super::robot_io::request(&app, "disconnect", json!({"ipAddress":ip})).await;
-            history().entry(id.into()).or_default().connected = false;
+            let _guard = LIFECYCLE.lock().await;
+            {
+                let mut h = history();
+                let entry = h.entry(id.into()).or_default();
+                entry.connected = false;
+                entry.endpoint = None;
+            }
+            if let Err(error) = super::robot_io::request(&app, "disconnect", json!({"ipAddress":ip})).await {
+                errors.push(error);
+            }
         }
         return Ok(
             json!({"status":if errors.is_empty(){"stop_sent"}else{"stop_incomplete"},"errors":errors,"physicalStopConfirmed":false}),
@@ -574,21 +639,21 @@ async fn execute_inner(robot: &Value, name: &str, args: &Value) -> Result<Value,
         result.extend(models.data.into_iter().filter_map(|m| serde_json::to_value(m).ok()));
         return Ok(json!(result));
     }
+    // The worker checks the observation's age at read time. Avoid fetching
+    // the entire status payload again for every camera and every frame.
+    if name == "get_robot_camera" {
+        if !history().get(id).is_some_and(|h| h.connected && h.ip.as_deref() == Some(ip)) {
+            return Err("Connect this robot first".into());
+        }
+        return super::robot_io::request(
+            &app, "camera", json!({"ipAddress":ip,"camera":args["camera"]}),
+        ).await;
+    }
     let connection = live(robot).await?;
     if connection["status"] != "connected"
-        || connection["observationAgeSeconds"]
-            .as_f64()
-            .is_none_or(|age| age > 0.75)
+        || connection["observationAgeSeconds"].as_f64().is_none_or(|age| age > 0.75)
     {
-        return Err("Fresh robot observations are required. Reconnect before execution.".into());
-    }
-    if name == "get_robot_camera" {
-        return super::robot_io::request(
-            &app,
-            "camera",
-            json!({"ipAddress":ip,"camera":args["camera"]}),
-        )
-        .await;
+        return Err("Fresh robot observations are required. Waiting for the connection.".into());
     }
     if requires_lerobot(name) && connection["commandsEnabled"] != true {
         return Err("The robot host must advertise protocol 1 command expiry and stop support before LeRobot execution.".into());
@@ -639,8 +704,18 @@ async fn execute_inner(robot: &Value, name: &str, args: &Value) -> Result<Value,
         let mut control = if name == "drive_robot" {
             json!({"operation":"drive","direction":args["direction"],"speed":args["speed"].as_f64().unwrap_or(0.2),"durationMs":args["duration_ms"].as_u64().unwrap_or(350)})
         } else {
-            json!({"operation":"servo","side":args["side"],"joint":args["joint"],"delta":args["delta"]})
+            let mut servo = json!({"operation":"servo","side":args["side"],"joint":args["joint"]});
+            for (input, field) in [("target","target"), ("jog_direction","jogDirection"),
+                                   ("delta","delta"), ("waypoint","waypoint")] {
+                if let Some(value) = args.get(input) {
+                    servo[field] = value.clone();
+                }
+            }
+            servo
         };
+        if let Some(epoch) = args.get("link_epoch").or_else(||connection.get("linkEpoch")) {
+            control["linkEpoch"] = epoch.clone();
+        }
         control["controllerId"] = args.get("controller_id").cloned().unwrap_or_else(||json!(format!("desktop-{id}")));
         control["sequence"] = args.get("sequence").cloned().unwrap_or_else(||json!(chrono::Utc::now().timestamp_micros() as u64));
         return super::robot_io::request(
@@ -787,6 +862,21 @@ async fn stop_lerobot(app: &AppHandle, id: &str) -> Result<(), String> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn restore_only_verified_endpoint_and_never_after_disconnect() {
+        let mut session = super::History::default();
+        let ip = Some("192.168.1.20");
+        assert!(super::missing_endpoint(&mut session, ip).is_none());
+        session.connected = true;
+        session.ip = ip.map(String::from);
+        session.endpoint = Some(serde_json::json!({"ipAddress":ip, "commandPort":5555,"observationPort":5556}));
+        assert!(super::missing_endpoint(&mut session, Some("192.168.1.21")).is_none());
+        assert_eq!(super::missing_endpoint(&mut session, ip), session.endpoint);
+        assert!(super::missing_endpoint(&mut session, ip).is_none());
+        session.connected = false;
+        session.next_restore = None;
+        assert!(super::missing_endpoint(&mut session, ip).is_none());
+    }
     use super::*;
     #[test]
     fn validates_bounded_execution_and_rejects_endpoint_overrides() {
@@ -795,6 +885,18 @@ mod tests {
             &json!({"robot_id":"test","direction":"forward","speed":0.2,"duration_ms":350})
         )
         .is_ok());
+        let target = json!({"robot_id":"test","side":"left","joint":"shoulder_pan","target":-25});
+        assert!(validate("step_robot_joint", &target).is_ok());
+        for (key, value) in [("target",json!(101)), ("delta",json!(1)), ("waypoint",json!(1)),
+                             ("joint",json!("gripper")), ("jog_direction",json!(0))] {
+            let mut bad = target.clone();
+            bad[key] = value;
+            assert!(validate("step_robot_joint", &bad).is_err());
+        }
+        for delta in [0.1, 1.0, -10.0, 10.0, 10.1, 0.0] {
+            let args = json!({"robot_id":"test","side":"left","joint":"shoulder_pan","delta":delta});
+            assert_eq!(validate("step_robot_joint", &args).is_ok(), delta != 0.0 && delta <= 10.0);
+        }
         for args in [
             json!({"robot_id":"test","direction":"forward","speed":4}),
             json!({"robot_id":"test","direction":"forward","duration_ms":999999}),

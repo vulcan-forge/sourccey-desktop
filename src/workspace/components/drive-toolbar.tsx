@@ -14,10 +14,12 @@ export function useDriveDefault(robot: string | null, visible: boolean, started:
       setEnabled(false);
       return;
     }
-    if (!ready || !started) {
-      setEnabled(false);
-      return;
-    }
+    // The readiness gate releases input during a gap. Retain Enable/Disable
+    // for this same robot only. Never send a Start or restore a held key.
+    if (started === undefined) return;
+    // A transient readiness dip gates input and releases the hold in the
+    // panel. Keep the operator's preference while telemetry is still fresh.
+    if (!ready) return;
     if (last.current?.robot !== robot) {
       last.current = {robot};
       setEnabled(true);
@@ -30,7 +32,7 @@ export function DriveToolbar({level,select,locked,ready,toggle}:{
 }) {
   return <div className="studio-drive-tools">
     <h3>Manual controls</h3>
-    <div role="group" aria-label="Drive speed">
+    <div role="group" data-drive-speed aria-label="Drive speed">
       {["Slow","Medium","Fast"].map((name,i) =>
         <button key={name} type="button" aria-pressed={level===i} title={name+" · "+driveLevels[i]?.toFixed(1)}
           onClick={()=>select(i)}>{name}</button>)}
@@ -65,6 +67,14 @@ export function useDriveKeyboard(panel: React.RefObject<HTMLElement | null>, ena
     };
     const track = (event: Event) => {
       scoped = inside(event.target);
+      // A speed preset changes the next renewal of the same held key.
+      // All other pointer interactions still release keyboard motion.
+      const speed = event.target instanceof Element && event.target.closest("[data-drive-speed]");
+      if (active && scoped && speed && event.type === "pointerdown") {
+        // Keep focus on the pad so its blur handler cannot release this key.
+        event.preventDefault();
+        return;
+      }
       if (!scoped || (active && event.type === "pointerdown")) cancel();
     };
     const keyId = (event: KeyboardEvent) => event.code || event.key.toLowerCase();

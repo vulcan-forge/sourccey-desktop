@@ -1,6 +1,7 @@
 "use client";
 import { useCallback, useRef, useState, type ReactNode } from "react";
 import { ArrowUpRight, PanelsTopLeft, X } from "lucide-react";
+import { validPlan, type ArmPlan, type ArmControl } from "./arm-panel";
 import { cameraKeys, HardwareStatus, motorHealth } from "./station-overview";
 
 const buttons = ["drive","status","settings","images","qa","calibration"];
@@ -24,13 +25,23 @@ export function validLayout(value:unknown):value is Layout {
 }
 
 // Only attach UI instructions to explicit design/navigation requests.
+const armIntent = /\b(?:arm|joint|gripper|shoulder|wrist|elbow)s?\b/i;
 export function studioPrompt(text:string) {
+  if (armIntent.test(text) || /\blidar\b/i.test(text)) return text +
+    '\\n\\n[Studio UI] For an explicit arm move or step request, prepare a preview only. End with <studio>{"arm":{"side":"left","joint":"shoulder_pan","target":12,"step":1}}</studio>. Side left/right. Joint shoulder_pan, shoulder_lift, elbow_flex, wrist_flex, wrist_roll or gripper. Optional absolute target -100..100 (gripper 0..100), or delta -10..10. Optional step 0.1..100. Ask if ambiguous. No motor tools, no execution or success claims. For LiDAR zoom use <studio>{"range":2}</studio> (1, 2 or 6 metres). For a tab or navigation request follow the UI layout instructions below. Otherwise reply normally.' +
+    ( /\b(tab|dashboard|widget|layout|component)\b/i.test(text) ? layoutPrompt(text).slice(text.length) : "");
+  return layoutPrompt(text);
+}
+function layoutPrompt(text:string) {
   if (!/\b(tab|panel|dashboard|widget|layout|component|view|open|navigate|show)\w*\b/i.test(text)) return text;
   return text + '\n\n[Studio UI] Only if asked to create or update a live tab, end your reply with <studio>{"title":"Health","widgets":[{"type":"battery"},{"type":"button","source":"status"}]}</studio>. Use 1–8 widgets with type, optional label and optional wide boolean. Types: '+types.join(", ")+'. Camera requires source '+cameraKeys.join(", ")+'. Button requires source '+buttons.join(", ")+'. Note and check require label. Same title updates the tab. For navigation only, use <studio>{"open":"status"}</studio>, one of '+buttons.join(", ")+', agents, preferences or chat. No scripts or movement. Otherwise reply normally.';
 }
 
 export function useStudioTabs(robot:string|null, view:string, change:(view:string)=>void, show:(v:boolean)=>void) {
   const current = useRef(robot);
+  const armControl:ArmControl = useRef(null);
+  const [proposal,propose]=useState<{robot:string;plan:ArmPlan}>();
+  const [zoom,setZoom]=useState<{robot:string;range:number}>();
   current.current = robot;
   const [tabs,setTabs] = useState<{robot:string; key:string; layout:Layout}[]>([]);
   const owned = tabs.filter(t=>t.robot===robot);
@@ -51,6 +62,17 @@ export function useStudioTabs(robot:string|null, view:string, change:(view:strin
     const prefix = reply.slice(0,match.index).trim();
     try {
       const data=JSON.parse(match[1] ?? "");
+      if (data && Object.keys(data).length===1 && armIntent.test(text) && validPlan(data.arm)) {
+        const plan:ArmPlan=data.arm;
+        propose({robot,plan});change("drive");show(true);
+        const value=plan.target ?? plan.delta;
+        return "Prepared "+plan.side+" "+plan.joint.replaceAll("_"," ")+
+          (value==null ? " controls." : (plan.target==null?" change by ":" to ")+value+". Review the target, then press Go or type “execute arm”.");
+      }
+      if (data && Object.keys(data).length===1 && /\blidar\b/i.test(text) && [1,2,6].includes(data.range)) {
+        setZoom({robot,range:data.range});change("drive");show(true);
+        return "LiDAR range set to "+data.range+" m.";
+      }
       if (data && typeof data==="object" && Object.keys(data).length===1 &&
         [...buttons,"agents","preferences","chat"].includes(data.open)) {
         if (buttons.includes(data.open)) { change(data.open); show(true); }
@@ -65,7 +87,9 @@ export function useStudioTabs(robot:string|null, view:string, change:(view:strin
     setTabs(list=>list.filter(t=>t.key!==view));
     change("status");
   }
-  return {owned,active,install,consume,remove,change};
+  return {owned,active,install,consume,remove,change,armControl,
+    armPlan:proposal && proposal.robot===robot ? proposal.plan : undefined,
+    zoom:zoom && zoom.robot===robot ? zoom : undefined};
 }
 
 type Tabs = ReturnType<typeof useStudioTabs>;
