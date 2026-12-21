@@ -54,6 +54,8 @@ class MotionControls:
             elif key.endswith(".vel"):
                 setattr(msg.base_target_velocity, key.split(".")[0]+"_vel", value)
             else:
+                if telemetry.get("capabilities", {}).get("joint_feedback") is True:
+                    msg.prefer_joint_feedback = True
                 side, joint = key[:-4].split("_", 1)
                 setattr(getattr(msg, side+"_arm_target_joints"), joint, value)
         session["commands"].send(msg.SerializeToString(), zmq.NOBLOCK)

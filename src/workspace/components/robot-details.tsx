@@ -231,7 +231,7 @@ function ConnectedRobotDetails({ w, onPackages }: { w: Workspace; onPackages: ()
   const speed = driveLevels[level] ?? driveLevels[0];
   const fresh = runtime.fresh && runtime.snapshot?.robotId === w.selected;
   const refresh=runtime.refresh;
-  const readFeedback=useCallback((signal:AbortSignal)=>refresh(w.selected,signal),[refresh,w.selected]);
+  const readFeedback=useCallback((signal:AbortSignal)=>refresh(w.selected,signal,true),[refresh,w.selected]);
   const ready = fresh && connection?.commandsEnabled === true && !runtime.snapshot?.activeOperation;
   const available = ready && !runtime.pending;
   useDriveDefault(w.selected, rightOpen && showPad,

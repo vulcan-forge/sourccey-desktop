@@ -35,6 +35,8 @@ class Host:
         self.drop_command = False
         self.drop_observation = False
         self.delay_ms = 0
+        self.rotate = False
+        self.front_ok = True
         self.actions = []
         self.control = {"actions_enabled": True, "owner": None}
         self.ready = threading.Event()
@@ -76,7 +78,13 @@ class Host:
                     "command_expiry": True, "stop_motion": True, "base_ready": True, "lift_ready": True,
                     "joint_units": "normalized", "arms": {"left": {"ready": True}}},
                     "imu": {"temperature_c": 24}, "lidar": {"scan": {"points": [[90, 2, 100]]}}})
-                state.cameras.add(name="front", image_data=b"\xff\xd8\xff\xd9")
+                if self.rotate:
+                    state.interleaved_video = True
+                    telemetry = json.loads(state.telemetry_json)
+                    telemetry["capabilities"]["joint_feedback"] = True
+                    telemetry["video"] = {"front": {"healthy": self.front_ok}, "wrist": {"healthy": True}}
+                    state.telemetry_json = json.dumps(telemetry)
+                state.cameras.add(name="wrist" if self.rotate else "front", image_data=b"\xff\xd8\xff\xd9")
                 try:
                     observation.send(state.SerializeToString(), zmq.NOBLOCK)
                 except zmq.Again:
@@ -139,6 +147,12 @@ def test_observations_camera_and_sensors_work_without_lerobot(pair):
     assert status["observation"]["state"]["left_shoulder_pan.pos"] == 12.5
     assert status["observation"]["telemetry"]["imu"]["temperature_c"] == 24
     assert status["observation"]["telemetry"]["lidar"]["scan"]["points"]
+    compact = worker.request("status", ipAddress=host.ip, jointFeedback=True)["data"]["connections"][0]
+    assert compact["linkEpoch"] == status["linkEpoch"]
+    assert compact["observation"]["state"] == status["observation"]["state"]
+    assert compact["commandsEnabled"] == status["commandsEnabled"]
+    assert "lidar" not in compact["observation"]["telemetry"]
+    assert worker.request("status")["data"]["connections"][0]["observation"]["telemetry"]["lidar"]
     frame = worker.request("camera", ipAddress=host.ip, camera="front")
     assert base64.b64decode(frame["data"]["jpegBase64"]) == b"\xff\xd8\xff\xd9"
     assert host.actions == []  # Connect and reads never move the robot.
@@ -175,6 +189,7 @@ def test_joint_steps_and_controller_sequences_are_validated(pair):
     assert worker.request("control", ipAddress=host.ip, control=args)["ok"]
     time.sleep(.2)
     assert any(action.left_arm_target_joints.shoulder_pan == 13.5 for action in host.actions)
+    assert not host.actions[-1].prefer_joint_feedback
     assert not worker.request("control", ipAddress=host.ip, control=args)["ok"]
     for sequence, delta in enumerate((0.1, -10, 10), 2):
         assert worker.request("control", ipAddress=host.ip, control={**args,"sequence":sequence,"delta":delta})["ok"]
@@ -430,3 +445,36 @@ def test_stream_rate_limited_to_same_endpoint_or_continuous_jog(pair):
     time.sleep(.05)
     assert not send(9, 33, jogDirection=1)
     assert [a.left_arm_target_joints.shoulder_pan for a in host.actions] == [100, 100, 17.5, 22.5, 27.5]
+
+@pytest.mark.parametrize("fail", [False, True])
+def test_interleaved_frames_have_independent_expiry_and_health(pair, fail):
+    host, worker = pair
+    host.rotate = True
+    time.sleep(.1)
+    def available(name):
+        return worker.request("camera", ipAddress=host.ip, camera=name)["ok"]
+    assert available("front") and available("wrist")
+    args = dict(operation="servo", side="left", joint="shoulder_pan", delta=1,
+                controllerId="feedback", sequence=1)
+    assert worker.request("control", ipAddress=host.ip, control=args)["ok"]
+    host.front_ok = not fail
+    time.sleep(.1 if fail else .55)
+    assert host.actions[-1].prefer_joint_feedback
+    assert not available("front") and available("wrist")
+    host.rotate = False
+    time.sleep(.1)
+    assert available("front") and not available("wrist")
+
+
+def test_stalled_native_servo_request_is_not_reissued_after_timeout(pair):
+    host, worker = pair
+    args = dict(operation="servo", side="left", joint="shoulder_pan", delta=1,
+                controllerId="slow", sequence=1)
+    stamp = int(time.time() * 1000)
+    for late in (stamp - 300, stamp + 5000):
+        reply = worker.request("control", ipAddress=host.ip, control=args, submittedAtMs=late)
+        assert not reply["ok"] and "expired" in reply["error"]
+    time.sleep(.05)
+    assert not host.actions
+    assert worker.request("control", ipAddress=host.ip, control=args,
+                          submittedAtMs=int(time.time() * 1000))["ok"]

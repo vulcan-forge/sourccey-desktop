@@ -67,6 +67,8 @@ def interrupt(session):
     motion.stop(session)
     session["epoch"] = uuid.uuid4().hex
     session["needs_sample"] = True
+    session.pop("frames", None)
+    session.pop("frame_times", None)
 
 
 def close_channel(session, channel):
@@ -138,7 +140,7 @@ def close_session(ip):
     return session
 
 
-def status(session):
+def status(session, joint_feedback=False):
     age = time.monotonic() - session["last_packet"] if session["last_packet"] else None
     observing = session["observation_ready"] and age is not None and age <= OBSERVATION_FRESH
     connected = observing and session["command_ready"] and not session["needs_sample"]
@@ -146,6 +148,15 @@ def status(session):
     host_control = session.get("observation", {}).get("telemetry", {}).get("control", {})
     commands_enabled = bool(host_control.get("actions_enabled") is True and host_control.get("owner") in (None, "lan") and connected and session.get("protocol_version") == 1
                             and capabilities.get("command_expiry") and capabilities.get("stop_motion"))
+    observation = session.get("observation")
+    if joint_feedback and observation:
+        # Don't send LiDAR scans over IPC at servo frequency. Build a view,
+        # leaving the worker's full observation intact for the next viewer.
+        telemetry = observation["telemetry"]
+        observation = {**observation, "telemetry": {
+            key: telemetry[key] for key in ("control", "capabilities", "host_time_ms", "schema_version")
+            if key in telemetry
+        }}
     return {"ipAddress": session["ip"], "commandPort": session["command_port"],
             "observationPort": session["observation_port"],
             "status": "connecting" if session["pending"] else "connected" if connected else "stale",
@@ -164,7 +175,7 @@ def status(session):
                                   else "legacy-fallback" if session["protocol_version"] == 0 else "preferred"),
             "connectedAt": session.get("connected_at"), "lastObservationAt": session.get("last_at"),
             "observationAgeSeconds": round(age, 2) if age is not None else None,
-            "observationsReceived": session["received"], "observation": session.get("observation")}
+            "observationsReceived": session["received"], "observation": observation}
 
 
 def parse_observation(packet):
@@ -207,7 +218,38 @@ def parse_observation(packet):
     return state.protocol_version, {"state": joints, "cameras": [
         {"name": camera.name[:80], "jpegBytes": len(camera.image_data),
          "imageAvailable": camera.name[:80] in frames} for camera in state.cameras[:16]
-    ], "telemetry": telemetry, "packetBytes": len(packet)}, frames
+    ], "telemetry": telemetry, "packetBytes": len(packet), "interleavedVideo": state.interleaved_video}, frames
+
+
+def merge_video(session, observation, frames, now):
+    # A partial packet refreshes only the JPEGs it contains. Never extend
+    # a cached image's lifetime just because another camera sent a frame.
+    telemetry = observation["telemetry"]
+    video = telemetry.get("video", {})
+    health = telemetry.get("cameras", {})
+    partial = observation["interleavedVideo"]
+    times = {}
+    for name in list(frames):
+        info = video.get(name, {})
+        age = info.get("age_ms", 0)
+        if (info.get("healthy") is False or type(age) not in (int, float)
+                or not 0 <= age < 500):
+            del frames[name]
+        else:
+            times[name] = now - age / 1000
+    if partial:
+        for name, stamp in session.get("frame_times", {}).items():
+            if (len(frames) < 16 and name not in frames and 0 <= now - stamp < .5
+                    and video.get(name, {}).get("healthy") is True
+                    and health.get(name, {}).get("healthy") is not False):
+                frames[name] = session["frames"][name]
+                times[name] = stamp
+    if partial or video:
+        observation["cameras"] = [
+            {"name": name, "jpegBytes": len(image), "imageAvailable": True}
+            for name, image in frames.items()
+        ]
+    session["frame_times"] = times
 
 
 threading.Thread(target=read_requests, daemon=True).start()
@@ -226,7 +268,12 @@ try:
                     running = False
                     break
                 if op == "status":
-                    emit(request_id, {"connections": [status(s) for s in sessions.values()]})
+                    address = request.get("ipAddress")
+                    compact = request.get("jointFeedback") is True
+                    emit(request_id, {"connections": [
+                        status(s, compact) for s in sessions.values()
+                        if address is None or address == s["ip"]
+                    ]})
                     continue
                 ip = request.get("ipAddress")
                 address = ipaddress.IPv4Address(ip)
@@ -246,6 +293,13 @@ try:
                     control = request.get("control")
                     if isinstance(control, dict) and control.get("operation") in ("drive", "servo"):
                         service_links(session)
+                        if control.get("operation") == "servo":
+                            submitted = request.get("submittedAtMs")
+                            if submitted is not None and (
+                                    type(submitted) is not int or not 0 <= time.time() * 1000 - submitted < 220):
+                                raise ValueError("Joint input expired. Press again to move.")
+                            if not session["last_packet"] or time.monotonic() - session["last_packet"] >= .22:
+                                raise ValueError("Waiting for fresh joint positions. Press again to move.")
                         if control.get("linkEpoch", session["epoch"]) != session["epoch"]:
                             raise ValueError("Link recovered. Press again to move.")
                         if session["needs_sample"]:
@@ -262,10 +316,11 @@ try:
                     if not isinstance(camera, str) or not 1 <= len(camera) <= 80:
                         raise ValueError("Choose an advertised robot camera.")
                     frame = session.get("frames", {}).get(camera)
-                    if frame is None:
+                    stamp = session.get("frame_times", {}).get(camera, 0)
+                    if frame is None or time.monotonic() - stamp >= .5:
                         raise ValueError("Camera has no available JPEG frame.")
                     emit(request_id, {"jpegBase64": base64.b64encode(frame).decode("ascii"),
-                                      "observedAt": session["last_at"], "camera": camera})
+                                      "observedAt": time.time() - (time.monotonic() - stamp), "camera": camera})
                     continue
                 if op == "disconnect":
                     old = close_session(ip)
@@ -320,6 +375,7 @@ try:
                         break
                     try:
                         version, observation, frames = parse_observation(packet)
+                        merge_video(session, observation, frames, time.monotonic())
                     except Exception as error:
                         if session["pending"] and not session["established"]:
                             raise

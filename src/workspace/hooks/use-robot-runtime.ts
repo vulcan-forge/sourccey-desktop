@@ -11,7 +11,7 @@ export function useRobotRuntime(robotId: string | null, liveView: boolean) {
   const lost = useRef(false);
   const lastGood = useRef(-Infinity);
   const applied = useRef(0);
-  const refresh = useCallback(async (id = robotId, signal?: AbortSignal) => {
+  const refresh = useCallback(async (id = robotId, signal?: AbortSignal, compact=false) => {
     if (!id) return;
     const revision=++issued.current;
     // Bound read stalls. A newer successful poll supersedes an older timeout.
@@ -19,7 +19,7 @@ export function useRobotRuntime(robotId: string | null, liveView: boolean) {
     const request = signal ? AbortSignal.any([signal, timeout]) : timeout;
     let data: RobotSnapshot;
     try {
-      const read = () => robotTool<RobotSnapshot>(id, "get_robot_capabilities", {}, request);
+      const read = () => robotTool<RobotSnapshot>(id, "get_robot_capabilities", compact?{joint_feedback:true}:{}, request);
       try {
         data = await read();
       } catch (error) {
@@ -47,8 +47,17 @@ export function useRobotRuntime(robotId: string | null, liveView: boolean) {
       applied.current=revision;
       // A crashed bridge may briefly return no connection. Keep the last
       // instruments for this robot only, explicitly gated as unavailable.
-      setSnapshot(previous => !data.connection && previous?.robotId === id
-        ? { ...data, connection: previous.connection } : data);
+      setSnapshot(previous => {
+        if (previous?.robotId !== id) return data;
+        if (!data.connection) return {...data,connection:previous.connection};
+        const latest=data.connection.observation, prior=previous.connection;
+        if (!compact || !latest || !prior?.observation || prior.linkEpoch!==data.connection.linkEpoch) return data;
+        // Only carry display sensors forward. Never fill missing permissions
+        // or state from an old sample, even during a partial reconnect.
+        const {lidar,battery,imu,cameras,video,events}=prior.observation.telemetry;
+        const telemetry={lidar,battery,imu,cameras,video,events,...latest.telemetry};
+        return {...data,connection:{...data.connection,observation:{...latest,telemetry}}};
+      });
       const link=data.connection;
       setUnavailable(!link);
       lost.current = link?.status !== "connected" || (link.observationAgeSeconds ?? Infinity) >= 1;

@@ -98,9 +98,11 @@ export function ArmPanel(props:Props) {
   const last=useRef(-Infinity);
   const preview=useRef<{plan:ArmPlan;target:number;at:number}|null>(null);
   const at=(side:Side,joint:string)=>current.current.positions?.[side+"_"+joint+".pos"];
+  // Re-reading a cached native snapshot does not advance the encoder clock.
+  const feedbackId=()=>current.current.sequence ?? current.current.positions;
   function cancel() {
     clearTimeout(press.current); press.current=undefined;
-    if (motion.current?.reset) message(old=>/^(Clear both arms|Resetting )/.test(old)?"Reset stopped":old);
+    if (motion.current?.reset) message(old=>/^(Checking arm|Resetting )/.test(old)?"Reset stopped":old);
     if (motion.current) markStep(performance.now());
     motion.current=undefined;
     if (sending.current) sending.current.abort();
@@ -240,13 +242,13 @@ export function ArmPanel(props:Props) {
         const budget=current.current.desktop?265:220; // wire leases 300 / 250 ms
         const period=stream?90:175;
         let best=initial, progressAt=performance.now(), stableAt=0;
-        let nextSend=0, sent=0, sample=current.current.positions, sampledAt=progressAt;
+        let nextSend=0, sent=0, sample=feedbackId(), sampledAt=progressAt;
         // Never integrate measured error into an absolute command. The wire
         // value stays identical through encoder quantization and short pauses.
         while(valid()) {
           const now=performance.now(), value=at(side,joint);
           if (value==null || !Number.isFinite(value)) {message("Position unavailable");return;}
-          if (current.current.positions!==sample) {sample=current.current.positions;sampledAt=now;}
+          if (feedbackId()!==sample) {sample=feedbackId();sampledAt=now;}
           if (now-sampledAt>=budget || (sent && now-sent>=budget && !stableAt)) {
             message("Feedback delayed · Motion paused");return;
           }
@@ -290,11 +292,11 @@ export function ArmPanel(props:Props) {
       const leadLimit=stream?Math.min(16,Math.max(1,job.step*.16)):5;
       const started=performance.now();
       let planned=initial, observed=initial, progressAt=started, tick=started-interval;
-      let sample=current.current.positions, sampledAt=progressAt;
+      let sample=feedbackId(), sampledAt=progressAt;
       const limit=direction>0?100:low(joint);
       while (valid() && planned!==limit) {
         const now=performance.now(), position=at(side,joint);
-        if (sample!==current.current.positions) {sample=current.current.positions;sampledAt=now;}
+        if (sample!==feedbackId()) {sample=feedbackId();sampledAt=now;}
         if (position==null || !Number.isFinite(position) || now-sampledAt>220 || now-tick>220 || now-start>35000) {
           message("Motion paused · Check position");break;
         }
@@ -304,6 +306,8 @@ export function ArmPanel(props:Props) {
         if (now-progressAt>(job.step>=10?600:1500)) {message(side+" "+label(joint)+" · No movement confirmed");break;}
         // Integrate wall time, including transport time. Limit one delayed
         // frame to 75 ms of travel instead of sending a catch-up jump.
+        // Native IPC may finish two serialized requests in a burst. Pace
+        // from the acknowledgement too, so the next jog clears its rate gate.
         const stride=job.step*Math.min(stream?75:120,now-tick)/1000;
         tick=now;
         const lead=(planned-position)*direction;
@@ -322,7 +326,7 @@ export function ArmPanel(props:Props) {
         }
         planned=next;
         if (valid()) fill(old=>({...old,[side]:String(next)}));
-        await pause(Math.max(5,interval-(performance.now()-tick)));
+        await pause(Math.max(stream?26:5,interval-(performance.now()-tick)));
       }
     } finally { if (motion.current===job) cancel(); }
   }
@@ -341,20 +345,18 @@ export function ArmPanel(props:Props) {
       return "Requested "+side+" "+label(joint)+" to "+target+". Check the reported position.";
   });
   async function resetArms(){
+    if(motion.current?.reset){cancel();return;}
     if(!canReset || !props.pose || motion.current || press.current || heldButton.current || sending.current) return;
     const job:Motion={side:"left",joint:"",step:0,direction:0,reset:true};
     const epoch=current.current.fault;
     const pose={...props.pose};
-    preview.current=null;motion.current=job;setRunning(job);message("Clear both arms · Empty grippers · Release to stop");
+    preview.current=null;motion.current=job;setRunning(job);message("Checking arm positions…");
     const active=()=>motion.current===job && current.current.fault===epoch && !document.hidden
       && details.current?.open && current.current.enabled && sides.every(current.current.available);
     try {
-      // A tap is inert. Focus loss, release or a link change cancels even during this delay.
-      await new Promise(resolve=>setTimeout(resolve,400));
-      if(!active()) return;
       await returnToPose(pose,()=>active()?current.current:undefined,
         (side,joint,target,direction)=>send(side,joint,target,direction),
-        label=>message("Resetting "+label+" · Release to stop"));
+        label=>message("Resetting "+label+" · Esc to stop"));
       if(active()) {
         fill({left:"",right:""});
         message("Calibration pose reached");
@@ -365,9 +367,6 @@ export function ArmPanel(props:Props) {
       if(motion.current===job)cancel();
     }
   }
-  const endReset=()=>{
-    if(motion.current?.reset){cancel();message("Reset stopped");}
-  };
   function jog(side:Side,joint:string,sign:number) {
     const begin=(button:HTMLButtonElement,key?:string)=>{
       cancel();preview.current=null;suppress.current=false;
@@ -434,20 +433,16 @@ export function ArmPanel(props:Props) {
     <summary>Arm joints<ChevronDown size={14}/></summary>
     <div className="arm-presets">
       <JointStep value={size} change={s=>{cancel();setSize(s)}}/>
-      <button type="button" className="arm-reset" disabled={!canReset || targeting}
-        aria-label="Reset arms to calibration pose" aria-pressed={!!running?.reset}
-        title={!enabled?"Start the robot and enable controls":!canReset?"Both arms need live calibration data":
-          "Empty both grippers and clear the arms. Hold to return all joints to the calibration pose."}
-        onPointerDown={e=>{
-          if(e.button!==0 || !e.isPrimary)return;
-          e.currentTarget.focus({preventScroll:true});e.currentTarget.setPointerCapture(e.pointerId);
-          void resetArms();
-        }}
-        onPointerUp={endReset} onPointerCancel={endReset} onLostPointerCapture={endReset}
-        onBlur={endReset} onContextMenu={e=>e.preventDefault()}
-        onKeyDown={e=>{if(e.key===" " || e.key==="Enter"){e.preventDefault();if(!e.repeat)void resetArms();}}}
-        onKeyUp={e=>{if(e.key===" " || e.key==="Enter"){e.preventDefault();endReset();}}}>
-        {running?.reset?"Release to stop":"Hold to reset"}
+      <button type="button" className="arm-reset"
+        disabled={!running?.reset && (!canReset || !!running)}
+        aria-label={running?.reset?"Stop reset":"Reset arms to calibration pose"}
+        aria-pressed={!!running?.reset}
+        title={running?.reset?"Stop reset (Esc)":!enabled?"Start the robot and enable controls":
+          !canReset?"Both arms need live calibration data":
+          "Clear the arms and empty both grippers. Return slowly to the calibration pose."}
+        onKeyDown={e=>{if(e.repeat && (e.key==="Enter" || e.key===" "))e.preventDefault();}}
+        onClick={()=>void resetArms()}>
+        {running?.reset?"Stop reset":"Reset"}
       </button>
     </div>
     {!enabled?<small className="joint-feedback" role="status">Targets are editable. Enable live controls to move.</small>

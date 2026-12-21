@@ -320,7 +320,7 @@ pub fn tools(lerobot: bool) -> Vec<Value> {
         schema("connect_robot","Verify a robot's live observation and command links. Does not move the robot.",json!({}),&[]),
         schema("disconnect_robot","Stop local execution and disconnect this robot.",json!({}),&[]),
         schema("get_robot_observations","Read all reported joint/base state, sensors, camera metadata, telemetry, freshness and running operation. History is fetched separately unless requested.",json!({"include_history":{"type":"boolean"}}),&[]),
-        schema("get_robot_capabilities","Inspect advertised motion support and installed package capabilities before choosing a tool.",json!({}),&[]),
+        schema("get_robot_capabilities","Inspect advertised motion support and installed package capabilities before choosing a tool.",json!({"joint_feedback":{"type":"boolean"}}),&[]),
         schema("get_robot_actions","Read bounded action history including failed and successful requests.",json!({"limit":{"type":"integer","minimum":1,"maximum":50}}),&[]),
         schema("get_robot_events","Read connection, action, error and LeRobot process events.",json!({"limit":{"type":"integer","minimum":1,"maximum":50}}),&[]),
         schema("get_robot_camera","Read a fresh advertised camera JPEG frame. Returns image data and capture time.",json!({"camera":{"type":"string","maxLength":80}}),&["camera"]),
@@ -449,11 +449,17 @@ pub(super) async fn camera_guard(id:&str) -> Result<tokio::sync::MutexGuard<'sta
     Ok(guard)
 }
 pub(super) async fn live(robot: &Value) -> Result<Value, String> {
+    live_for(robot, false).await
+}
+
+async fn live_for(robot: &Value, compact: bool) -> Result<Value, String> {
     let (id, ip) = target(robot)?;
     if !history().get(id).is_some_and(|h| h.connected && h.ip.as_deref() == Some(ip)) {
         return Err("Connect this robot first".into());
     }
-    let data = super::robot_io::request(&app()?, "status", json!({})).await?;
+    let data = super::robot_io::request(
+        &app()?, "status", json!({"ipAddress":ip,"jointFeedback":compact}),
+    ).await?;
     data["connections"]
         .as_array()
         .and_then(|list| list.iter().find(|c| c["ipAddress"] == ip))
@@ -540,7 +546,7 @@ async fn execute_inner(robot: &Value, name: &str, args: &Value) -> Result<Value,
     }
     if matches!(name, "get_robot_capabilities" | "get_robot_observations") {
         let connection = if target(robot).is_ok() {
-            live(robot).await.ok()
+            live_for(robot, args["joint_feedback"] == true).await.ok()
         } else {
             None
         };
@@ -649,7 +655,10 @@ async fn execute_inner(robot: &Value, name: &str, args: &Value) -> Result<Value,
             &app, "camera", json!({"ipAddress":ip,"camera":args["camera"]}),
         ).await;
     }
-    let connection = live(robot).await?;
+    // A delayed status read or operation lock must not turn an old intent
+    // into a fresh servo command after the UI's cancellation deadline.
+    let submitted_ms = chrono::Utc::now().timestamp_millis();
+    let connection = live_for(robot, name == "step_robot_joint").await?;
     if connection["status"] != "connected"
         || connection["observationAgeSeconds"].as_f64().is_none_or(|age| age > 0.75)
     {
@@ -721,7 +730,7 @@ async fn execute_inner(robot: &Value, name: &str, args: &Value) -> Result<Value,
         return super::robot_io::request(
             &app,
             "control",
-            json!({"ipAddress":ip,"control":control}),
+            json!({"ipAddress":ip,"control":control,"submittedAtMs":submitted_ms}),
         )
         .await;
     }

@@ -128,6 +128,10 @@ await page.addInitScript(({ frame,profile }) => {
             trace.push({key,at,position,goal});
             if((input.jog_direction && Math.abs(goal-position)>20.001) || goal>100 || goal<(key.includes("gripper")?0:-100))
               throw Error("Unsafe step");
+            if(state.sim.dropWrist && key==="left_wrist_flex.pos" && goal===state.sim.pose[key]){
+              state.sim.dropWrist=false;
+              return {ok:true,data:{target:goal}};
+            }
             if (input.jog_direction && state.sim.trackJog) {
               motor.position=goal;motor.speed=0;
             }
@@ -150,7 +154,7 @@ await page.addInitScript(({ frame,profile }) => {
             await new Promise(resolve=>setTimeout(resolve,900));
           if (name === 'get_robot_capabilities' || name === 'get_robot_observations') return { ok:true, data: { robotId:'lan-test', lerobotInstalled:state.installed, executionTransport:true, activeOperation:state.active, actions:state.actions, events:state.events, connection: {
             ipAddress:'192.168.1.20', jointStreaming:true, jointTargets:!state.sim.legacy,linkEpoch:state.epoch||'first', commandReady:!state.commandsDown, observationsFresh:!state.stale,
-            status:state.stale||state.commandsDown?'stale':'connected', commandsEnabled:!state.commandsDown&&!state.stale&&!state.standby, hostControl:{log:state.log || [{at:1733200000000,event:"relay.connected"}],actions_enabled:!state.standby,owner:state.standby?null:"lan"}, commandPort:5555, observationPort:5556, protocolVersion:1, observationsReceived:state.sim.on?state.sim.frame:144, observationAgeSeconds:state.stale?4:0.03,
+            status:state.stale||state.commandsDown?'stale':'connected', commandsEnabled:!state.commandsDown&&!state.stale&&!state.standby, hostControl:{log:state.log || [{at:1733200000000,event:"relay.connected"}],actions_enabled:!state.standby,owner:state.standby?null:"lan"}, commandPort:5555, observationPort:5556, protocolVersion:1, observationsReceived:state.sim.on?state.sim.frame:Math.floor(performance.now()/24), observationAgeSeconds:state.stale?4:0.03,
             observation:{state:state.sim.on?state.sim.feedback:{'left_shoulder_pan.pos':state.pan??12.5,'left_gripper.pos':22,'right_shoulder_pan.pos':-3,'z.pos':20,'x.vel':0,'y.vel':0,'theta.vel':0},cameras:[{name:'front_left',imageAvailable:true,jpegBytes:200}],telemetry:{motors:{left_gripper:{age_s:.15,connected:true},right_gripper:{age_s:.3,connected:false}},capabilities:{base_ready:true,lift_ready:true,joint_units:"normalized",calibration_pose:state.sim.pose,arms:{left:{ready:true},right:{ready:true}}},battery:{state_of_charge:75,voltage:12.6},imu:{temperature_c:24},lidar:{healthy:true,scan:{points:[[90,2,100],[180,1,90],[270,0.35,90],[181,0.15,70],[342,0.32,70],[96.681,0.029,12],[97.367,0.028,14],[98.054,0.028,16],[98.74,0.028,17],[99.42,0.028,20],[100.135,0.028,21],[100.851,0.028,24],[101.566,0.028,26],[102.282,0.027,27],[102.997,0.027,29],[103.713,0.026,31],[104.428,0.026,31],[105.144,0.026,31],[105.859,0.026,31],[106.575,0.027,31],[107.29,0.027,31],[108,0.028,30],[108.713,0.028,29],[109.425,0.028,27],[110.138,0.029,26],[110.851,0.029,24],[111.564,0.029,22],[112.276,0.029,21],[112.989,0.029,18],[113.702,0.029,17],[114.415,0.029,16],[115.127,0.03,15],[115.84,0.03,13],[116.56,0.032,12],[117.275,0.033,11],[117.991,0.035,10],[189.032,0.248,34],[189.741,0.246,108],[190.45,0.243,166],[191.2,0.24,169],[191.903,0.239,168],[192.605,0.239,166],[193.308,0.239,161],[194.011,0.241,145],[194.714,0.244,96],[195.416,0.247,86],[196.119,0.25,133],[196.822,0.262,139],[337.571,0.226,67],[338.28,0.225,107],[338.99,0.224,97],[339.706,0.221,82],[340.423,0.217,77],[341.139,0.215,70],[341.855,0.214,68],[342.572,0.216,56],[343.288,0.218,46],[344.005,0.221,49],[344.721,0.224,48],[345.437,0.228,52],[346.154,0.231,60]]}}},packetBytes:2048}
           } } };
           if (name === 'get_harness_context') return {ok:true,data:{slamAssociation:state.harnessSourceMismatch ? {status:'not_verified',reason:'SLAM is receiving a different robot.'} : {status:'verified',method:'adapter_address',reason:'Synthetic matching live robot source.'}}};
@@ -672,43 +676,48 @@ try {
       }
     });
     const beforeReset=(await simTrace()).length;
+    const stopReset=robot.getByRole("button",{name:"Stop reset",exact:true});
     await reset.click();
-    await page.waitForTimeout(500);
-    assert.equal((await simTrace()).length,beforeReset,"a tap cannot start a reset");
-    await reset.hover();await page.mouse.down();
     await page.waitForFunction(n=>window.__workspaceTest.sim.trace.length>n,beforeReset);
-    await page.mouse.up();
+    await stopReset.click();
     const released=(await simTrace()).length;
     await page.waitForTimeout(600);
-    assert.equal((await simTrace()).length,released,"release stops reset");
+    assert.equal((await simTrace()).length,released,"Stop reset cancels motion");
+    await reset.focus();
+    await page.keyboard.press("Enter");
+    await stopReset.waitFor();
+    await page.keyboard.press("Escape");
+    await reset.waitFor();
+    await page.waitForTimeout(200);
+    assert.equal((await simTrace()).length,released,"Escape cancels during startup");
     await page.evaluate(()=>{window.__workspaceTest.sim.freeze=true;});
-    await reset.hover();await page.mouse.down();
+    await reset.click();
     await robot.getByText(/Reset paused · Waiting for feedback/).waitFor({timeout:3000});
     await page.evaluate(()=>{window.__workspaceTest.sim.freeze=false;});
     await page.waitForTimeout(550);
-    await page.mouse.up();
     assert.equal((await simTrace()).length,released,"a frozen counter fails closed until re-pressed");
-    await reset.hover();await page.mouse.down();
+    await reset.click();
     await page.waitForFunction(n=>window.__workspaceTest.sim.trace.length>n,released);
     await page.evaluate(()=>{window.__workspaceTest.epoch="reset-reconnect";});
     await page.waitForTimeout(280);
     const interrupted=(await simTrace()).length;
     await page.waitForTimeout(650);
-    await page.mouse.up();
-    assert.equal((await simTrace()).length,interrupted,"a link change cancels even if still held");
-    await reset.hover();await page.mouse.down();
+    assert.equal((await simTrace()).length,interrupted,"a link change cancels even after reconnection");
+    await page.evaluate(()=>{window.__workspaceTest.sim.dropWrist=true;});
+    await reset.click();
     await page.waitForTimeout(450);
     await page.evaluate(()=>{window.__workspaceTest.sim.glitch=true;});
     await robot.getByText("Calibration pose reached").waitFor({timeout:12000});
-    await page.mouse.up();
     const resetTrace=(await simTrace()).slice(beforeReset);
     assert.equal(new Set(resetTrace.map(t=>t.key)).size,12);
-    assert(resetTrace.every(t=>Math.abs(t.goal-t.position)<=4.001));
+    const wrist=resetTrace.filter(t=>t.key==="left_wrist_flex.pos" && t.goal===0);
+    assert(wrist.length>=2 && wrist[1].at-wrist[0].at>=100,"renew the missed wrist endpoint without advancing it");
+    assert(resetTrace.every(t=>Math.abs(t.goal-t.position)<=2.001));
     assert(await page.evaluate(()=>{
       const sim=window.__workspaceTest.sim;
       return !sim.glitch && Object.entries(sim.axes).every(([k,m])=>Math.abs(m.position-sim.pose[k])<=.7);
     }));
-    console.log("PASS two-arm calibration reset, release, stale feedback, epoch fence and transient read recovery");
+    console.log("PASS two-arm calibration one-click reset, cancellation, stale feedback, epoch fence and transient read recovery");
     await page.evaluate(()=>{window.__workspaceTest.sim.on=false;});
   }
   console.log("PASS clockwise LiDAR, absolute joint target, held jog and release");

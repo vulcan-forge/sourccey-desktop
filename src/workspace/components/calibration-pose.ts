@@ -1,4 +1,4 @@
-// A reset is a held, feedback-limited jog. It never writes calibration or
+// Reset is a cancellable, feedback-limited move. It never writes calibration or
 // relies on a client-side table of motor limits.
 type Sample = Record<string,number>;
 const order = ["wrist_roll","wrist_flex","elbow_flex","shoulder_pan","shoulder_lift","gripper"];
@@ -21,20 +21,23 @@ export async function returnToPose(
   const wait=(ms:number)=>new Promise<void>(resolve=>setTimeout(resolve,ms));
   let sampled=performance.now(), tick=sampled, previous=read()?.sequence;
   const start=tick;
+  // One newer snapshot may already be buffered before the click.
+  // A second advance proves that the stream is still running.
+  let advances=0;
   // Require a new encoder sample after pressing, then require continuous
   // feedback, including between joints. Never catch up after a late frame.
   const sample=async()=>{
     for(;;){
       const live=read(), now=performance.now();
-      if (!live || now-tick>210 || now-start>90000 || !completePose(live.positions)
+      if (!live || !Number.isFinite(live.sequence) || now-tick>210 || now-start>120000 || !completePose(live.positions)
           || !completePose(live.pose) || axes.some(a=>live.pose![a.key]!==pose[a.key]))
         throw Error("Reset paused · Check connection and arm positions");
       tick=now;
-      if(now-sampled>450) throw Error("Reset paused · Waiting for feedback");
-      if(live.sequence!==previous){sampled=now;previous=live.sequence;}
+      if(now-sampled>(advances<2?450:285)) throw Error("Reset paused · Waiting for feedback");
+      if(live.sequence!==previous){sampled=now;previous=live.sequence;advances++;}
       // A missed observation can delay progress, never authorize more motion.
       // Wait here with no writes, including while settling between joints.
-      if(sampled!==start && now-sampled<150) return live.positions;
+      if(advances>=2 && now-sampled<150) return live.positions;
       await wait(20);
     }
   };
@@ -43,7 +46,7 @@ export async function returnToPose(
     const target=pose[key]!, initial=(await sample())[key]!;
     if(Math.abs(target-initial)<=tolerance) continue;
     const sign=Math.sign(target-initial);
-    let best=initial, planned=initial, moved=tick, settled=0;
+    let best=initial, planned=initial, moved=tick, settled=0, sent=0;
     progress(side+" "+joint.replaceAll("_"," "));
     while(true){
       const position=(await sample())[key]!;
@@ -58,11 +61,16 @@ export async function returnToPose(
         throw Error("Reset paused · Check "+side+" "+joint.replaceAll("_"," "));
       if((position-best)*sign>.12){best=position;moved=tick;}
       if(tick-moved>=650) throw Error("Reset paused · No progress on "+side+" "+joint.replaceAll("_"," "));
-      // At most 2 units per 60 ms, 4 ahead of live position. Never step
+      // At most 1 unit per 60 ms, 2 ahead of live position. Never step
       // backwards from noisy feedback or drive beyond the saved target.
-      const advance=Math.min(2,4-(planned-position)*sign,(target-planned)*sign);
-      if(advance>.001){
-        const next=advance>=(target-planned)*sign?target:planned+sign*advance;
+      const advance=Math.min(1,2-(planned-position)*sign,(target-planned)*sign);
+      // A successful send can still miss its short robot-side lease.
+      // While fresh, renew the same outstanding waypoint without adding
+      // distance. Never revive a lapsed stream or extend the stall timer.
+      if(sent && tick-sent>=220) throw Error("Reset paused · Waiting for feedback");
+      if(advance>.001 || (sent && tick-sent>=105 && (planned-position)*sign>0)){
+        const next=advance<=.001?planned:advance>=(target-planned)*sign?target:planned+sign*advance;
+        sent=tick;
         if(!await send(side,joint,next,sign)) throw Error("Reset paused · Check arm status");
         planned=next;
       }
