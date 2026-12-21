@@ -329,12 +329,12 @@ function ConnectedRobotDetails({ w, onPackages }: { w: Workspace; onPackages: ()
           </div>}
           </>}
           {showPad && <section className="robot-manual-controls">
-            <DriveToolbar level={level} select={setLevel} ready={available}
+            <DriveToolbar agent={w.studio.speedControl} level={level} select={setLevel} ready={available}
               locked={!armed || (!ready && !quietGap)} toggle={()=>{release();setArmed(v=>!v)}}/>
             <div className="robot-drive-layout"><div className="robot-direction-pad">{[["turn_left","Rotate left",RotateCcw],["forward","Forward",ArrowUp],["turn_right","Rotate right",RotateCw],["left","Left",ArrowLeft],["backward","Backward",ArrowDown],["right","Right",ArrowRight]].map(([direction,name,Icon])=>{const DirectionIcon=Icon as typeof ArrowUp;return <button key={direction as string} aria-label={`Move ${String(name).toLowerCase()}`} disabled={!manual || !baseReady} {...press(direction as string)}><DirectionIcon size={20}/><span>{name as string}</span></button>;})}</div><div className="robot-lift-pad"><button disabled={!manual || !liftReady} aria-label="Lift up" {...press("up")}><ArrowUp size={18}/>Lift</button><button disabled={!manual || !liftReady} aria-label="Lift down" {...press("down")}><ArrowDown size={18}/>Lower</button></div></div>
             <div className="drive-hint" role="status">{hint}
             </div>
-            <ArmPanel key={w.selected} streaming={connection?.jointStreaming===true} absolute={connection?.jointTargets===true} readFeedback={readFeedback} fault={connection?.linkEpoch} desktop control={w.studio.armControl} plan={w.studio.armPlan}
+            <ArmPanel key={w.selected} streaming={connection?.jointStreaming===true} absolute={connection?.jointTargets===true} readFeedback={readFeedback} fault={connection?.linkEpoch} desktop agent={w.studio.armAgent} expand={w.studio.expand} control={w.studio.armControl} plan={w.studio.armPlan}
               pose={capabilities?.calibration_pose} sequence={connection?.observationsReceived}
               enabled={manual} positions={connection?.observation?.state} busy={busy}
               available={side=>!busy(side) && capabilities?.arms?.[side]?.ready===true && capabilities.joint_units==="normalized"}

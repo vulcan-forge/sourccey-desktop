@@ -38,7 +38,8 @@ import {
   type AISelection,
 } from "@/workspace/lib/ai";
 import { isTauri } from "@tauri-apps/api/core";
-import { listen } from "@tauri-apps/api/event";
+import type {StudioRequest} from "./studio-commands";
+import { emit, listen } from "@tauri-apps/api/event";
 import Image from "next/image";
 import { useEffect, useRef, useState } from "react";
 import { useMobileNavigation } from "@/workspace/hooks/use-mobile-navigation";
@@ -86,6 +87,17 @@ export function Workspace() {
   const [robotConnectionsOpen, setRobotConnectionsOpen] = useState(false);
   const { setDiscover, setError } = w;
   const { setLeftOpen, setRightOpen, setRobotView, setCamera } = w;
+  const {studioCommand}=w;
+  useEffect(()=>{
+    if(!isTauri()) return;
+    const subscription=listen<{args:StudioRequest;reply:string;expires:number}>("studio-controls",({payload})=>{
+      if(!/^studio-reply-[0-9a-f-]{36}$/.test(payload.reply))return;
+      const remaining=payload.expires-Date.now();
+      const result=remaining>0 && remaining<=350 ? studioCommand.current(payload.args) : {error:"Studio request expired."};
+      void emit(payload.reply,result);
+    });
+    return ()=>{void subscription.then(remove=>remove());};
+  },[studioCommand]);
   const installTab = w.studio.install;
   useEffect(()=>{
     if(!isTauri()) return;

@@ -2,6 +2,7 @@
 import {useEffect, useImperativeHandle, useLayoutEffect, useRef, useState} from "react";
 import {ArrowRight, ChevronDown, Minus, Plus, Square} from "lucide-react";
 import {completePose,returnToPose} from "./calibration-pose";
+import type {ArmHandler} from "./studio-commands";
 import {JointStep, useJointFeedback} from "./manual-instruments";
 
 export const joints = ["shoulder_pan","shoulder_lift","elbow_flex","wrist_flex","wrist_roll","gripper"];
@@ -21,7 +22,7 @@ export function validPlan(plan:ArmPlan) {
 }
 export type ArmControl = React.MutableRefObject<((execute:boolean)=>string)|null>;
 type Props = {
-  control:ArmControl;
+  control:ArmControl; agent?:React.Ref<ArmHandler>; expand?:object;
   readFeedback?:(signal:AbortSignal)=>Promise<void>;
   enabled:boolean; positions?:Record<string,number>; available:(side:Side)=>boolean;
   absolute?:boolean; streaming?:boolean;
@@ -330,6 +331,47 @@ export function ArmPanel(props:Props) {
       }
     } finally { if (motion.current===job) cancel(); }
   }
+  function expandArms(){
+    if(details.current){
+      details.current.open=true;
+      details.current.scrollIntoView({block:"nearest"});
+    }
+  }
+  useEffect(()=>{if(props.expand)expandArms();},[props.expand]);
+  useImperativeHandle<ArmHandler,ArmHandler>(props.agent,()=>args=>{
+    const {action,side,joint,target}=args;
+    const active=motion.current;
+    if(action==="inspect")return {status:active?.reset?"resetting":active?"moving":"idle",
+      open:!!details.current?.open,enabled,step,canReset:canReset&&!active,chosen,targets,note,
+      available:{left:available("left"),right:available("right")}};
+    if(action==="cancel_arm"){
+      preview.current=null;suppress.current=true;cancel();
+      return {status:"cancelled",physicalCompletionConfirmed:false};
+    }
+    if(action==="open_arms"){expandArms();return {status:"opened"};}
+    if(active||press.current||heldButton.current||sending.current)return {error:"Arm input is busy."};
+    if(!details.current?.open || document.hidden)return {error:"Open Arm joints first."};
+    const rate=args.step??step;
+    if(!Number.isFinite(rate)||rate<.1||rate>100)return {error:"Step must be 0.1 to 100."};
+    if(action==="set_step" && args.step!=null){setSize(String(rate));return {status:"updated",step:rate};}
+    if(action==="reset_arms"){
+      if(!canReset || !props.pose)return {error:"Enable controls and check both arms and calibration."};
+      setSize(String(rate));
+      void resetArms(rate);
+      return {status:"requested",step:rate,physicalCompletionConfirmed:false};
+    }
+    if((action!=="preview" && action!=="target") || !side || !joint || target==null || !validPlan({side,joint,target}))
+      return {error:"Provide side, joint and a valid absolute target."};
+    const position=at(side,joint);
+    if(action==="target" && (!enabled || !available(side) || props.absolute===false || position==null || !Number.isFinite(position)))
+      return {error:"Check arm availability and live controls."};
+    preview.current=null;
+    choose(old=>({...old,[side]:joint}));
+    fill(old=>({...old,[side]:String(target)}));
+    if(action==="preview")return {status:"prepared",side,joint,target};
+    void move({side,joint,target,step:2,direction:Math.sign(target-position!)});
+    return {status:"requested",side,joint,target,physicalCompletionConfirmed:false};
+  });
   useImperativeHandle(props.control,()=>(execute:boolean)=>{
       if(!execute){preview.current=null;cancel();return "Arm input cancelled. The last packet expires within 300 ms.";}
       if(props.absolute===false) return "Restart Desktop to enable joint targets.";
@@ -344,7 +386,7 @@ export function ArmPanel(props:Props) {
       void move({side,joint,step:2,target,direction:Math.sign(target-value)});
       return "Requested "+side+" "+label(joint)+" to "+target+". Check the reported position.";
   });
-  async function resetArms(){
+  async function resetArms(rate=step){
     if(motion.current?.reset){cancel();return;}
     if(!canReset || !props.pose || motion.current || press.current || heldButton.current || sending.current) return;
     const job:Motion={side:"left",joint:"",step:0,direction:0,reset:true};
@@ -354,9 +396,9 @@ export function ArmPanel(props:Props) {
     const active=()=>motion.current===job && current.current.fault===epoch && !document.hidden
       && details.current?.open && current.current.enabled && sides.every(current.current.available);
     try {
-      await returnToPose(pose,step,()=>active()?current.current:undefined,
+      await returnToPose(pose,rate,()=>active()?current.current:undefined,
         (side,joint,target,direction)=>send(side,joint,target,direction),
-        label=>message("Resetting "+label+" · "+step+" units/s · Esc to stop"));
+        label=>message("Resetting "+label+" · "+rate+" units/s · Esc to stop"));
       if(active()) {
         fill({left:"",right:""});
         message("Calibration pose reached");

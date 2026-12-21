@@ -29,6 +29,108 @@ pub fn tools() -> Vec<Value> {
     schema("set_ai_default","Choose a connected provider and available model as the default for new conversations.",json!({"provider":{"type":"string","maxLength":40},"model":{"type":"string","maxLength":200}}),&["provider","model"],false),
     schema("refresh_ai_models","Refresh a connected provider's validated catalog without generating text.",json!({"provider":{"type":"string","maxLength":40}}),&["provider"],false),
     schema("disconnect_ai_provider","Disconnect a model provider from this app session. Does not revoke a vendor subscription.",json!({"provider":{"type":"string","maxLength":40}}),&["provider"],false),
+    schema(
+            "studio_controls",
+            "Operate the selected live Studio session. inspect returns tabs and control state. panel, camera, speed take matching fields. lidar takes range in metres. focus_tab/close_tab take title. clear_logs clears the view. open_arms before set_step (step in units/s), preview or target (side, joint, target; gripper 0..100). Only target and reset_arms (optional step) request physical motion. Require visible, enabled Arm joints. cancel_arm stops the active UI stream. Check inspect and observations for completion. Never retry motion automatically.",
+            json!({
+              "robot_id": {
+                "type": "string",
+                "maxLength": 128
+              },
+              "action": {
+                "type": "string",
+                "enum": [
+                  "inspect",
+                  "panel",
+                  "camera",
+                  "lidar",
+                  "speed",
+                  "clear_logs",
+                  "open_arms",
+                  "set_step",
+                  "preview",
+                  "target",
+                  "reset_arms",
+                  "cancel_arm",
+                  "focus_tab",
+                  "close_tab"
+                ]
+              },
+              "panel": {
+                "type": "string",
+                "enum": [
+                  "drive",
+                  "status",
+                  "settings",
+                  "images",
+                  "qa",
+                  "calibration",
+                  "chat"
+                ]
+              },
+              "camera": {
+                "type": "string",
+                "enum": [
+                  "all",
+                  "front_left",
+                  "front_bottom",
+                  "front_right",
+                  "wrist_left",
+                  "wrist_right"
+                ]
+              },
+              "range": {
+                "type": "integer",
+                "enum": [
+                  1,
+                  2,
+                  6
+                ]
+              },
+              "speed": {
+                "type": "string",
+                "enum": [
+                  "slow",
+                  "medium",
+                  "fast"
+                ]
+              },
+              "step": {
+                "type": "number",
+                "minimum": 0.1,
+                "maximum": 100
+              },
+              "side": {
+                "type": "string",
+                "enum": [
+                  "left",
+                  "right"
+                ]
+              },
+              "joint": {
+                "type": "string",
+                "enum": [
+                  "shoulder_pan",
+                  "shoulder_lift",
+                  "elbow_flex",
+                  "wrist_flex",
+                  "wrist_roll",
+                  "gripper"
+                ]
+              },
+              "target": {
+                "type": "number",
+                "minimum": -100,
+                "maximum": 100
+              },
+              "title": {
+                "type": "string",
+                "maxLength": 36
+              }
+            }),
+            &["robot_id", "action"],
+            false,
+        ),
     schema("set_studio_tab","Create or update a live Studio tab for a selected robot. Supply layout {title, widgets:[{type, label?, source?, wide?}]}. Up to 8 widgets. Types: battery, status, left_arm, right_arm, lidar, camera (source front_left/front_right/front_bottom/wrist_left/wrist_right), activity, note or check (label required), button (source drive/status/settings/images/qa/calibration). Never runs scripts or moves hardware.",json!({"robot_id":{"type":"string","maxLength":128},"layout":{"type":"object","maxProperties":2}}),&["robot_id","layout"],false),
     schema("open_workspace_panel","Open navigation, chat, Agents (llms), discovery (robots), status, cameras, lidar, images, drive, QA or calibration readiness, teleoperator, settings, packages or updates. Panels never start motion or maintenance. Teleoperator opens camera setup for the selected robot without starting video or motion. Never request secrets.",json!({"panel":{"type":"string","enum":["llms","robots","teleoperator","settings","packages","updates","navigation","chat","status","cameras","lidar","drive","images","qa","calibration"]}}),&["panel"],false),
     schema("desktop_update","Check or download a signed desktop update, or explicitly install and restart. Install requires a verified download and no active robot operations; it closes this app session. Polling downloads is reflected in the Updates panel.",json!({"action":{"type":"string","enum":["check","download","install"]}}),&["action"],false),
@@ -95,6 +197,25 @@ pub async fn execute(name: &str, args: &Value) -> Result<Value, String> {
         "open_slam_map" => {
             packages::slam::open_slam_package(app).await?;
             Ok(json!({"status":"opened"}))
+        }
+        "studio_controls" => {
+            use tauri::Listener;
+            let reply = format!("studio-reply-{}", uuid::Uuid::new_v4());
+            let (send, receive) = tokio::sync::oneshot::channel();
+            let listener = app.once(reply.clone(), move |event| {
+                let _ = send.send(serde_json::from_str::<Value>(event.payload()).ok());
+            });
+            let expires = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)
+                .unwrap_or_default().as_millis() as u64 + 350;
+            let result = app.emit("studio-controls", json!({"args":args,"reply":reply,"expires":expires}));
+            let response = if result.is_ok() {
+                tokio::time::timeout(std::time::Duration::from_millis(1500), receive)
+                    .await.ok().and_then(Result::ok).flatten()
+            } else { None };
+            app.unlisten(listener);
+            let value = response.ok_or("Studio did not acknowledge. Check state before any further motion.")?;
+            if let Some(reason) = value["error"].as_str() { return Err(reason.to_string()); }
+            Ok(value)
         }
         "set_studio_tab" => {
             let layout = &args["layout"];

@@ -110,3 +110,32 @@ Each tab accepts a title up to 36 characters and one to eight widgets. The six l
 - A `note` or `check` requires a label. Checkmarks reset when the tab unmounts.
 
 Layouts cannot run scripts, load external URLs, change permissions, start the robot or issue movement commands. Existing authenticated tools retain their own access checks.
+
+## Operate a live Studio window
+
+For a trusted external agent, select **Settings → Robot connections → Agent access** and use a workspace control token. Set `VULCAN_MCP_URL` to the workspace endpoint ending in `/mcp` and `VULCAN_AGENT_TOKEN_FILE` to a private file containing the token. Keep the token out of prompts and shell history. Use the same token and endpoint in your MCP client. From this checkout with Node 22 or newer, try the following commands.
+
+```sh
+node scripts/studio.mjs list
+node scripts/studio.mjs call discover_robots
+node scripts/studio.mjs describe studio_controls
+node scripts/studio.mjs ui ROBOT_ID inspect
+node scripts/studio.mjs ui ROBOT_ID open_arms
+node scripts/studio.mjs ui ROBOT_ID set_step step=10
+node scripts/studio.mjs ui ROBOT_ID preview side=left joint=wrist_flex target=20
+```
+
+Replace ROBOT_ID with the exact discovered id. The example prepares a draft. For any other tool, use `call TOOL field=value` or `call TOOL -` with a JSON object on stdin. MCP and HTTP use the same catalog. For example, send `{"name":"studio_controls","arguments":{"robot_id":"ROBOT_ID","action":"inspect"}}` to `POST /api/v1/tools/call` with bearer authentication.
+
+| Task | Tool or action |
+| --- | --- |
+| Read live data | `get_robot_observations`, `get_robot_camera`, `get_robot_logs` |
+| Navigate | `panel panel=status`, `camera camera=front_left`, `lidar range=2`, `clear_logs` (local view only) |
+| Manage dashboards | `set_studio_tab` tool, then `focus_tab` or `close_tab` with the exact title |
+| Set drive speed | `speed speed=medium` with Controls open |
+| Request physical motion | `target` with side, joint and target, or `reset_arms` with optional step in units per second |
+| Cancel the current arm stream | `cancel_arm` then verify feedback. For a robot stop use `stop_robot`. |
+
+Select the connected robot in an updated Studio window. Web also requires the updated relay. Before moving equipment, obtain explicit authorization, ensure the workspace is clear and check `inspect` for open, enabled arms and live feedback. Reset uses the robot's saved pose and moves both grippers. A requested action only acknowledges submission. Verify the result with `inspect` and fresh observations. After a timeout inspect the robot before considering another action. Commands are never queued for a future connection.
+
+The live tool cannot grant permissions, pair a device, bypass a locked control or read secrets. The available catalog depends on the client, installed packages and permissions. Use read-only tokens for monitoring.

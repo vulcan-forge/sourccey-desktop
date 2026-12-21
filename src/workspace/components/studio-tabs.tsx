@@ -1,6 +1,7 @@
 "use client";
 import { useCallback, useRef, useState, type ReactNode } from "react";
 import { ArrowUpRight, PanelsTopLeft, X } from "lucide-react";
+import type {ArmHandler,SpeedControl} from "./studio-commands";
 import { validPlan, type ArmPlan, type ArmControl } from "./arm-panel";
 import { cameraKeys, HardwareStatus, motorHealth } from "./station-overview";
 
@@ -39,6 +40,9 @@ function layoutPrompt(text:string) {
 
 export function useStudioTabs(robot:string|null, view:string, change:(view:string)=>void, show:(v:boolean)=>void) {
   const current = useRef(robot);
+  const armAgent=useRef<ArmHandler|null>(null);
+  const speedControl=useRef<SpeedControl|null>(null);
+  const [expand,setExpand]=useState<{robot:string}>();
   const armControl:ArmControl = useRef(null);
   const [proposal,propose]=useState<{robot:string;plan:ArmPlan}>();
   const [zoom,setZoom]=useState<{robot:string;range:number}>();
@@ -87,7 +91,15 @@ export function useStudioTabs(robot:string|null, view:string, change:(view:strin
     setTabs(list=>list.filter(t=>t.key!==view));
     change("status");
   }
-  return {owned,active,install,consume,remove,change,armControl,
+  function openPanel(panel:string) {
+    if(panel!=="chat") change(panel);
+    show(panel!=="chat");
+  }
+  return {owned,active,install,consume,remove,change,armControl,armAgent,speedControl,openPanel,
+    openArms(){if(robot){setExpand({robot});openPanel("drive");}},
+    expand:expand?.robot===robot?expand:undefined,
+    showRange(range:number){if(robot){setZoom({robot,range});openPanel("drive");}},
+    closeTab(key:string){setTabs(list=>list.filter(t=>t.key!==key));if(key===view)change("status");},
     armPlan:proposal && proposal.robot===robot ? proposal.plan : undefined,
     zoom:zoom && zoom.robot===robot ? zoom : undefined};
 }

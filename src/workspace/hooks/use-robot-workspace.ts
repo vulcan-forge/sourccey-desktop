@@ -1,4 +1,5 @@
 "use client";
+import {useStudioCommands} from "../components/studio-commands";
 import {useStudioTabs} from "../components/studio-tabs";
 import { useRobotActivity } from "../components/robot-activity";
 import { workspaceFetch, desktopInfo, socketEndpoint } from "@/workspace/lib/transport";
@@ -89,6 +90,8 @@ export function useRobotWorkspace(defaultAI?: AISelection) {
   const runtime = useRobotRuntime(selected, rightOpen && robotView !== "status");
   const activity = useRobotActivity(selected, runtime.fresh && runtime.snapshot?.robotId === selected,
     runtime.snapshot?.robotId === selected ? runtime.connection?.hostControl : undefined);
+  const studioCommand=useStudioCommands(studio,selected && connected.includes(selected)?selected:null,
+    robotView,rightOpen,camera,setCamera,activity.clear);
   const chat = chats.find((c) => c.id === chatId);
   const isStopped = !!selected && stopped.includes(selected);
   const local = nativeLinks(isTauri(), robots, connected);
@@ -547,7 +550,7 @@ export function useRobotWorkspace(defaultAI?: AISelection) {
     void runtime.refresh();
   };
   return {
-    activity, studio,
+    activity, studio, studioCommand,
     runtime,
     applyToolResults,
     appendMessages,

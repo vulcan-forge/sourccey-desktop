@@ -62,10 +62,11 @@ await page.addInitScript(({ frame,profile }) => {
     }
   },20);
   const connection = () => ({ connected: true, provider: 'codex', model: 'codex-test', connections: [{ provider: 'codex', model: 'codex-test', models: [{ id: 'codex-test', name: 'Test Codex' }] }], tools: [] });
+  state.callbacks=[];
   window.isTauri = true;
   window.__TAURI_EVENT_PLUGIN_INTERNALS__ = {unregisterListener:()=>{}};
   window.__TAURI_INTERNALS__ = {
-    transformCallback: () => 1, unregisterCallback: () => {},
+    transformCallback: callback => state.callbacks.push(callback), unregisterCallback: () => {},
     invoke: async (command, args = {}) => {
       state.calls.push({ command, args });
       if (command === 'desktop_list_serial_ports') return [
@@ -222,6 +223,13 @@ await page.addInitScript(({ frame,profile }) => {
         return;
       }
       if (command === 'desktop_setup_progress') return { running: false, status: state.installed ? 'success' : null, percent: state.installed ? 100 : 0, log: [] };
+      if(command==='plugin:event|listen' && args.event==='studio-controls') {
+        state.command=(argsIn,ttl=350)=>{
+          const reply="studio-reply-"+crypto.randomUUID();
+          state.callbacks[args.handler-1]({payload:{args:argsIn,reply,expires:Date.now()+ttl}});
+          return state.calls.findLast(call=>call.command==="plugin:event|emit" && call.args.event===reply)?.args.payload;
+        };
+      }
       if (command.startsWith('plugin:event|')) return 1;
       if (command === 'get_desktop_environment_settings') throw new Error('No custom settings');
       return null;
@@ -683,9 +691,19 @@ try {
     await robot.getByLabel("Joint step",{exact:true}).fill("100");
     const beforeReset=(await simTrace()).length;
     const stopReset=robot.getByRole("button",{name:"Stop reset",exact:true});
-    await reset.click();
+    const command=(args,ttl=350)=>page.evaluate(([values,ms])=>window.__workspaceTest.command({robot_id:"lan-test",...values},ms),[args,ttl]);
+    assert.match((await command({action:"reset_arms"},-5)).error,/expired/);
+    assert.match((await command({action:"reset_arms",robot_id:"another"})).error,/Select/);
+    assert.equal((await command({action:"preview",side:"left",joint:"shoulder_pan",target:32})).status,"prepared");
+    assert.equal((await simTrace()).length,beforeReset);
+    assert.equal((await command({action:"inspect"})).arms.open,true);
+    // Wait for the new calibration to reach the client, as a UI click does.
+    await page.waitForFunction(()=>window.__workspaceTest.command({robot_id:"lan-test",action:"inspect"}).arms?.canReset);
+    const submitted=await command({action:"reset_arms",step:100});
+    assert.equal(submitted.status,"requested",JSON.stringify(submitted));
     await page.waitForFunction(n=>window.__workspaceTest.sim.trace.length>n,beforeReset);
-    await stopReset.click();
+    assert.match((await command({action:"reset_arms"})).error,/busy/);
+    assert.equal((await command({action:"cancel_arm"})).status,"cancelled");
     const released=(await simTrace()).length;
     await page.waitForTimeout(600);
     assert.equal((await simTrace()).length,released,"Stop reset cancels motion");
