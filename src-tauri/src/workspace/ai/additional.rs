@@ -40,7 +40,7 @@ pub(super) async fn check(provider: &str) -> Result<(), Error> {
 }
 
 const DENY: &str = r#"{"agentMode":"","toolPermission":"strict","permissions":{"deny":["command(*)","read_file(*)","write_file(*)","read_url(*)","execute_url(*)","mcp(*)"]}}"#;
-pub(super) async fn chat(provider: &str, history: &[Value]) -> ApiResult {
+pub(super) async fn chat(provider: &str, history: &[Value], enabled: bool) -> ApiResult {
     check(provider).await?;
     let directory = subscription::WorkingDirectory::new()?;
     let mut c = client(provider)?;
@@ -59,7 +59,7 @@ pub(super) async fn chat(provider: &str, history: &[Value]) -> ApiResult {
             "stream-json",
         ]);
     }
-    let input=json!({"instruction":"Answer the final message. You have no robot access. Never claim to have observed or controlled a robot.","messages":history}).to_string();
+    let input=json!({"instruction":if enabled {super::SYSTEM} else {"Answer the final message. You have no robot access. Never claim to have observed or controlled a robot."},"messages":history}).to_string();
     let input = if provider == "antigravity" {
         json!({"event":"user","message":{"content":input}}).to_string() + "\n"
     } else {

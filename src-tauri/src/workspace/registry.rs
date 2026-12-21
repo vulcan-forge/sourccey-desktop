@@ -23,6 +23,7 @@ struct Access {
     admin: bool,
     control: bool,
     created: Instant,
+    agent_robot: Option<String>,
     tool_budget: Option<std::sync::Arc<std::sync::atomic::AtomicUsize>>,
 }
 struct Bridge {
@@ -195,11 +196,11 @@ pub(super) struct ToolSession {
 impl Drop for ToolSession {
     fn drop(&mut self) { store().tokens.remove(&hash(&self.token)); }
 }
-pub(super) fn client_session(owner_token: &str) -> Result<ToolSession> {
+pub(super) fn client_session(owner_token: &str, selected:Option<&str>) -> Result<ToolSession> {
     let mut a = access(owner_token)?;
     if !a.admin || a.bridge.is_some() { return Err(error(StatusCode::FORBIDDEN,"Desktop owner access required.")); }
     let token = secret();
-    a.admin=false; a.control=false;
+    a.admin=false; a.control=false; a.agent_robot=selected.map(str::to_owned);
     a.tool_budget = Some(std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(12)));
     store().tokens.insert(hash(&token), a);
     Ok(ToolSession { token })
@@ -251,10 +252,48 @@ fn native_workspace(a:&Access)->bool {NATIVE_WORKSPACES.get().is_some_and(|items
 fn can_control(a:&Access)->bool {a.admin || a.control}
 pub(super) fn native_owner(token:&str)->bool {access(token).is_ok_and(|a|a.admin && a.tool_budget.is_none() && native_workspace(&a))}
 pub(super) const AGENT_TOOLS:&[&str]=&["list_bridges","discover_robots","get_robot_status","get_robot_logs"];
+// A per-turn credential can read sensors. Changes are proposals sent
+// back to the originating Studio view. It never holds operator authority.
+const PROPOSALS:&[&str]=&["studio_controls","set_studio_tab","drive_robot","step_robot_joint","stop_robot"];
+const SENSORS:&[&str]=&["get_robot_capabilities","get_robot_observations","get_robot_actions","get_robot_events","get_robot_camera"];
+pub(super) fn connected_tools()->Vec<&'static str>{
+    AGENT_TOOLS.iter().chain(SENSORS).chain(PROPOSALS).copied().collect()
+}
+fn proposal_tools()->Vec<Value>{
+    super::execution::tools(false).into_iter().chain(super::app_tools::tools())
+        .filter(|t|PROPOSALS.contains(&t["name"].as_str().unwrap_or_default()))
+        .map(|mut t|{
+            let name=t["name"].clone();
+            let schema=&mut t["inputSchema"];
+            schema["properties"].as_object_mut().unwrap().remove("robot_id");
+            schema["required"].as_array_mut().unwrap().retain(|k|k!="robot_id");
+            if name=="drive_robot" {
+                schema["properties"].as_object_mut().unwrap()
+                    .retain(|k,_|matches!(k.as_str(),"direction"|"speed"|"duration_ms"));
+            }
+            if name=="step_robot_joint" {
+                schema["properties"].as_object_mut().unwrap()
+                    .retain(|k,_|matches!(k.as_str(),"side"|"joint"|"delta"));
+                schema["required"]=json!(["side","joint","delta"]);
+                schema["properties"]["delta"]=json!({"type":"number","minimum":-5,"maximum":5});
+            }
+            t["description"]=json!(format!("Request in the user's selected Studio window. Motion needs operator approval. Submit only one per turn. {}",t["description"].as_str().unwrap_or_default()));
+            t
+        }).collect()
+}
 async fn tools_for_access(a:&Access)->Value {
     let mut definitions=if can_control(a){owner_tools().await}else{tools()};
     definitions.as_array_mut().unwrap().retain(|tool| !super::app_tools::is_tool(tool["name"].as_str().unwrap_or("")) && (native_workspace(a)||(!super::harness::is_tool(tool["name"].as_str().unwrap_or(""))&&tool["name"]!="get_slam_status")));
-    if a.tool_budget.is_some(){definitions.as_array_mut().unwrap().retain(|t| AGENT_TOOLS.contains(&t["name"].as_str().unwrap_or("")));return definitions;}
+    if a.tool_budget.is_some(){
+        let native=native_workspace(a);
+        let list=definitions.as_array_mut().unwrap();
+        list.retain(|t| {
+            let name=t["name"].as_str().unwrap_or_default();
+            AGENT_TOOLS.contains(&name) || (native && a.agent_robot.is_some() && SENSORS.contains(&name))
+        });
+        if native {list.extend(proposal_tools());}
+        return definitions;
+    }
     if !native_workspace(a) {
         definitions.as_array_mut().unwrap().retain(|t| !t["name"].as_str().unwrap_or("").ends_with("_camera_teleop"));
     } else if !can_control(a) {
@@ -308,9 +347,27 @@ async fn metered_dispatch(a: &Access, name: &str, args: &Value, native_token: Op
 }
 async fn dispatch(a: &Access, name: &str, args: &Value, native_token: Option<&str>) -> Result<Value> {
     if let Some(budget) = &a.tool_budget {
-        if !AGENT_TOOLS.contains(&name){return Err(error(StatusCode::FORBIDDEN,"Agent tools are read-only."));}
+        if !(AGENT_TOOLS.contains(&name) || (native_workspace(a) && (PROPOSALS.contains(&name) || SENSORS.contains(&name)))) {
+            return Err(error(StatusCode::FORBIDDEN,"Unavailable in connected agent sessions."));
+        }
         if budget.fetch_update(std::sync::atomic::Ordering::SeqCst,std::sync::atomic::Ordering::SeqCst,|n|n.checked_sub(1)).is_err() {
             return Err(error(StatusCode::TOO_MANY_REQUESTS,"This client response reached its robot tool-call limit."));
+        }
+        if PROPOSALS.contains(&name) {
+            let tool=proposal_tools().into_iter().find(|t| t["name"]==name)
+                .ok_or_else(||error(StatusCode::FORBIDDEN,"Unknown Studio request."))?;
+            super::execution::validate_schema(&tool["inputSchema"],args)
+                .map_err(|msg|error(StatusCode::BAD_REQUEST,&msg))?;
+            return Ok(json!({"studioRequest":{"name":name,"arguments":args},"status":"proposed","executed":false}));
+        }
+        if SENSORS.contains(&name) && (a.agent_robot.is_none() || a.agent_robot.as_deref()!=args["robot_id"].as_str()){
+            return Err(error(StatusCode::FORBIDDEN,"Read the selected robot only."));
+        }
+        if SENSORS.contains(&name) {
+            let id=args["robot_id"].as_str().unwrap_or_default();
+            let robot=robot_for_access(a,id)?;
+            super::ai::claim(robot["localId"].as_str().unwrap_or(id)).await
+                .map_err(|msg|error(StatusCode::PAYMENT_REQUIRED,&msg))?;
         }
     }
     if !args.is_object() {
@@ -500,6 +557,7 @@ async fn new_workspace() -> Result<Json<Value>> {
             bridge: None,
             admin: true,
             control: false,
+            agent_robot: None,
             tool_budget: None,
             created: Instant::now(),
         },
@@ -553,6 +611,7 @@ async fn agent_token(h: HeaderMap, Json(body):Json<Value>) -> Result<Json<Value>
             bridge: None,
             admin: false,
             control,
+            agent_robot: None,
             tool_budget: None,
             created: Instant::now(),
         },
@@ -621,6 +680,7 @@ async fn pair(Json(v): Json<Value>) -> Result<Json<Value>> {
             bridge: Some(id.clone()),
             admin: false,
             control: false,
+            agent_robot: None,
             tool_budget: None,
             created: Instant::now(),
         },
@@ -778,7 +838,7 @@ async fn mcp(h: HeaderMap, body: axum::body::Bytes) -> Response {
             return rpc_error(-32602, "Invalid initialization parameters");
         }
         "initialize" => {
-            json!({"protocolVersion":"2025-11-25","capabilities":{"tools":{}},"serverInfo":{"name":"vulcan-robotics","version":env!("CARGO_PKG_VERSION")},"instructions":if a.tool_budget.is_some() {"Read-only robot telemetry."} else if native_workspace(&a) {super::harness::SYSTEM_PROMPT} else {"Robot observations and bounded execution tools. Execution requires full tool access, fresh observations and advertised capabilities."}})
+            json!({"protocolVersion":"2025-11-25","capabilities":{"tools":{}},"serverInfo":{"name":"vulcan-robotics","version":env!("CARGO_PKG_VERSION")},"instructions":if a.tool_budget.is_some() {"Read telemetry and propose one Studio action per turn. Proposals never move a robot by themselves."} else if native_workspace(&a) {super::harness::SYSTEM_PROMPT} else {"Robot observations and bounded execution tools. Execution requires full tool access, fresh observations and advertised capabilities."}})
         }
         "ping" => json!({}),
         "tools/list" => {
@@ -863,9 +923,29 @@ mod tests {
         assert_eq!(result["content"][1]["data"],"YWJjZA==");
     }
     #[tokio::test]
+    async fn connected_agent_can_propose_but_cannot_actuate_or_administer() {
+        let root=new_workspace().await.unwrap().0["token"].as_str().unwrap().to_owned();
+        trust_native_owner(&root);
+        let lease=client_session(&root,Some("selected")).unwrap();
+        let a=access(&lease.token).unwrap();
+        let catalog=tools_for_access(&a).await;
+        for name in connected_tools(){
+            assert!(catalog.as_array().unwrap().iter().any(|t|t["name"]==name),"{name}");
+        }
+        assert_eq!(run_tool(&a,"get_robot_camera",&json!({"robot_id":"other","camera":"front_left"})).await.unwrap_err().0,StatusCode::FORBIDDEN);
+        let request=json!({"action":"reset_arms","step":10});
+        let value=run_tool(&a,"studio_controls",&request).await.unwrap();
+        assert_eq!(value["executed"],false);
+        assert_eq!(value["studioRequest"]["arguments"],request);
+        assert!(run_tool(&a,"install_package",&json!({})).await.is_err());
+        assert!(run_tool(&a,"studio_controls",&json!({"action":"reset_arms","robot_id":"other"})).await.is_err());
+        assert!(run_tool(&a,"drive_robot",&json!({"direction":"left","duration_ms":5000})).await.is_err());
+        assert!(!a.control && !a.admin);
+    }
+    #[tokio::test]
     async fn native_client_credentials_are_bounded_and_revoked_on_drop() {
         let root=new_workspace().await.unwrap().0["token"].as_str().unwrap().to_owned();
-        let lease=client_session(&root).unwrap();
+        let lease=client_session(&root,Some("selected")).unwrap();
         let token=lease.token.clone();
         let a=access(&token).unwrap();
         assert!(!a.admin && !a.control && !native_owner(&token));
@@ -876,7 +956,7 @@ mod tests {
         drop(lease);
         assert!(access(&token).is_err());
         assert!(access(&root).is_ok());
-        assert!(client_session("not-owner").is_err());
+        assert!(client_session("not-owner",None).is_err());
     }
     #[tokio::test]
     async fn harness_access_uses_native_workspace_permissions_and_shared_mcp_catalog() {
@@ -898,7 +978,7 @@ mod tests {
         assert!(!catalog.as_array().unwrap().iter().any(|t|t["name"]=="capture_harness_camera"));
         assert_eq!(run_tool(&reader,"annotate_harness_camera",&json!({"robot_id":"missing","visual_id":"missing","markers":[]})).await.unwrap_err().0,StatusCode::FORBIDDEN);
         assert!(run_tool(&full_access,"get_harness_visual",&json!({"robot_id":"outside-workspace","visual_id":"missing"})).await.is_err());
-        let lease=client_session(&root).unwrap();
+        let lease=client_session(&root,Some("selected")).unwrap();
         assert!(run_tool(&access(&lease.token).unwrap(),"get_harness_capabilities",&json!({})).await.is_err());
     }
     fn auth(token: &str) -> HeaderMap {

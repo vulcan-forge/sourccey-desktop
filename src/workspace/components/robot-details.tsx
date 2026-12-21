@@ -290,7 +290,7 @@ function ConnectedRobotDetails({ w, onPackages }: { w: Workspace; onPackages: ()
 
         <SectionTabs desktop value={section} onChange={next=>{setSection(next);setFeed("all");if(next!=="drive" && next!=="teleoperator")setArmed(false);if(next==="drive")setPreview(true)}}><StudioTabButtons tabs={w.studio}/></SectionTabs>
         {w.studio.active && <StudioTab key={w.studio.active.key} tabs={w.studio} telemetry={connection?.observation?.telemetry}
-          fresh={fresh} lidar={<LidarView leftPan={connection?.observation?.state?.["left_shoulder_pan.pos"]} zoom={w.studio.zoom} value={lidar} fresh={fresh}/>} activity={<ActivityList activity={w.activity}/>}
+          fresh={fresh} lidar={<LidarView leftPan={connection?.observation?.state?.["left_shoulder_pan.pos"]} rightPan={connection?.observation?.state?.["right_shoulder_pan.pos"]} zoom={w.studio.zoom} value={lidar} fresh={fresh}/>} activity={<ActivityList activity={w.activity}/>}
           camera={name=><CameraFeed key={JSON.stringify([w.selected,name])} id={w.selected!} name={name} active={fresh && !!cameras.find(c=>c.name===name)?.imageAvailable}/>}/>}
         {section==="settings" && <SshSettings key={String(w.selected)+info.ip} robot={w.selected||""} ip={info.ip}/>}
         {(section==="cameras"||section==="images")&&<section>
@@ -306,10 +306,10 @@ function ConnectedRobotDetails({ w, onPackages }: { w: Workspace; onPackages: ()
             : cameras).filter(c=>feed==="all"||feed===c.name).map(c=>
             <CameraFeed key={JSON.stringify([w.selected,section,c.name,photo])} id={w.selected!} name={c.name} active={runtime.fresh&&c.imageAvailable} still={section==="images"}/>
           )}
-            {section==="cameras" && feed==="all" && <LidarView leftPan={connection?.observation?.state?.["left_shoulder_pan.pos"]} zoom={w.studio.zoom} value={lidar} fresh={runtime.fresh}/>}
+            {section==="cameras" && feed==="all" && <LidarView leftPan={connection?.observation?.state?.["left_shoulder_pan.pos"]} rightPan={connection?.observation?.state?.["right_shoulder_pan.pos"]} zoom={w.studio.zoom} value={lidar} fresh={runtime.fresh}/>}
           </div>
         </section>}
-        {section==="lidar"&&(lidar?<LidarView leftPan={connection?.observation?.state?.["left_shoulder_pan.pos"]} zoom={w.studio.zoom} value={lidar} fresh={runtime.fresh}/>:<p className="robot-note">Waiting for a LiDAR scan.</p>)}
+        {section==="lidar"&&(lidar?<LidarView leftPan={connection?.observation?.state?.["left_shoulder_pan.pos"]} rightPan={connection?.observation?.state?.["right_shoulder_pan.pos"]} zoom={w.studio.zoom} value={lidar} fresh={runtime.fresh}/>:<p className="robot-note">Waiting for a LiDAR scan.</p>)}
         {(section==="qa"||section==="calibration")&&<Diagnostics key={section} calibration={section==="calibration"} fresh={runtime.fresh} caps={capabilities} cameras={cameras.map(c=>({name:c.name,ok:c.imageAvailable}))} lidar={(lidar as {healthy?:boolean}|undefined)?.healthy}/>}
         {(section==="drive" || section==="teleoperator")&&<section id="robot-drive-panel" aria-label="Full controls">
           <div className="drive-console">
@@ -325,7 +325,7 @@ function ConnectedRobotDetails({ w, onPackages }: { w: Workspace; onPackages: ()
           {preview && <div className="robot-camera-grid">
             {[...cameraKeys.map(name=>cameras.find(c=>c.name===name)||{name,imageAvailable:false}),...cameras.filter(c=>!cameraKeys.includes(c.name))].map(c=>
               <CameraFeed key={JSON.stringify([w.selected,c.name])} id={w.selected!} name={c.name} active={runtime.fresh&&c.imageAvailable}/>)}
-            <LidarView leftPan={connection?.observation?.state?.["left_shoulder_pan.pos"]} zoom={w.studio.zoom} value={lidar} fresh={runtime.fresh}/>
+            <LidarView leftPan={connection?.observation?.state?.["left_shoulder_pan.pos"]} rightPan={connection?.observation?.state?.["right_shoulder_pan.pos"]} zoom={w.studio.zoom} value={lidar} fresh={runtime.fresh}/>
           </div>}
           </>}
           {showPad && <section className="robot-manual-controls">

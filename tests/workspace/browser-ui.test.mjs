@@ -194,6 +194,10 @@ await page.addInitScript(({ frame,profile }) => {
         if (args.action === 'models') return {ok:true,data:{models:[{id:'codex-test',name:'Test Codex'}]}};
         if (args.action === 'connect') { state.connected = true; return { ok: true, data: connection() }; }
         if (args.action === 'disconnect') { state.connected = false; return { ok: true, data: { connected: false } }; }
+        if (args.action==='chat' && args.body.messages.at(-1).content.startsWith("Request paired reset")) {
+          if(!args.body.toolsEnabled || args.body.studioRobot!=="lan-test" || !args.body.messages.at(-1).content.includes("studio_controls"))throw Error("Missing automatic tools");
+          return {ok:true,data:{message:'<studio_call>{"name":"studio_controls","arguments":{"action":"reset_arms","step":10}}</studio_call>',tools:[]}};
+        }
         if (args.action === 'chat' && args.body.messages.at(-1).content.includes("[Studio UI]")) {
           return {ok:true,data:{message:'<studio>{"title":"Power","widgets":[{"type":"battery"},{"type":"left_arm"}]}</studio>',tools:[]}};
         }
@@ -1045,6 +1049,14 @@ try {
   await page.getByRole('dialog',{name:'Desktop agents'}).waitFor({state:'hidden'});
   await page.getByRole('combobox',{name:'Chat model'}).waitFor();
   const draft=page.getByRole('textbox', { name: 'Message your robot' });
+  const beforeReview=await page.evaluate(()=>window.__workspaceTest.sim.trace.length);
+  await draft.fill("Request paired reset");
+  await page.getByRole('button',{name:'Send message'}).click();
+  const review=page.getByRole("group",{name:"Review Studio action"});
+  await review.getByRole("button",{name:"Run once"}).waitFor({timeout:5000});
+  assert.equal(await page.evaluate(()=>window.__workspaceTest.sim.trace.length),beforeReview);
+  await review.getByRole("button",{name:"Cancel"}).click();
+  await review.waitFor({state:"hidden"});
   await draft.fill('Make a power dashboard tab');
   await page.getByRole('button', {name:'Send message'}).click();
   await robot.locator('.studio-tab').getByText('75%').waitFor({timeout:6000});

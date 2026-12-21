@@ -1,5 +1,15 @@
 # App tools, API and MCP
 
+## Connected Studio agents
+
+Connect an agent in **Agents**, select a robot and ask in chat. **Tools → Robot tools** defaults on for a connected robot and remembers your choice for the conversation. No MCP file, API key for Studio tools, or manual token setup is required. Provider authentication, existing Vulcan account and task limits, and the Desktop approval for remote agent requests still apply.
+
+Codex and Claude Code get a temporary Studio MCP connection. The token expires at the end of the turn and permits at most 12 calls. Direct sensor reads are restricted to the selected Desktop robot. Grok Build, Antigravity and local models use structured requests interpreted by Studio. These connectors receive no workspace bearer token. The web client handles requests against its own selection. Tools depend on installed versions and model support for structured replies.
+
+Try “Open the arm controls”, “Set Step to 50”, “Show the left wrist camera”, or “Prepare a reset of both arms at 10 units per second”. A requested move appears beside chat for operator review. **Run once** approves that request for the current selection. Approval expires after 30 seconds or when the window loses focus. A request is never confirmation of physical motion. Check fresh telemetry. A new turn can use the previous tool result as context. Camera frames stay in the tool result unless a native vision tool is used.
+
+Connected chat has no authority to manage credentials, install software, start motors over SSH or grant itself extra permissions. The manual MCP setup below is for independent external clients.
+
 Open **Settings → Robot connections → Agent access**. The UI defaults to
 `robots:read` and offers setup templates for Gemini CLI and Grok Build.
 Choose `workspace:control` only for a trusted controller. The desktop
@@ -27,7 +37,7 @@ Native app tools include package catalog/progress, LeRobot installation/repair/
 removal, reviewed model previews and downloads, cancellation/retry/removal, SLAM
 connection and map APIs, model connection inspection/default/refresh/disconnect,
 opening app panels, and signed desktop update check/download/install.
-The built-in Codex and Claude Code sessions have a narrower read-only tool list. Tools never retrieve
+Built-in agent sessions have a scoped tool catalog and can propose motion for review. Tools never retrieve
 stored credentials. Package/AI/update operations require the
 actual native workspace, not a separately created bridge workspace.
 

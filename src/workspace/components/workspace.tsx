@@ -1,5 +1,6 @@
 "use client";
 import {useReloadRecovery} from "../hooks/use-reload-recovery";
+import {useAgentTools} from "./agent-tools";
 import {studioPrompt} from "./studio-tabs";
 import { effortName, modelName } from "./model-controls";
 import { robotIdentity } from "./station-overview";
@@ -153,8 +154,8 @@ export function Workspace() {
   const displayModel = modelName(selectedModel?.name || selection?.model || "Choose a model");
   const speed = selectedModel?.supportsFast ? (selection?.fast ? "Fast" : "Standard") : "";
   const settingsLabel = [effort, speed].filter(Boolean).join(" · ");
-  const chatOnly = selection?.provider === "local" || selection?.provider === "grok" || selection?.provider === "antigravity";
-  const toolsEnabled = !chatOnly && (w.chat?.toolsEnabled ?? Boolean(w.selected));
+  const toolsEnabled = !!w.selected && w.connected.includes(w.selected) && (w.chat?.toolsEnabled ?? true);
+  const agentTools=useAgentTools(w,toolsEnabled,JSON.stringify([selection?.provider,selection?.model]),w.runtime.connection?.linkEpoch);
   const browseModels = (provider: AIProviderId | null = null) => {
     setModelFilter(provider);
     setModelPickerOpen(true);
@@ -222,6 +223,7 @@ export function Workspace() {
   const sendMessage = async () => {
     const text = w.draft.trim();
     if (!text) return;
+    agentTools.clear();
     // Execution always comes from the operator, never from generated text.
     if (/^(execute|cancel|stop) arm[.!]?$/i.test(text)) {
       const answer=w.studio.armControl.current?.(/^execute/i.test(text)) ?? "Open Arm joints and prepare a target first.";
@@ -265,9 +267,9 @@ export function Workspace() {
     w.setNotice("");
     try {
       const reply = await ai.send(
-        [...history, { role: "user", content: w.selected && w.connected.includes(w.selected) ? studioPrompt(text) : text }],
+        [...history, { role: "user", content: toolsEnabled ? agentTools.prompt(studioPrompt(text)) : text }],
         selection,
-        toolsEnabled
+        toolsEnabled, w.selected ?? undefined
       );
       w.applyToolResults(reply.tools);
       if (
@@ -280,11 +282,12 @@ export function Workspace() {
         )
       )
         void ai.reload();
-      const answer = w.studio.consume(text,reply.message,target=>{
+      const handled=await agentTools.handle(reply.message,id,reply.tools);
+      const answer = handled ?? (!toolsEnabled ? reply.message : w.studio.consume(text,reply.message,target=>{
         if(target==="agents") openAI();
         if(target==="preferences") setSettingsOpen(true);
         if(target==="chat") w.setRightOpen(false);
-      });
+      }));
       w.appendMessages(id, [
         ...reply.tools.map((tool) => ({
           role: "tool" as const,
@@ -632,6 +635,7 @@ export function Workspace() {
           </div>
           {(ai.connection || (!w.discover && w.selected)) && (
             <div className="composer-area">
+              {agentTools.panel}
               {ai.connection && !available && (
                 <p className="model-unavailable" role="status">
                   This chat’s model is disconnected. Choose another model to
@@ -683,7 +687,7 @@ export function Workspace() {
                             <Sparkles size={16} />
                             <span>
                               Robot tools
-                              <small>Read-only discovery, status and logs</small>
+                              <small>Connected automatically · Review motion before it runs</small>
                             </span>
                           </span>
                           <input
@@ -691,7 +695,7 @@ export function Workspace() {
                             role="switch"
                             aria-label="Robot tools"
                             checked={toolsEnabled}
-                            disabled={chatOnly || ai.pending}
+                            disabled={!w.selected || ai.pending}
                             onChange={(e) => {
                               const id = w.chatId || w.newChat();
                               w.setChatTools(id, e.target.checked);

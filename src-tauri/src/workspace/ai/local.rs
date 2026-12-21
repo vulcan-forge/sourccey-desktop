@@ -98,9 +98,9 @@ fn reply(data: &Value) -> ApiResult {
         .ok_or_else(invalid_response)?;
     Ok(Json(json!({"message":message,"tools":[]})))
 }
-pub(super) async fn chat(model: &Model, history: &[Value]) -> ApiResult {
+pub(super) async fn chat(model: &Model, history: &[Value], enabled: bool) -> ApiResult {
     let mut messages = vec![
-        json!({"role":"system","content":"You are Vulcan Studio in text-only mode. You cannot see or control the robot. Never invent telemetry."}),
+        json!({"role":"system","content":if enabled {super::SYSTEM} else {"You are Vulcan Studio in text-only mode. You cannot see or control the robot. Never invent telemetry."}}),
     ];
     messages.extend(
         history
@@ -152,6 +152,7 @@ mod tests {
         let output = chat(
             &model,
             &[json!({"role":"user","content":"Hi","extra":"omit"})],
+            false,
         )
         .await
         .unwrap();

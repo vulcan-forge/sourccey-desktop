@@ -3868,3 +3868,13 @@ dialog.ai-dialog.model-dialog[open] {display:flex;flex-direction:column}
   background: #d7aa63;
   box-shadow: none;
 }
+.studio-agent-review {
+  display:flex; align-items:center; gap:8px; flex-wrap:wrap;
+  background:#161e29; padding:12px; margin:0 0 8px; border:1px solid #ffffff20;
+  border-radius:14px; color:#f1f5f9; font-size:13px;
+}
+.studio-agent-review span {flex:1 1 160px; overflow-wrap:anywhere}
+.studio-agent-review small {display:block; margin-top:4px; color:#a3b2c7}
+.studio-agent-review button {font:inherit; padding:8px 12px; border-radius:9px; background:#ffffff0a; cursor:pointer}
+.studio-agent-review button:last-child {background:#fa9952; color:#17120f; font-weight:600}
+.studio-agent-review button:hover {filter:brightness(1.08)}

@@ -270,7 +270,7 @@ export function AIConnections({
                                     <AgentLogo provider={id} size={28} />
                                     <div>
                                         <strong>{name}</strong>
-                                        <small>{current?.models[0]?.name ?? 'On this computer'} · Text chat</small>
+                                        <small>{current?.models[0]?.name ?? 'On this computer'} · Studio tools</small>
                                     </div>
                                     <button disabled={locked} className={linked ? '' : 'agent-connect'}
                                         aria-label={linked ? 'Disconnect Local model' : show ? 'Close local setup' : 'Set up Local model'}
@@ -314,7 +314,7 @@ export function AIConnections({
                                 <AgentLogo provider={id} size={28} />
                                 <div>
                                     <strong>{name}</strong>
-                                    <small role="status">{!phase && !linked && <span className="spinner" aria-hidden />}{detail}{(id === 'grok' || id === 'antigravity') && ' · Text chat'}</small>
+                                    <small role="status">{!phase && !linked && <span className="spinner" aria-hidden />}{detail}{(id === 'grok' || id === 'antigravity') && ' · Studio tools'}</small>
                                 </div>
                                 <button disabled={(!canCancel && locked) || (!linked && (!phase || phase === 'restart'))}
                                     className={linked || show ? '' : 'agent-connect'}
@@ -430,7 +430,7 @@ export function AIConnections({
                             job.request.model || 'Desktop default', job.request.effort,
                             job.request.fast ? 'Fast · increased usage' : 'Standard speed'
                         ].filter(Boolean).join(' · ')}</p>}
-                        <p>{job.request.toolsEnabled ? 'Read-only robot tools enabled' : 'Chat only'}</p>
+                        <p>{job.request.toolsEnabled ? 'Robot tools · Motion requires review in Studio' : 'Chat only'}</p>
                         <div className="remote-history">
                             {job.request.messages.map((m, i) => (
                                 <p key={i}>

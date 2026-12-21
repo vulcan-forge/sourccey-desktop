@@ -9,7 +9,7 @@ export type StudioRequest = Partial<ArmPlan> & {
 };
 export type StudioReply = {error:string} | {status:string; [key:string]:unknown};
 export type ArmHandler = (request:StudioRequest)=>StudioReply;
-export type SpeedControl = {level:number; select:(level:number)=>void};
+export type SpeedControl = {enabled:boolean; level:number; select:(level:number)=>void};
 const speeds=["slow","medium","fast"];
 
 // A transport subscribes once. Each command runs synchronously against the
@@ -25,7 +25,7 @@ export function useStudioCommands(studio:ReturnType<typeof useStudioTabs>, robot
       const drive=studio.speedControl.current;
       if (action==="inspect") return {
         status:"ok",robot_id:robot,panel:visible?view:"chat",camera,
-        speed:drive?speeds[drive.level]:null,range:studio.zoom?.range,
+        controlsEnabled:!!drive?.enabled,speed:drive?speeds[drive.level]:null,range:studio.zoom?.range,
         tabs:studio.owned.map(t=>t.layout.title),arms:arms?.(args)??null
       };
       if (action==="cancel_arm") return arms?.(args)??{status:"idle"};

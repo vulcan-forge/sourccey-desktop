@@ -32,7 +32,7 @@ export function DriveToolbar({level,select,locked,ready,toggle,agent}:{
   agent?:React.Ref<SpeedControl>;
   level:number; select:(level:number)=>void; locked:boolean; ready:boolean; toggle:()=>void;
 }) {
-  useImperativeHandle(agent,()=>({level,select}));
+  useImperativeHandle(agent,()=>({level,select,enabled:ready&&!locked}));
   return <div className="studio-drive-tools">
     <h3>Manual controls</h3>
     <div role="group" data-drive-speed aria-label="Drive speed">

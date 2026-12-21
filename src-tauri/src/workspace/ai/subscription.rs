@@ -263,6 +263,7 @@ pub(super) async fn chat(
     history: &[Value],
     workspace: &str,
     enabled: bool,
+    selected: Option<&str>,
 ) -> ApiResult {
     let key = std::env::var("VULCAN_CLAUDE_API_KEY")
         .ok()
@@ -273,7 +274,7 @@ pub(super) async fn chat(
                 "Configure Claude API access on Desktop.",
             )
         })?;
-    chat_at(&binary()?, state, history, workspace, enabled, key).await
+    chat_at(&binary()?, state, history, workspace, enabled, selected, key).await
 }
 async fn chat_at(
     path: &Path,
@@ -281,11 +282,12 @@ async fn chat_at(
     history: &[Value],
     workspace: &str,
     enabled: bool,
+    selected: Option<&str>,
     key: String,
 ) -> ApiResult {
     let directory = WorkingDirectory::new()?;
     let lease = if enabled {
-        Some(crate::workspace::registry::client_session(workspace)?)
+        Some(crate::workspace::registry::client_session(workspace,selected)?)
     } else {
         None
     };
@@ -371,6 +373,7 @@ printf '%s\n' '{"type":"result","is_error":false,"result":"Reply from client fix
             &[json!({"role":"user","content":"private user message"})],
             "",
             false,
+            None,
             "fixture".into(),
         )
         .await

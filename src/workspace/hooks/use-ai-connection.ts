@@ -166,7 +166,8 @@ export function useAIConnection() {
     const send = async (
         messages: { role: 'user' | 'assistant'; content: string }[],
         selection: AISelection,
-        toolsEnabled = true
+        toolsEnabled = true,
+        studioRobot?: string
     ): Promise<AIReply> => {
         const version = generation.current;
         const requestId = crypto.randomUUID();
@@ -187,6 +188,7 @@ export function useAIConnection() {
                     messages: messages.slice(-24),
                     ...selection,
                     toolsEnabled,
+                    studioRobot: toolsEnabled ? studioRobot : undefined,
                     requestId,
                 }),
                 signal: AbortSignal.any([controller.signal, AbortSignal.timeout(365000)]),

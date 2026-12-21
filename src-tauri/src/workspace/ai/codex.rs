@@ -88,6 +88,7 @@ pub(super) async fn chat(
     history: &[Value],
     workspace: &str,
     enabled: bool,
+    selected: Option<&str>,
     settings: &Value,
 ) -> ApiResult {
     check().await?;
@@ -118,7 +119,7 @@ pub(super) async fn chat(
         cmd.args(["-c", "service_tier=\"priority\""]);
     }
     let lease = if enabled {
-        Some(crate::workspace::registry::client_session(workspace)?)
+        Some(crate::workspace::registry::client_session(workspace,selected)?)
     } else {
         None
     };

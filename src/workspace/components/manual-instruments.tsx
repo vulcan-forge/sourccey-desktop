@@ -44,7 +44,7 @@ export function JointStep({value, change}:{value:string;change:(step:string)=>vo
 // rear reflection identifies this alcove. Fit each side separately so a
 // missing edge ray or moving shoulder cannot unmask the opposite side.
 type Ray = {angle:number; d:number; intensity?:number};
-export function alcoveReturns(rays:Ray[], leftPan?:number) {
+export function alcoveReturns(rays:Ray[], leftPan?:number, rightPan?:number) {
   const matches = new Set<Ray>();
   function cluster(from:number,to:number,min:number,max:number,count:number,span:number) {
     const near=rays.filter(p=>p.angle>=from && p.angle<=to && p.d>=min && p.d<=max);
@@ -69,7 +69,33 @@ export function alcoveReturns(rays:Ray[], leftPan?:number) {
           surface.some(q=>q.angle<p.angle && p.angle-q.angle<=.9)) matches.add(p);
     }
   }
-  if (cluster(336,349,.202,.245,7,5)) {
+  // Near neutral, the two arm surfaces are curved and the right return
+  // crosses 349°. Require a measured profile, not a wider blind sector.
+  function neutralArm(pan:number|undefined, start:number, mm:number[]) {
+    if (pan==null || !Number.isFinite(pan) || Math.abs(pan)>5) return false;
+    const end=start+mm.length;
+    const near=rays.filter(p=>p.angle>=start && p.angle<end && p.d>=.21 && p.d<=.27);
+    if(near.length<11 || near.length>18) return false;
+    const ordered=near.slice().sort((a,b)=>a.angle-b.angle);
+    if(ordered[0]!.angle>start+1.6 || ordered[ordered.length-1]!.angle<end-1.8 ||
+       ordered.some((p,i)=>i>0 && p.angle-ordered[i-1]!.angle>1.65))return false;
+    // Exclude an adjacent wall or an interrupted/occluded surface.
+    if(rays.some(p=>p.angle>=start-2 && p.angle<=end+2 &&
+      ((p.angle<start || p.angle>=end) ? p.d>=.21 && p.d<=.27 : p.d<.21)))return false;
+    const core=near.filter(p=>p.angle>=start+1.5 && p.angle<end-1.5);
+    if(!near.some(p=>(p.intensity??0)>=110) || core.length<8 ||
+       !core.some(p=>p.angle>=start+4 && p.angle<start+8 && p.d*1000<mm[2]!-3))return false;
+    for(const ray of near){
+      const bin=Math.floor(ray.angle-start);
+      const tolerance=bin===0 || bin===mm.length-1 ? 22 : bin===mm.length-2 && (ray.intensity??100)<=65 ? 14 : 10;
+      if(Math.abs(ray.d*1000-mm[bin]!)>tolerance)return false;
+    }
+    for(const ray of near)matches.add(ray);
+    return true;
+  }
+  const rightNeutral=neutralArm(rightPan,342,[245,243,242,239,235,233,233,234,237,238,243]);
+  const leftNeutral=neutralArm(leftPan,191,[235,233,231,229,227,224,222,224,228,236,234]);
+  if (!rightNeutral && cluster(336,349,.202,.245,7,5)) {
     // Weak mixed-depth samples at the last beam can extend to 262 mm.
     // Require a close neighbor on the original surface, never another fringe ray.
     weakEdge(346.8,348.1,.245,.265);
@@ -77,7 +103,7 @@ export function alcoveReturns(rays:Ray[], leftPan?:number) {
   // Estimate the left reflection from three measured shoulder poses.
   // Interpolate both range and bearing, not a fixed sector across the sweep.
   // Outside the sampled pan range, leave unknown returns visible.
-  if (leftPan!=null && Number.isFinite(leftPan) && leftPan>=-39 && leftPan<=64) {
+  if (!leftNeutral && leftPan!=null && Number.isFinite(leftPan) && leftPan>=-39 && leftPan<=64) {
     const low=leftPan<15.5;
     const t=Math.max(0,Math.min(1,low?(leftPan+35.13)/50.63:(leftPan-15.5)/45.07));
     const mix=(a:number,b:number,c:number)=>low?a+(b-a)*t:b+(c-b)*t;
@@ -88,7 +114,7 @@ export function alcoveReturns(rays:Ray[], leftPan?:number) {
   return matches;
 }
 
-export function LidarView({value,fresh,zoom,leftPan}:{value:unknown;fresh:boolean;zoom?:{range:number};leftPan?:number}) {
+export function LidarView({value,fresh,zoom,leftPan,rightPan}:{value:unknown;fresh:boolean;zoom?:{range:number};leftPan?:number;rightPan?:number}) {
   const lidar=value as {healthy?:boolean;scan?:{points?:unknown[]}}|undefined;
   const [range,setRange]=useState(2);
   useEffect(()=>{ if (zoom) setRange(zoom.range); },[zoom]);
@@ -102,7 +128,7 @@ export function LidarView({value,fresh,zoom,leftPan}:{value:unknown;fresh:boolea
     const a=(p[0]+90)*Math.PI/180;
     return [{angle:p[0] as number,intensity:Number.isFinite(p[2])?Number(p[2]):undefined,x:Math.sin(a)*p[1],y:-Math.cos(a)*p[1],d:p[1] as number}];
   });
-  const echoes=alcoveReturns(rays,leftPan);
+  const echoes=alcoveReturns(rays,leftPan,rightPan);
   const points=showRaw?rays:rays.filter(p=>!echoes.has(p));
   const status=!rays.length?"No scan":fresh && lidar?.healthy?"Live":"Last scan";
   // Forward readout always uses the original scan.
