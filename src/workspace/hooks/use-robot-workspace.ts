@@ -2,6 +2,7 @@
 import {useStudioTabs} from "../components/studio-tabs";
 import { useRobotActivity } from "../components/robot-activity";
 import { workspaceFetch, desktopInfo, socketEndpoint } from "@/workspace/lib/transport";
+import { nativeLinks, mergeDiscovery } from "../lib/native-link";
 import { useRobotRuntime } from "./use-robot-runtime";
 import { isTauri } from "@tauri-apps/api/core";
 
@@ -90,10 +91,14 @@ export function useRobotWorkspace(defaultAI?: AISelection) {
     runtime.snapshot?.robotId === selected ? runtime.connection?.hostControl : undefined);
   const chat = chats.find((c) => c.id === chatId);
   const isStopped = !!selected && stopped.includes(selected);
-  const stale =
+  const local = nativeLinks(isTauri(), robots, connected);
+  const nativeSession = local.some(robot=>robot.id===selected);
+  const retained = useRef(local);
+  useEffect(() => { retained.current = local; }, [local]);
+  const stale = nativeSession ? !runtime.fresh || runtime.snapshot?.robotId !== selected :
     !!selected && (!lastSeen[selected] || now - lastSeen[selected] > 6000);
   const ready =
-    transport === "online" &&
+    (nativeSession || transport === "online") &&
     !!selected &&
     connected.includes(selected) &&
     !stale;
@@ -294,10 +299,12 @@ export function useRobotWorkspace(defaultAI?: AISelection) {
     setConnecting(null);
     setTransport("scanning");
     setError("");
-    setRobots([]);
-    setConnected([]);
-    setSelected(null);
-    setControls(false);
+    setRobots(retained.current);
+    setConnected(retained.current.map(robot=>robot.id));
+    if (!nativeSession) {
+      setSelected(null);
+      setControls(false);
+    }
     const ws = new WebSocket(socketUrl);
     socket.current = ws;
     timeout.current = setTimeout(() => {
@@ -315,7 +322,7 @@ export function useRobotWorkspace(defaultAI?: AISelection) {
       if (data.type === "discovered") {
         if (timeout.current) clearTimeout(timeout.current);
         setTransport("online");
-        setRobots(data.robots!);
+        setRobots(mergeDiscovery(data.robots!,retained.current));
         setMode(data.mode || "local");
       } else if (data.type === "connected" && data.robotId) {
         const attempt = connectingRequest.current;
@@ -399,7 +406,7 @@ export function useRobotWorkspace(defaultAI?: AISelection) {
       }
     };
     ws.onerror = () => {
-      if (socket.current === ws) setError("Couldn’t reach the robot service. Check the endpoint and make sure the robot bridge is running.");
+      if (socket.current === ws && !retained.current.length) setError("Couldn’t reach the robot service. Check the endpoint and make sure the robot bridge is running.");
     };
     ws.onclose = () => {
       if (socket.current !== ws) return;
@@ -407,12 +414,18 @@ export function useRobotWorkspace(defaultAI?: AISelection) {
       if (connectingTimer.current) clearTimeout(connectingTimer.current);
       clearRequests();
       setTransport("offline");
+      connectingRequest.current = null;
+      setConnecting(null);
+      const ids=retained.current.map(robot=>robot.id);
+      setConnected(ids);
+      if (ids.length) {
+        setSelected(id=>id && ids.includes(id) ? id : null);
+        setNotice("Discovery offline. Check live status in Controls.");
+        return;
+      }
       setSelected(null);
       setRightOpen(false);
       setDiscover(true);
-      setConnected([]);
-      connectingRequest.current = null;
-      setConnecting(null);
       setControls(false);
       setError("Connection closed. Discover robots to reconnect.");
     };
@@ -504,7 +517,9 @@ export function useRobotWorkspace(defaultAI?: AISelection) {
   };
 
   const disconnect = () => {
-    if (selected) transmit({ type: "disconnect", robotId: selected });
+    if (selected && nativeSession && socket.current?.readyState!==WebSocket.OPEN)
+      void runtime.run("disconnect_robot");
+    else if (selected) transmit({ type: "disconnect", robotId: selected });
     setConnected((prev) => prev.filter((id) => id !== selected));
     setSelected(null);
     setRightOpen(false);
