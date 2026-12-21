@@ -88,7 +88,15 @@ export function alcoveReturns(rays:Ray[], leftPan?:number, rightPan?:number) {
     for(const ray of near){
       const bin=Math.floor(ray.angle-start);
       const tolerance=bin===0 || bin===mm.length-1 ? 22 : bin===mm.length-2 && (ray.intensity??100)<=65 ? 14 : 10;
-      if(Math.abs(ray.d*1000-mm[bin]!)>tolerance)return false;
+      if(Math.abs(ray.d*1000-mm[bin]!)<=tolerance)continue;
+      // A single weak mixed-depth beam at the lip can disagree with
+      // the fitted surface. Require a strong match on the adjacent beam.
+      const first=ray===ordered[0] && start===191 && ray.angle<192;
+      const last=ray===ordered[ordered.length-1] && start===342 && bin>=mm.length-2;
+      const neighbor=first ? ordered[1]! : ordered[ordered.length-2]!;
+      if(!(first||last) || !ray.intensity || ray.intensity<1 || ray.intensity>60 ||
+          ray.d<.218 || ray.d>.268 || Math.abs(ray.angle-neighbor.angle)>.85 ||
+          Math.abs(neighbor.d*1000-mm[Math.floor(neighbor.angle-start)]!)>10)return false;
     }
     for(const ray of near)matches.add(ray);
     return true;

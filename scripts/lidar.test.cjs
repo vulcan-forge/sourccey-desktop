@@ -35,3 +35,13 @@ test("closer obstacles, front returns and outside surfaces stay visible",()=>{
   const adjacent=ray(353.2,244,145);
   assert.ok(!out.alcoveReturns([...rear,...left,...right,adjacent],0,0).has(adjacent));
 });
+test("one mixed edge beam does not unmask a matched arm",()=>{
+  const end=ray(351.9,221,56);
+  const arm=[...right.slice(0,-2),ray(351.18,238,54),end];
+  const scan=[...rear,...arm];
+  assert.equal(out.alcoveReturns(scan,0,0).size,scan.length);
+  const shifted=[...right.slice(0,-1),ray(351.455,253,55)];
+  assert.equal(out.alcoveReturns([...rear,...shifted],0,0).size,rear.length+shifted.length);
+  const obstacle=ray(351.9,221,130);
+  assert.ok(!out.alcoveReturns([...rear,...arm.slice(0,-1),obstacle],0,0).has(obstacle));
+});
