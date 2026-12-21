@@ -1,6 +1,7 @@
 "use client";
 import { useCallback, useRef, useState, type ReactNode } from "react";
 import { ArrowUpRight, PanelsTopLeft, X } from "lucide-react";
+import type {FollowMode} from "./follow-person";
 import type {ArmHandler,SpeedControl} from "./studio-commands";
 import { validPlan, type ArmPlan, type ArmControl } from "./arm-panel";
 import { cameraKeys, HardwareStatus, motorHealth } from "./station-overview";
@@ -41,6 +42,8 @@ function layoutPrompt(text:string) {
 export function useStudioTabs(robot:string|null, view:string, change:(view:string)=>void, show:(v:boolean)=>void) {
   const current = useRef(robot);
   const armAgent=useRef<ArmHandler|null>(null);
+  const [follow,setFollow]=useState<{mode:FollowMode;robot:string;id:string}>();
+  const followStatus=useRef<{at:number;mode:string;people:number;selected:boolean;held:boolean;guide:string}|null>(null);
   const speedControl=useRef<SpeedControl|null>(null);
   const [expand,setExpand]=useState<{robot:string}>();
   const armControl:ArmControl = useRef(null);
@@ -96,6 +99,13 @@ export function useStudioTabs(robot:string|null, view:string, change:(view:strin
     show(panel!=="chat");
   }
   return {owned,active,install,consume,remove,change,armControl,armAgent,speedControl,openPanel,
+    follow:robot && follow?.robot===robot?follow:undefined,followStatus,
+    openFollow(mode:FollowMode){
+      if(robot && robot===current.current){
+        setFollow({mode,robot,id:crypto.randomUUID()});openPanel("drive");
+      }
+    },
+    closeFollow(){setFollow(undefined);},
     openArms(){if(robot){setExpand({robot});openPanel("drive");}},
     expand:expand?.robot===robot?expand:undefined,
     showRange(range:number){if(robot){setZoom({robot,range});openPanel("drive");}},

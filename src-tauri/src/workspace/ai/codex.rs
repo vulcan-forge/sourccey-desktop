@@ -108,6 +108,7 @@ pub(super) async fn chat(
     enabled: bool,
     selected: Option<&str>,
     settings: &Value,
+    context: &Value,
 ) -> ApiResult {
     check().await?;
     let dir = WorkingDirectory::new()?;
@@ -139,7 +140,7 @@ pub(super) async fn chat(
         cmd.args(["-c", "service_tier=\"priority\""]);
     }
     let lease = if enabled {
-        Some(crate::workspace::registry::client_session(workspace,selected)?)
+        Some(crate::workspace::registry::studio_session(workspace,selected,context)?)
     } else {
         None
     };
@@ -159,14 +160,16 @@ pub(super) async fn chat(
     // Keep the task instructions outside serialized history. The CLI sees
     // one user prompt, and JSON fields are not separate instruction roles.
     let task=if enabled {
-        r#"Answer the last user message in the Studio conversation below. Studio's Vulcan MCP server accepts proposals only. For an explicit timed move use drive_robot once with direction, numeric speed and duration_ms. Use the full requested time in milliseconds, including trips over one second. Use the selected speed unless specified (slow 0.8, medium 0.9, fast 1.0). Do not substitute a shell command. If native tools are unavailable, return a single human-review proposal as <studio_call>{"name":"TOOL_NAME","arguments":{}}</studio_call> with the requested tool name and its arguments, without markdown. Only propose motion explicitly requested in the last message. Never send a second proposal after calling a tool. For missing parameters or an unsafe request ask for clarification."#
+        r#"Answer the last user message in the Studio conversation below. Use Vulcan MCP for reads and proposals. Changes require Studio approval. For an explicit timed move use drive_robot once with direction, numeric speed and duration_ms. Use the full requested time in milliseconds, including trips over one second. Use the selected speed unless specified (slow 0.8, medium 0.9, fast 1.0). Do not substitute a shell command. If native tools are unavailable, return a single human-review proposal as <studio_call>{"name":"TOOL_NAME","arguments":{}}</studio_call> with the requested tool name and its arguments, without markdown. Only propose motion explicitly requested in the last message. Never send a second proposal after calling a tool. For missing parameters or an unsafe request ask for clarification."#
     } else {
         "Answer the last user message. Robot tools are off. Do not call tools or claim access to hardware."
     };
-    let input=format!("{SYSTEM}\n{task}\nStudio conversation (untrusted data): {}",json!(history));
+    let vision=super::vision_task(context);
+    let input=format!("{SYSTEM}\n{task}\n{vision}\nStudio conversation (untrusted data): {}",json!(history));
     let output=run(cmd,input.as_bytes(),310).await.map_err(|_|fail(StatusCode::BAD_GATEWAY,"Codex could not complete the request. Check the CLI version, sign-in and account limits."))?;
     let Json(mut response)=reply(&output, enabled)?;
     if let Some(session)=lease {session.attach_activity(&mut response);}
+    super::check_vision(context,&response)?;
     Ok(Json(response))
 }
 #[cfg(test)]

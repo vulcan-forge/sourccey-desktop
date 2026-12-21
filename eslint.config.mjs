@@ -14,7 +14,7 @@ const config = [
         },
     },
     {
-        ignores: ['modules/**', 'src-tauri/**', '**/target/**', 'tools/**', 'downloads/**', 'logs/**', 'coverage/**'],
+        ignores: ['public/vision/engine.js', 'public/vision/vision_wasm_internal.js', 'modules/**', 'src-tauri/**', '**/target/**', 'tools/**', 'downloads/**', 'logs/**', 'coverage/**'],
     },
 ];
 

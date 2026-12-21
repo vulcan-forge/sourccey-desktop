@@ -22,7 +22,7 @@ async function call(action: string, body: unknown = {}) {
     if (!response.ok) throw Error(data.error);
     return data;
 }
-type Job = { id: string; request: { provider: AIProviderId | 'claude-api'; model?: string; effort?: string; fast?: boolean; toolsEnabled: boolean; messages: { role: string; content: string }[] } };
+type Job = { id: string; request: { studioContext?:{image?:{camera:string}}; provider: AIProviderId | 'claude-api'; model?: string; effort?: string; fast?: boolean; toolsEnabled: boolean; messages: { role: string; content: string }[] } };
 const defaultSite = process.env.NEXT_PUBLIC_VULCAN_SITE || 'https://vulcanrobotics.ai';
 export function AIConnections({
     ai,
@@ -445,6 +445,7 @@ export function AIConnections({
                             job.request.fast ? 'Fast · increased usage' : 'Standard speed'
                         ].filter(Boolean).join(' · ')}</p>}
                         <p>Replies include available public summaries and tool names.</p>
+                        {job.request.studioContext?.image && <p>Includes a camera snapshot · {job.request.studioContext.image.camera}</p>}
                         <p>{job.request.toolsEnabled ? 'Robot tools · Motion requires review in Studio' : 'Chat only'}</p>
                         <div className="remote-history">
                             {job.request.messages.map((m, i) => (

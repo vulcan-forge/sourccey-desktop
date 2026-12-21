@@ -1,4 +1,5 @@
 "use client";
+import {FollowButton,FollowPanel} from "./follow-panel";
 import { ArmPanel } from "./arm-panel";
 import { LidarView } from "./manual-instruments";
 import { useLinkGrace, DriveToolbar, useDriveKeyboard, useDriveDefault, driveLevels } from "./drive-toolbar";
@@ -262,12 +263,13 @@ function ConnectedRobotDetails({ w, onPackages }: { w: Workspace; onPackages: ()
             connection={connection} installed={!!runtime.snapshot?.lerobotInstalled}
             gesturesMode={gesturesMode} chooseGestures={mode=>{release();chooseGestures(mode)}}/> : <>
           <div className="drive-head">
-          <div className="robot-driving-heading"><strong>Live view</strong>
-            <button className="robot-subtle" aria-pressed={preview} onClick={()=>setPreview(v=>!v)}>{preview?<Pause size={14}/>:<Play size={14}/>} {preview?"Pause":"Start view"}</button>
+          <div className="robot-driving-heading"><strong>Live view</strong><FollowButton w={w}/>
+            {!w.studio.follow && <button className="robot-subtle" aria-pressed={preview} onClick={()=>setPreview(v=>!v)}>{preview?<Pause size={14}/>:<Play size={14}/>} {preview?"Pause":"Start view"}</button>}
           </div>
           <RobotPackages compact key={w.selected} w={w} onPackages={onPackages}/>
           </div>
-          {preview && <div className="robot-camera-grid">
+          {w.studio.follow && rightOpen && <FollowPanel key={w.studio.follow.id+connection?.linkEpoch} w={w}/>}
+          {preview && !w.studio.follow && <div className="robot-camera-grid">
             {[...cameraKeys.map(name=>cameras.find(c=>c.name===name)||{name,imageAvailable:false}),...cameras.filter(c=>!cameraKeys.includes(c.name))].map(c=>
               <CameraFeed key={JSON.stringify([w.selected,c.name])} id={w.selected!} name={c.name} active={runtime.fresh&&c.imageAvailable}/>)}
             <LidarView leftPan={connection?.observation?.state?.["left_shoulder_pan.pos"]} rightPan={connection?.observation?.state?.["right_shoulder_pan.pos"]} zoom={w.studio.zoom} value={lidar} fresh={runtime.fresh}/>

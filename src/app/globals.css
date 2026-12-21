@@ -3928,3 +3928,32 @@ dialog.studio-history { position:fixed; inset:10px auto 10px 10px; margin:0; pad
 .codex-usage progress {width:100%;accent-color:#7ed7bc;height:6px}
 .codex-usage small {color:#9db0c8}
 .codex-usage button {font:inherit;color:#bcd0e9;padding:8px 0;margin-top:5px}
+
+.studio-follow-button {display:inline-flex;align-items:center;gap:6px;padding:6px 10px;border-radius:9px;color:#c7d4e4;font-size:13px}
+.studio-follow-button[aria-pressed=true] {background:#ffffff0d;color:#f9ad70}
+.studio-follow {display:grid;gap:10px;max-width:560px;margin:10px auto;width:100%;background:#141c26;padding:14px;border-radius:16px;border:1px solid #ffffff15;font-size:13px}
+.studio-follow header {display:flex;align-items:center;gap:10px}
+.studio-follow header span,.studio-follow small {color:#acbed1;font-size:12px}
+.studio-follow header button {margin-left:auto;padding:6px}
+.studio-follow [role=status] {display:flex;gap:6px;justify-content:space-between;flex-wrap:wrap}
+.follow-frame {position:relative;margin:auto;line-height:0;border-radius:11px;background:#0b1018;overflow:hidden;max-width:100%}
+.follow-frame canvas {display:block;width:auto;max-width:100%;height:auto;max-height:38vh}
+.follow-frame button {position:absolute;display:flex;align-items:flex-start;justify-content:flex-start;color:white;padding:6px;font-size:12px;line-height:1.2;text-shadow:0 0 4px #000;border:2px solid #f8bd7c;background:#f8bd7c18;border-radius:8px}
+.follow-frame button[aria-pressed=true] {background:#46dac61c;border-color:#63e9d6}
+.studio-follow .hold-follow {border-radius:10px;padding:12px;background:#ffa561;color:#1e1511;touch-action:none;user-select:none;font-weight:600}
+.studio-follow .hold-follow:disabled {background:#243041;color:#afbdcf}
+.studio-follow .hold-follow:active {background:#ed8551}
+.studio-agent-review {font-size:13px}
+.studio-agent-review>span {min-width:100%}
+.studio-agent-review button {padding:8px 9px}
+
+.vision-review{display:grid;gap:8px;margin-bottom:10px;padding:14px 16px;border:1px solid #829eb64d;border-radius:16px;background:#17222d;color:#edf5fa;font-size:14px}
+.vision-review small{color:#afc3d4;line-height:1.5;overflow-wrap:anywhere}
+.vision-review>div,.vision-picker label{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
+.vision-review>div{justify-content:flex-end}
+.vision-review button,.vision-picker select{font:inherit;border-radius:9px;padding:7px 10px;border:1px solid #8198ad55;color:inherit;background:#1d2a36;cursor:pointer}
+.vision-review button:last-child{background:#b0ebda;color:#12302b;font-weight:600}
+.vision-review button:hover{filter:brightness(1.07)}
+.vision-picker{font-size:13px;padding:7px 10px}
+.vision-picker select{color:#edf5fa;max-width:145px}
+.tool-trace img[alt="Robot camera observation"]{width:100%;height:auto;object-fit:contain;border-radius:8px}

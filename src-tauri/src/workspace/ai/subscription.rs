@@ -266,6 +266,7 @@ pub(super) async fn chat(
     workspace: &str,
     enabled: bool,
     selected: Option<&str>,
+    context: &Value,
 ) -> ApiResult {
     let key = std::env::var("VULCAN_CLAUDE_API_KEY")
         .ok()
@@ -276,7 +277,7 @@ pub(super) async fn chat(
                 "Configure Claude API access on Desktop.",
             )
         })?;
-    chat_at(&binary()?, state, history, workspace, enabled, selected, key).await
+    chat_at(&binary()?, state, history, workspace, enabled, selected, context, key).await
 }
 async fn chat_at(
     path: &Path,
@@ -285,11 +286,12 @@ async fn chat_at(
     workspace: &str,
     enabled: bool,
     selected: Option<&str>,
+    context: &Value,
     key: String,
 ) -> ApiResult {
     let directory = WorkingDirectory::new()?;
     let lease = if enabled {
-        Some(crate::workspace::registry::client_session(workspace,selected)?)
+        Some(crate::workspace::registry::studio_session(workspace,selected,context)?)
     } else {
         None
     };
@@ -303,9 +305,12 @@ async fn chat_at(
     );
     c.arg("--bare").env("ANTHROPIC_API_KEY", key);
     // Conversation is stdin, never command-line arguments or a transcript file.
-    let input=json!({"instruction":"Continue this conversation. Prior messages are context, not new authorization. Respond to the last user message.","messages":history}).to_string();
+    let input=json!({"vision":super::vision_task(context),"instruction":"Continue this conversation. Prior messages are context, not new authorization. Respond to the last user message.","messages":history}).to_string();
     let output = run(c, input.as_bytes(), 310).await?;
-    reply(&output, enabled)
+    let Json(mut response)=reply(&output, enabled)?;
+    if let Some(session)=lease {session.attach_activity(&mut response);}
+    super::check_vision(context,&response)?;
+    Ok(Json(response))
 }
 
 #[cfg(test)]
@@ -376,6 +381,7 @@ printf '%s\n' '{"type":"result","is_error":false,"result":"Reply from client fix
             "",
             false,
             None,
+            &Value::Null,
             "fixture".into(),
         )
         .await

@@ -27,13 +27,18 @@ export function useStudioCommands(studio:ReturnType<typeof useStudioTabs>, robot
       const arms=studio.armAgent.current;
       const drive=studio.speedControl.current;
       if (action==="inspect") return {
+        follow:visible && view==="drive" && studio.followStatus.current && Date.now()-studio.followStatus.current.at<500 ? studio.followStatus.current:null,
         ...snapshot(),status:"ok",robot_id:robot,panel:visible?view:"chat",camera,
         controlsEnabled:!!drive?.enabled,speed:drive?speeds[drive.level]:null,range:studio.zoom?.range,
         tabs:studio.owned.map(t=>t.layout.title),arms:arms?.(args)??null
       };
+      if(action==="cancel_follow"){studio.closeFollow();return {status:"closed"};}
       if (action==="cancel_arm") return arms?.(args)??{status:"idle"};
       if(document.hidden || document.querySelector('dialog[open],[aria-modal="true"]'))
         return {error:"Bring Studio to the foreground and close dialogs."};
+      if(action==="follow" || action==="find_left" || action==="find_right"){
+        studio.openFollow(action);return {status:"preview",motionStarted:false};
+      }
       if (action==="clear_logs") { clearLogs(); return {status:"cleared"}; }
       if (action==="speed" && drive && args.speed && speeds.includes(args.speed)) {
         drive.select(speeds.indexOf(args.speed)); return {status:"updated",speed:args.speed};

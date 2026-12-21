@@ -77,7 +77,10 @@ export function hardwareSnapshot(telemetry:Sample|undefined,fresh:boolean,state?
   const battery=fresh ? telemetry?.battery : undefined;
   const positions=fresh && state ? Object.fromEntries(Object.entries(state).filter(([key,v])=>
     /^(z|(left|right)_(shoulder_pan|shoulder_lift|elbow_flex|wrist_flex|wrist_roll|gripper))\.pos$/.test(key) && Number.isFinite(v))) : {};
-  return {fresh,hardware,positions,cameraNames:cameraKeys,
+  const pose=(telemetry as {capabilities?:{calibration_pose?:Record<string,number>}}|undefined)?.capabilities?.calibration_pose;
+  const calibrationPose=fresh && pose?Object.fromEntries(Object.entries(pose).filter(([key,v])=>
+    /^(left|right)_(shoulder_pan|shoulder_lift|elbow_flex|wrist_flex|wrist_roll|gripper)(\.pos)?$/.test(key) && Number.isFinite(v))):null;
+  return {fresh,hardware,positions,calibrationPose,cameraNames:cameraKeys,
     battery:battery?{voltage:battery.voltage,percent:battery.state_of_charge}:null};
 }
 

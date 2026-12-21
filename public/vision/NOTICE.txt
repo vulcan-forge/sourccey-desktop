@@ -1,0 +1,16 @@
+On-device person detection
+
+MediaPipe Tasks Vision 0.10.14, Google LLC, Apache License 2.0
+https://registry.npmjs.org/@mediapipe/tasks-vision/-/tasks-vision-0.10.14.tgz
+engine.js is the unmodified vision_bundle.cjs. The SIMD loader and WebAssembly
+binary are copied from wasm/ in the same distribution.
+
+EfficientDet-Lite0 (COCO, int8, v1), Google / TensorFlow
+https://storage.googleapis.com/mediapipe-models/object_detector/efficientdet_lite0/int8/1/efficientdet_lite0.tflite
+The unmodified model file is named person.tflite.
+
+SHA-256
+52B84244BB64FD460FAF89E0FA24711BAFD32CFD26E830E574D0FC67BDAD7AB7  engine.js
+9440CF0CC0CEA21800E31581EC32AEEDCC5FBF9DF4509796BBC7D3F99E52AB9C  vision_wasm_internal.js
+F82A8E6C05E08A44CC9F9E7EC5F845935BCBB1B1500EBE8C2F4812FB4E2917DC  vision_wasm_internal.wasm
+0720BF247BD76E6594EA28FA9C6F7C5242BE774818997DBBEFFC4DA460C723BB  person.tflite

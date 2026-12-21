@@ -101,7 +101,7 @@ fn reply(data: &Value) -> ApiResult {
     if counts.is_object(){reply["usage"]=counts;}
     Ok(Json(reply))
 }
-pub(super) async fn chat(model: &Model, history: &[Value], enabled: bool) -> ApiResult {
+pub(super) async fn chat(model: &Model, history: &[Value], enabled: bool, context:&Value) -> ApiResult {
     let mut messages = vec![
         json!({"role":"system","content":if enabled {super::SYSTEM} else {"You are Vulcan Studio in text-only mode. You cannot see or control the robot. Never invent telemetry."}}),
     ];
@@ -110,6 +110,11 @@ pub(super) async fn chat(model: &Model, history: &[Value], enabled: bool) -> Api
             .iter()
             .map(|m| json!({"role":m["role"],"content":m["content"]})),
     );
+    if let Some(data)=super::tool_image(&context["image"]) {
+        let last=messages.last_mut().unwrap();
+        last["content"]=json!([{"type":"text","text":last["content"]},
+            {"type":"image_url","image_url":{"url":format!("data:image/jpeg;base64,{data}")}}]);
+    }
     let res = client(310)?
         .post(format!(
             "http://127.0.0.1:{}/v1/chat/completions",
@@ -155,7 +160,7 @@ mod tests {
         let output = chat(
             &model,
             &[json!({"role":"user","content":"Hi","extra":"omit"})],
-            false,
+            false, &Value::Null,
         )
         .await
         .unwrap();

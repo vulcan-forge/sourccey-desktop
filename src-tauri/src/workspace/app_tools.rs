@@ -31,7 +31,7 @@ pub fn tools() -> Vec<Value> {
     schema("disconnect_ai_provider","Disconnect a model provider from this app session. Does not revoke a vendor subscription.",json!({"provider":{"type":"string","maxLength":40}}),&["provider"],false),
     schema(
             "studio_controls",
-            "Operate the selected live Studio session. inspect returns tabs and control state. panel, camera, speed take matching fields. lidar takes range in metres. focus_tab/close_tab take title. clear_logs clears the view. open_arms before set_step (step in units/s), preview or target (side, joint, target; gripper 0..100). Only target and reset_arms (optional step) request physical motion. Require visible, enabled Arm joints. cancel_arm stops the active UI stream. Check inspect and observations for completion. Never retry motion automatically.",
+            "Operate the selected live Studio session. inspect returns tabs, control and follow state. follow, find_left and find_right open a local person tracking preview only. The operator must select a person and hold to move. cancel_follow closes it. panel, camera, speed take matching fields. lidar takes range in metres. focus_tab/close_tab take title. clear_logs clears the view. open_arms before set_step (step in units/s), preview or target (side, joint, target; gripper 0..100). Only target and reset_arms (optional step) request physical motion. Require visible, enabled Arm joints. cancel_arm stops the active UI stream. Check inspect and observations for completion. Never retry motion automatically.",
             json!({
               "robot_id": {
                 "type": "string",
@@ -46,6 +46,10 @@ pub fn tools() -> Vec<Value> {
                   "lidar",
                   "speed",
                   "clear_logs",
+                  "follow",
+                  "find_left",
+                  "find_right",
+                  "cancel_follow",
                   "open_arms",
                   "set_step",
                   "preview",

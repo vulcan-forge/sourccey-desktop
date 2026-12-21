@@ -172,7 +172,8 @@ export function useAIConnection() {
         messages: { role: 'user' | 'assistant'; content: string }[],
         selection: AISelection,
         toolsEnabled = true,
-        studioRobot?: string
+        studioRobot?: string,
+        studioContext?: unknown
     ): Promise<AIReply> => {
         const version = generation.current;
         const requestId = crypto.randomUUID();
@@ -193,6 +194,7 @@ export function useAIConnection() {
                     messages: messages.slice(-24),
                     ...selection,
                     toolsEnabled,
+                    studioContext: toolsEnabled ? studioContext : undefined,
                     studioRobot: toolsEnabled ? studioRobot : undefined,
                     requestId,
                 }),

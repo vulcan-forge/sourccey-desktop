@@ -161,7 +161,8 @@ await page.addInitScript(({ frame,profile }) => {
           if (name === 'get_robot_capabilities' || name === 'get_robot_observations') return { ok:true, data: { robotId:'lan-test', lerobotInstalled:state.installed, executionTransport:true, activeOperation:state.active, actions:state.actions, events:state.events, connection: {
             ipAddress:'192.168.1.20', jointStreaming:true, jointTargets:!state.sim.legacy,linkEpoch:state.epoch||'first', commandReady:!state.commandsDown, observationsFresh:!state.stale,
             status:state.stale||state.commandsDown?'stale':'connected', commandsEnabled:!state.commandsDown&&!state.stale&&!state.standby, hostControl:{log:state.log || [{at:1733200000000,event:"relay.connected"}],actions_enabled:!state.standby,owner:state.standby?null:"lan"}, commandPort:5555, observationPort:5556, protocolVersion:1, observationsReceived:state.sim.on?state.sim.frame:Math.floor(performance.now()/24), observationAgeSeconds:state.stale?4:0.03,
-            observation:{state:state.sim.on?state.sim.feedback:{'left_shoulder_pan.pos':state.pan??12.5,'left_gripper.pos':22,'right_shoulder_pan.pos':-3,'z.pos':20,'x.vel':0,'y.vel':0,'theta.vel':0},cameras:[{name:'front_left',imageAvailable:true,jpegBytes:200}],telemetry:{motors:{left_gripper:{age_s:.15,connected:true},right_gripper:{age_s:.3,connected:false}},capabilities:{base_ready:true,lift_ready:true,joint_units:"normalized",calibration_pose:state.sim.pose,arms:{left:{ready:true},right:{ready:true}}},battery:{state_of_charge:75,voltage:12.6},imu:{temperature_c:24},lidar:{healthy:true,scan:{points:[[90,2,100],[180,1,90],[270,0.35,90],[181,0.15,70],[342,0.32,70],[96.681,0.029,12],[97.367,0.028,14],[98.054,0.028,16],[98.74,0.028,17],[99.42,0.028,20],[100.135,0.028,21],[100.851,0.028,24],[101.566,0.028,26],[102.282,0.027,27],[102.997,0.027,29],[103.713,0.026,31],[104.428,0.026,31],[105.144,0.026,31],[105.859,0.026,31],[106.575,0.027,31],[107.29,0.027,31],[108,0.028,30],[108.713,0.028,29],[109.425,0.028,27],[110.138,0.029,26],[110.851,0.029,24],[111.564,0.029,22],[112.276,0.029,21],[112.989,0.029,18],[113.702,0.029,17],[114.415,0.029,16],[115.127,0.03,15],[115.84,0.03,13],[116.56,0.032,12],[117.275,0.033,11],[117.991,0.035,10],[189.032,0.248,34],[189.741,0.246,108],[190.45,0.243,166],[191.2,0.24,169],[191.903,0.239,168],[192.605,0.239,166],[193.308,0.239,161],[194.011,0.241,145],[194.714,0.244,96],[195.416,0.247,86],[196.119,0.25,133],[196.822,0.262,139],[337.571,0.226,67],[338.28,0.225,107],[338.99,0.224,97],[339.706,0.221,82],[340.423,0.217,77],[341.139,0.215,70],[341.855,0.214,68],[342.572,0.216,56],[343.288,0.218,46],[344.005,0.221,49],[344.721,0.224,48],[345.437,0.228,52],[346.154,0.231,60]]}}},packetBytes:2048}
+            observation:{state:state.sim.on?state.sim.feedback:{'left_shoulder_pan.pos':state.pan??12.5,'left_gripper.pos':22,'right_shoulder_pan.pos':-3,'z.pos':20,'x.vel':0,'y.vel':0,'theta.vel':0},cameras:[{name:'front_left',imageAvailable:true,jpegBytes:200}],telemetry:{motors:{left_gripper:{age_s:.15,connected:true},right_gripper:{age_s:.3,connected:false}},capabilities:{base_ready:true,lift_ready:true,joint_units:"normalized",calibration_pose:state.sim.pose,arms:{left:{ready:true},right:{ready:true}}},battery:{state_of_charge:75,voltage:12.6},imu:{temperature_c:24},lidar:state.personFixture?{healthy:true,age_s:.02,scan:{timestamp_ns:Date.now()*1e6,
+              points:Array.from({length:80},(_,i)=>[230+i,state.obstacle ? .6 : 3])}}:{healthy:true,scan:{points:[[90,2,100],[180,1,90],[270,0.35,90],[181,0.15,70],[342,0.32,70],[96.681,0.029,12],[97.367,0.028,14],[98.054,0.028,16],[98.74,0.028,17],[99.42,0.028,20],[100.135,0.028,21],[100.851,0.028,24],[101.566,0.028,26],[102.282,0.027,27],[102.997,0.027,29],[103.713,0.026,31],[104.428,0.026,31],[105.144,0.026,31],[105.859,0.026,31],[106.575,0.027,31],[107.29,0.027,31],[108,0.028,30],[108.713,0.028,29],[109.425,0.028,27],[110.138,0.029,26],[110.851,0.029,24],[111.564,0.029,22],[112.276,0.029,21],[112.989,0.029,18],[113.702,0.029,17],[114.415,0.029,16],[115.127,0.03,15],[115.84,0.03,13],[116.56,0.032,12],[117.275,0.033,11],[117.991,0.035,10],[189.032,0.248,34],[189.741,0.246,108],[190.45,0.243,166],[191.2,0.24,169],[191.903,0.239,168],[192.605,0.239,166],[193.308,0.239,161],[194.011,0.241,145],[194.714,0.244,96],[195.416,0.247,86],[196.119,0.25,133],[196.822,0.262,139],[337.571,0.226,67],[338.28,0.225,107],[338.99,0.224,97],[339.706,0.221,82],[340.423,0.217,77],[341.139,0.215,70],[341.855,0.214,68],[342.572,0.216,56],[343.288,0.218,46],[344.005,0.221,49],[344.721,0.224,48],[345.437,0.228,52],[346.154,0.231,60]]}}},packetBytes:2048}
           } } };
           if (name === 'get_harness_context') return {ok:true,data:{slamAssociation:state.harnessSourceMismatch ? {status:'not_verified',reason:'SLAM is receiving a different robot.'} : {status:'verified',method:'adapter_address',reason:'Synthetic matching live robot source.'}}};
           if (name === 'get_harness_visuals') {
@@ -176,7 +177,9 @@ await page.addInitScript(({ frame,profile }) => {
             if (state.harnessSourceMismatch) return {ok:false,data:{error:'SLAM is receiving a different robot.'}};
             const v={kind:'route',visualId:'route-test',robotId:'lan-test',createdAt:Date.now(),ageSeconds:0,expiresAfterSeconds:120,evidenceAgeSeconds:.1,evidenceAgeBasis:'acquisition',previewOnly:true,coordinateFrame:'map',mapSourceId:'synthetic',revision:2,goal:[input.goal_x,input.goal_y],pose:{x:0,y:0},path:[[0,0],[input.goal_x,input.goal_y]],robotAssociation:'verified',note:'Synthetic route preview only'};state.visuals=[v,...state.visuals];return {ok:true,data:v};
           }
-          if (name === 'get_robot_camera') return {ok:true,data:{jpegBase64:frame,observedAt:Date.now()/1000,camera:input.camera}};
+          if (name === 'get_robot_camera' && state.staleCamera===input.camera)
+            return {ok:true,data:{jpegBase64:frame,observedAt:Date.now()/1000-80,camera:input.camera}};
+          if (name === 'get_robot_camera') return {ok:true,data:{jpegBase64:state.personFixture?btoa(atob(frame)+(state.frozen?"still":String(Date.now()))):frame,observedAt:Date.now()/1000,camera:input.camera}};
           if (name === 'list_lerobot_datasets') return {ok:true,data:[{name:'Fold towel',repo_id:'vulcan-studio/towel',path:'/tmp/test-dataset',total_episodes:3}]};
           if (name === 'list_lerobot_models') return {ok:true,data:[{id:'policy',name:'Towel policy',model_path:'/tmp/test-model'}]};
           if (name.startsWith('start_lerobot') && !state.installed) return {ok:false,data:{error:'Install the LeRobot package before using this tool.'}};
@@ -194,6 +197,12 @@ await page.addInitScript(({ frame,profile }) => {
         if (args.action === 'models') return {ok:true,data:{models:[{id:'codex-test',name:'Test Codex'}]}};
         if (args.action === 'connect') { state.connected = true; return { ok: true, data: connection() }; }
         if (args.action === 'disconnect') { state.connected = false; return { ok: true, data: { connected: false } }; }
+        if (args.action==="chat" && args.body.studioContext?.image) {
+          const {robotId,state:snapshot,image}=args.body.studioContext;
+          if(robotId!=="lan-test" || !snapshot.hardware || !image.jpegBase64.startsWith("/9j/") || image.jpegBase64.length>160000)
+            throw Error("Invalid vision context");
+          return {ok:true,data:{message:"Vision fixture "+image.camera+" missing "+image.missing.join(","),tools:[]}};
+        }
         if (args.action==="chat" && args.body.messages.at(-1).content.startsWith("Move forward for ")) {
           if(args.body.provider!=="codex" || !args.body.toolsEnabled || args.body.studioRobot!=="lan-test")throw Error("Wrong tool scope");
           const duration=args.body.messages.at(-1).content.startsWith("Move forward for 2 seconds")?2000:1000;
@@ -1054,7 +1063,8 @@ try {
   await draft.fill("Request paired reset");
   await page.getByRole('button',{name:'Send message'}).click();
   const review=page.getByRole("group",{name:"Review Studio action"});
-  await review.getByRole("button",{name:"Run once"}).waitFor({timeout:5000});
+  await review.getByRole("button",{name:"Allow once"}).waitFor({timeout:5000});
+  assert.equal(await review.getByRole("button",{name:"Allow this session"}).count(),0);
   assert.equal(await page.evaluate(()=>window.__workspaceTest.sim.trace.length),beforeReview);
   await review.getByRole("button",{name:"Cancel"}).click();
   await review.waitFor({state:"hidden"});
@@ -1065,13 +1075,14 @@ try {
   await review.getByText("Move forward · 90% · 1 s").waitFor({timeout:5000});
   await robot.getByRole("button",{name:"Disable controls",exact:true}).waitFor({timeout:5000});
   assert.equal((await agentDrives()).length,beforeDrive);
-  await review.getByRole("button",{name:"Run once"}).click();
+  await review.getByRole("button",{name:"Allow this session"}).click();
   await page.locator(".tool-trace").filter({hasText:"Submitted"}).waitFor({timeout:4000});
   const drives=await agentDrives();
   assert(drives.length>beforeDrive);
   assert.equal(drives.at(-1).robot_id,"lan-test");
   assert.equal(drives.at(-1).speed,.9);
   assert.equal(drives.at(-1).direction,"forward");
+  await page.getByRole("group",{name:"Active timed move"}).waitFor({state:"hidden"});
   const search=page.getByRole("searchbox",{name:"Search chat and activity"});
   await search.fill("exec reported");
   assert.equal(await page.locator(".tool-trace").count(),1);
@@ -1083,9 +1094,7 @@ try {
   assert.equal(await page.locator(".tool-trace").count(),0);
   await search.fill("");
   await robot.getByRole("button",{name:"Medium",exact:true}).click();
-  await page.getByRole("button",{name:"Tools",exact:true}).click();
-  const auto=page.getByRole("switch",{name:"Always approve timed drives"});
-  await auto.check();
+  await page.getByRole("button",{name:"Tools · Auto",exact:true}).waitFor();
   await draft.fill("Move forward for 2 seconds please");
   const startCount=(await agentDrives()).length;
   await page.getByRole("button",{name:"Send message",exact:true}).click();
@@ -1119,6 +1128,59 @@ try {
   assert.equal(await page.evaluate(()=>localStorage.getItem("studio.chats.v1.desktop")),null);
   await archive.getByRole("button",{name:"Close history"}).click();
   console.log("PASS scoped 2 s drive, approval, mismatch, blur, summary, archive, usage and redaction");
+  // Synthetic boxes over the existing camera fixture, never a real driver.
+  await page.route("**/vision/person-worker.js",r=>r.fulfill({contentType:"application/javascript",body:
+    "self.onmessage=({data})=>{data.close();postMessage({people:[{x:.4,y:.2,w:.2,h:.4,score:.9}]})};postMessage({ready:true})"}));
+  await page.evaluate(()=>{window.__workspaceTest.personFixture=true;});
+  const atPreview=(await agentDrives()).length;
+  await draft.fill("Turn left until you see me, then can you follow me");
+  await page.getByRole("button",{name:"Send message",exact:true}).click();
+  const follow=page.getByRole("region",{name:"Follow a person"});
+  await follow.getByRole("button",{name:"Select person 1"}).click();
+  const held=follow.getByRole("button",{name:"Hold to follow"});
+  await held.hover();
+  assert.equal((await agentDrives()).length,atPreview);
+  await page.mouse.down();
+  await page.waitForFunction(()=>window.__workspaceTest.calls.some(c=>c.args?.body?.name==="drive_robot" && c.args.body.arguments.speed===.3));
+  await page.evaluate(()=>{window.__workspaceTest.obstacle=true;});
+  await follow.getByText("Too close · Stopped").waitFor();
+  const halted=(await agentDrives()).length;
+  await page.evaluate(()=>{window.__workspaceTest.obstacle=false;});
+  await page.waitForTimeout(500);
+  assert.equal((await agentDrives()).length,halted,"No restart after obstacle");
+  await page.mouse.up();
+  await follow.getByRole("button",{name:"Select person 1"}).click();
+  await held.hover();await page.mouse.down();
+  await page.evaluate(()=>{window.__workspaceTest.frozen=true;});
+  await follow.getByText("Waiting for fresh camera and LiDAR",{exact:true}).first().waitFor();
+  await page.mouse.up();
+  assert.equal(await follow.getByRole("button",{name:"Select person 1"}).count(),0);
+  await follow.getByRole("button",{name:"Close follow"}).click();
+  await page.evaluate(()=>{window.__workspaceTest.personFixture=false;});
+  console.log("PASS follow preview, explicit selection and hold, obstacle stop without resuming");
+  const askVision=async text=>{
+    await draft.fill(text);
+    await page.getByRole('button',{name:'Send message',exact:true}).click();
+  };
+  const photos=()=>page.evaluate(()=>window.__workspaceTest.calls.filter(c=>c.args?.action==="chat" && c.args.body.studioContext?.image).length);
+  const reviewImage=page.getByRole("region",{name:"Camera permission"});
+  await askVision("What do you see?");
+  await reviewImage.getByRole("button",{name:"Cancel"}).click();
+  assert.equal(await photos(),0);
+  await page.evaluate(()=>{window.__workspaceTest.staleCamera="wrist_right";});
+  await askVision("Show all five cameras");
+  await reviewImage.getByRole("button",{name:"Allow this session"}).click();
+  await page.getByText("Vision fixture all missing wrist_right",{exact:true}).waitFor({timeout:6000});
+  await askVision("Describe the front left camera");
+  await page.getByText("Vision fixture front_left missing",{exact:true}).waitFor({timeout:6000});
+  assert.equal(await photos(),2);
+  assert(!JSON.stringify(await page.evaluate(()=>localStorage.getItem("studio.chats.v1.desktop"))).includes("/9j/"));
+  await page.getByRole("button",{name:"Tools",exact:true}).click();
+  await page.getByRole("button",{name:"Stop sharing images"}).click();
+  await askVision("Describe the left wrist camera");
+  await reviewImage.getByRole("button",{name:"Cancel"}).click();
+  assert.equal(await photos(),2);
+  console.log("PASS camera consent, session reuse, stale omission and revocation");
   await draft.fill('Make a power dashboard tab');
   await page.getByRole('button', {name:'Send message'}).click();
   await robot.locator('.studio-tab').getByText('75%').waitFor({timeout:6000});
