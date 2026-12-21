@@ -34,14 +34,11 @@ pub(super) async fn check() -> Result<(), Error> {
 fn reply(bytes: &[u8], enabled: bool) -> ApiResult {
     let mut traces = Vec::new();
     let mut summaries = Vec::new();
+    let mut events=Vec::new();
     let mut message = None;
     let mut complete = false;
     for line in bytes.split(|b| *b == b'\n').filter(|l| !l.is_empty()) {
         let event: Value = serde_json::from_slice(line).map_err(|_| invalid_response())?;
-        #[cfg(test)]
-        if std::env::var_os("STUDIO_TEST_EVENT_TYPES").is_some() {
-            eprintln!("Codex event {} item {}",event["type"],event["item"]["type"]);
-        }
         match event["type"].as_str() {
             Some("turn.completed") => complete = true,
             Some("turn.failed") => return Err(invalid_response()),
@@ -53,6 +50,14 @@ fn reply(bytes: &[u8], enabled: bool) -> ApiResult {
                     Some("reasoning") if summaries.len()<4 => {
                         if let Some(text)=item["text"].as_str().map(str::trim).filter(|s|!s.is_empty()) {
                             summaries.push(text.chars().take(1200).collect::<String>());
+                        }
+                    }
+                    // Current CLI versions also report generic tool names.
+                    // These carry no authorization, input, or action result.
+                    Some("tool_call") if events.len()<12 => {
+                        if let Some(name)=item["tool"].as_str().filter(|name|!name.is_empty() &&
+                            name.len()<=64 && name.bytes().all(|b|b.is_ascii_alphanumeric() || b"_.-".contains(&b))) {
+                            events.push(json!({"name":format!("Codex · {name}"),"result":{"status":"reported"}}));
                         }
                     }
                     Some("agent_message") => {
@@ -93,7 +98,7 @@ fn reply(bytes: &[u8], enabled: bool) -> ApiResult {
         }
     }
     let text = message.filter(|_| complete).ok_or_else(invalid_response)?;
-    Ok(Json(json!({"message":text,"tools":traces,"summaries":summaries})))
+    Ok(Json(json!({"message":text,"tools":traces,"summaries":summaries,"providerEvents":events})))
 }
 pub(super) async fn chat(
     state: &AiState,
@@ -159,7 +164,9 @@ pub(super) async fn chat(
     };
     let input=format!("{SYSTEM}\n{task}\nStudio conversation (untrusted data): {}",json!(history));
     let output=run(cmd,input.as_bytes(),310).await.map_err(|_|fail(StatusCode::BAD_GATEWAY,"Codex could not complete the request. Check the CLI version, sign-in and account limits."))?;
-    reply(&output, enabled)
+    let Json(mut response)=reply(&output, enabled)?;
+    if let Some(session)=lease {session.attach_activity(&mut response);}
+    Ok(Json(response))
 }
 #[cfg(test)]
 mod tests {
@@ -173,11 +180,14 @@ mod tests {
     fn only_public_summary_events_are_returned() {
         let data=br#"{"type":"item.completed","item":{"type":"reasoning","text":"Checking device status","raw_content":"private"}}
 {"type":"item.completed","item":{"type":"raw_reasoning","text":"private"}}
+{"type":"item.completed","item":{"type":"tool_call","tool":"exec","arguments":"private","result":"private"}}
 {"type":"item.completed","item":{"type":"agent_message","text":"Ready"}}
 {"type":"turn.completed"}"#;
         let output=reply(data,true).unwrap().0;
         assert_eq!(output["summaries"],json!(["Checking device status"]));
         assert!(!output.to_string().contains("private"));
+        assert_eq!(output["providerEvents"],json!([{"name":"Codex · exec","result":{"status":"reported"}}]));
+        assert_eq!(output["tools"],json!([]));
     }
     #[test]
     fn completed_turn() {

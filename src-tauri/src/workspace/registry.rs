@@ -25,6 +25,7 @@ struct Access {
     created: Instant,
     agent_robot: Option<String>,
     tool_budget: Option<std::sync::Arc<std::sync::atomic::AtomicUsize>>,
+    activity: Option<std::sync::Arc<Mutex<Vec<Value>>>>,
 }
 struct Bridge {
     id: String,
@@ -192,6 +193,17 @@ pub fn browser_allowed(token: &str) -> bool {
 // request finishes or is cancelled. The desktop owner's token stays in Rust.
 pub(super) struct ToolSession {
     pub token: String,
+    activity: std::sync::Arc<Mutex<Vec<Value>>>,
+}
+impl ToolSession {
+    // Some Codex versions report only a generic tool event. Capture the
+    // actual bounded calls at our own MCP boundary, scoped to this turn.
+    pub(super) fn attach_activity(&self, reply: &mut Value) {
+        let records=std::mem::take(&mut *self.activity.lock().unwrap());
+        if !records.is_empty() {
+            reply["tools"]=Value::Array(records);
+        }
+    }
 }
 impl Drop for ToolSession {
     fn drop(&mut self) { store().tokens.remove(&hash(&self.token)); }
@@ -202,8 +214,10 @@ pub(super) fn client_session(owner_token: &str, selected:Option<&str>) -> Result
     let token = secret();
     a.admin=false; a.control=false; a.agent_robot=selected.map(str::to_owned);
     a.tool_budget = Some(std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(12)));
+    let activity=std::sync::Arc::new(Mutex::new(Vec::new()));
+    a.activity=Some(activity.clone());
     store().tokens.insert(hash(&token), a);
-    Ok(ToolSession { token })
+    Ok(ToolSession { token,activity })
 }
 
 fn mcp_tool_result(value: Value) -> Value {
@@ -365,7 +379,23 @@ async fn metered_dispatch(a: &Access, name: &str, args: &Value, native_token: Op
         }
         return super::ai::external_task(operation).await;
     }
-    operation.await
+    let result=operation.await;
+    if let Some(activity)=&a.activity {
+        if AGENT_TOOLS.contains(&name) || SENSORS.contains(&name) || PROPOSALS.contains(&name) {
+            let mut records=activity.lock().unwrap();
+            if records.len()<12 {
+                // Keep the typed request for review, never bytes, raw logs,
+                // credentials, untrusted arguments or a second sensor copy.
+                let metadata=match &result {
+                    Ok(v) if v["status"]=="proposed" && v["executed"]==false => v.clone(),
+                    Ok(v) if v.get("error").is_none() => json!({"status":"returned"}),
+                    _ => json!({"error":"Robot tool failed."}),
+                };
+                records.push(json!({"name":name,"result":metadata}));
+            }
+        }
+    }
+    result
 }
 async fn dispatch(a: &Access, name: &str, args: &Value, native_token: Option<&str>) -> Result<Value> {
     if let Some(budget) = &a.tool_budget {
@@ -586,6 +616,7 @@ async fn new_workspace() -> Result<Json<Value>> {
             control: false,
             agent_robot: None,
             tool_budget: None,
+            activity: None,
             created: Instant::now(),
         },
     );
@@ -640,6 +671,7 @@ async fn agent_token(h: HeaderMap, Json(body):Json<Value>) -> Result<Json<Value>
             control,
             agent_robot: None,
             tool_budget: None,
+            activity: None,
             created: Instant::now(),
         },
     );
@@ -709,6 +741,7 @@ async fn pair(Json(v): Json<Value>) -> Result<Json<Value>> {
             control: false,
             agent_robot: None,
             tool_budget: None,
+            activity: None,
             created: Instant::now(),
         },
     );
@@ -972,6 +1005,14 @@ mod tests {
         let proposal=run_tool(&a,"drive_robot",&json!({"direction":"forward","speed":0.9,"duration_ms":1000})).await.unwrap();
         assert_eq!(proposal["executed"],false);
         assert_eq!(proposal["studioRequest"]["arguments"]["duration_ms"],1000);
+        let mut reply=json!({"tools":[]});
+        other.attach_activity(&mut reply);
+        assert_eq!(reply["tools"],json!([]));
+        lease.attach_activity(&mut reply);
+        assert_eq!(reply["tools"][0]["name"],"get_robot_logs");
+        assert!(reply["tools"][0]["result"]["error"].is_string());
+        assert_eq!(reply["tools"][1]["result"],proposal);
+        assert_eq!(reply["tools"].as_array().unwrap().len(),2);
     }
     #[tokio::test]
     async fn connected_agent_can_propose_but_cannot_actuate_or_administer() {

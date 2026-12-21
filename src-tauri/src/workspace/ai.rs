@@ -383,6 +383,13 @@ async fn turn(
         });
         account::post("finish", &token, json!({"id":id,"used":used})).await?;
     }
+    // Generic provider events are for display only. Keep them outside
+    // proposal selection and successful robot-task accounting.
+    if let Ok(Json(reply))=&mut result {
+        if let Some(Value::Array(mut events))=reply.as_object_mut().and_then(|o|o.remove("providerEvents")) {
+            if let Some(tools)=reply["tools"].as_array_mut() { tools.append(&mut events); }
+        }
+    }
     result
 }
 pub(super) fn tool_metadata(result: &Value) -> Value {

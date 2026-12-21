@@ -18,7 +18,7 @@ export function traceMessage(tool:Trace, phase?:string) {
   const data=tool.result as {error?:unknown;status?:unknown;jpegBase64?:unknown}|null;
   const text=JSON.stringify(data,printable,2)??"";
   return {role:"tool" as const,at:Date.now(),text:tool.name+"\n"+(text.length>16000?text.slice(0,16000)+"\n…":text),
-    phase:phase??(data?.error || data?.status==="failed"?"Failed":data?.status==="proposed"?"Proposed":"Returned"),
+    phase:phase??(data?.status==="reported"?"Reported":data?.error || data?.status==="failed"?"Failed":data?.status==="proposed"?"Proposed":"Returned"),
     image:typeof data?.jpegBase64==="string"?"data:image/jpeg;base64,"+data.jpegBase64:undefined};
 }
 

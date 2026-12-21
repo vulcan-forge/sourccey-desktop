@@ -199,7 +199,7 @@ await page.addInitScript(({ frame,profile }) => {
           const call={name:"drive_robot",arguments:{direction:"forward",duration_ms:1000,speed:.9}};
           return {ok:true,data:{message:"<studio_call>"+JSON.stringify(call)+"</studio_call>",
             summaries:["Checking the requested duration."],
-            tools:[{name:call.name,result:{studioRequest:call,status:"proposed",executed:false,token:"never-index"}}]}};
+            tools:[{name:"Codex · exec",result:{status:"reported"}},{name:call.name,result:{studioRequest:call,status:"proposed",executed:false,token:"never-index"}}]}};
         }
         if (args.action==='chat' && args.body.messages.at(-1).content.startsWith("Request paired reset")) {
           if(!args.body.toolsEnabled || args.body.studioRobot!=="lan-test" || !args.body.messages.at(-1).content.includes("studio_controls"))throw Error("Missing automatic tools");
@@ -1072,6 +1072,8 @@ try {
   assert.equal(drives.at(-1).speed,.9);
   assert.equal(drives.at(-1).direction,"forward");
   const search=page.getByRole("searchbox",{name:"Search chat and activity"});
+  await search.fill("exec reported");
+  assert.equal(await page.locator(".tool-trace").count(),1);
   await search.fill("duration checking");
   await page.getByText("Checking the requested duration.",{exact:true}).waitFor();
   await search.fill("drive robot proposed");
