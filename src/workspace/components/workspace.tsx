@@ -1,5 +1,6 @@
 "use client";
 import {useReloadRecovery} from "../hooks/use-reload-recovery";
+import {Conversation,summaryMessages,traceMessage} from "./chat-activity";
 import {useAgentTools} from "./agent-tools";
 import {studioPrompt} from "./studio-tabs";
 import { effortName, modelName } from "./model-controls";
@@ -9,7 +10,6 @@ import { CircleUserRound, PanelRight, PanelRightClose } from "lucide-react";
 import { robotCommand } from "./robot-sections";
 import { BackButton } from "./back-button";
 import { workspaceFetch } from "../lib/transport";
-import { HarnessTrace } from "@/workspace/harness/trace";
 import { AIConnections } from "@/workspace/components/ai-connections";
 import {
   Activity,
@@ -289,18 +289,9 @@ export function Workspace() {
         if(target==="chat") w.setRightOpen(false);
       }));
       w.appendMessages(id, [
-        ...reply.tools.map((tool) => ({
-          role: "tool" as const,
-          text: `${tool.name}\n${JSON.stringify(tool.result && typeof tool.result === "object" && "jpegBase64" in tool.result ? { ...tool.result, jpegBase64: "[JPEG frame]" } : tool.result, null, 2)}`,
-          image:
-            tool.result &&
-            typeof tool.result === "object" &&
-            "jpegBase64" in tool.result &&
-            typeof tool.result.jpegBase64 === "string"
-              ? `data:image/jpeg;base64,${tool.result.jpegBase64}`
-              : undefined,
-        })),
-        { role: "assistant", text: answer, model: selection.model },
+        ...summaryMessages(selection.provider,reply.summaries),
+        ...reply.tools.map(tool=>traceMessage(tool)),
+        { role: "assistant", text: answer, model: [displayModel,settingsLabel].filter(Boolean).join(" · ") },
       ]);
     } catch (error) {
       if (error instanceof DOMException && error.name === "AbortError") {
@@ -589,43 +580,11 @@ export function Workspace() {
               </div>
             ) : w.chat?.messages.length ? (
               <div className="message-column">
-                {w.chat.messages.map((message) => (
-                  <div className={`message ${message.role}`} key={message.id}>
-                    <div>
-                      {message.role === "tool" ? (
-                        <details className="tool-trace">
-                          <summary>
-                            <Activity size={14} />
-                            Tool result
-                            <ChevronDown size={13} />
-                          </summary>
-                          <pre>{message.text}</pre>
-                          <HarnessTrace text={message.text} />
-                          {message.image && (
-                            <Image
-                              unoptimized
-                              width={640}
-                              height={480}
-                              src={message.image}
-                              alt="Robot camera observation"
-                            />
-                          )}
-                        </details>
-                      ) : (
-                        <>
-                          {message.role === "assistant" && (
-                            <strong>{message.model || selection?.model}</strong>
-                          )}
-                          <p>{message.text}</p>
-                        </>
-                      )}
-                    </div>
-                  </div>
-                ))}
+                <Conversation key={w.chat.id} messages={w.chat.messages} model={displayModel}/>
                 {ai.pending && (
                   <div className="thinking">
                     <span className="spinner" />
-                    {ai.stopping ? "Stopping…" : "Thinking…"}
+                    {ai.stopping ? "Stopping…" : "Waiting for "+(providerName||"agent")+"…"}
                   </div>
                 )}
                 <div ref={bottom} />

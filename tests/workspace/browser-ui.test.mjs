@@ -194,6 +194,13 @@ await page.addInitScript(({ frame,profile }) => {
         if (args.action === 'models') return {ok:true,data:{models:[{id:'codex-test',name:'Test Codex'}]}};
         if (args.action === 'connect') { state.connected = true; return { ok: true, data: connection() }; }
         if (args.action === 'disconnect') { state.connected = false; return { ok: true, data: { connected: false } }; }
+        if (args.action==="chat" && args.body.messages.at(-1).content.startsWith("Move forward for 1 second please")) {
+          if(args.body.provider!=="codex" || !args.body.toolsEnabled || args.body.studioRobot!=="lan-test")throw Error("Wrong tool scope");
+          const call={name:"drive_robot",arguments:{direction:"forward",duration_ms:1000,speed:.9}};
+          return {ok:true,data:{message:"<studio_call>"+JSON.stringify(call)+"</studio_call>",
+            summaries:["Checking the requested duration."],
+            tools:[{name:call.name,result:{studioRequest:call,status:"proposed",executed:false,token:"never-index"}}]}};
+        }
         if (args.action==='chat' && args.body.messages.at(-1).content.startsWith("Request paired reset")) {
           if(!args.body.toolsEnabled || args.body.studioRobot!=="lan-test" || !args.body.messages.at(-1).content.includes("studio_controls"))throw Error("Missing automatic tools");
           return {ok:true,data:{message:'<studio_call>{"name":"studio_controls","arguments":{"action":"reset_arms","step":10}}</studio_call>',tools:[]}};
@@ -1033,10 +1040,6 @@ try {
   await page.getByRole('button', { name: 'Connect Codex', exact: true }).click();
   await page.getByRole('dialog',{name:'Desktop agents'}).waitFor({state:'hidden'});
   assert.equal(await page.evaluate(()=>window.__workspaceTest.calls.find(c=>c.command==='workspace_request'&&c.args.area==='ai'&&c.args.action==='connect').args.body.provider),'codex');
-  await page.evaluate(()=>{
-    const v={kind:'route',visualId:'chat-route',robotId:'lan-test',createdAt:Date.now(),ageSeconds:0,expiresAfterSeconds:1.5,evidenceAgeSeconds:.1,evidenceAgeBasis:'acquisition',previewOnly:true,coordinateFrame:'map',revision:2,goal:[1,2],pose:{x:0,y:0},path:[[0,0],[1,2]],robotAssociation:'verified',note:'Synthetic chat route'};
-    window.__workspaceTest.visuals=[v];window.__workspaceTest.chatVisual=v;
-  });
   await page.getByRole('dialog',{name:'Desktop agents'}).waitFor({state:'hidden'});
   await page.getByRole('combobox',{name:'Chat model'}).waitFor();
   const draft=page.getByRole('textbox', { name: 'Message your robot' });
@@ -1054,6 +1057,29 @@ try {
   assert.equal(await page.evaluate(()=>window.__workspaceTest.sim.trace.length),beforeReview);
   await review.getByRole("button",{name:"Cancel"}).click();
   await review.waitFor({state:"hidden"});
+  const agentDrives=()=>page.evaluate(()=>window.__workspaceTest.calls.filter(c=>c.args?.body?.name==="drive_robot" && c.args.body.arguments.duration_ms===1000).map(c=>c.args.body.arguments));
+  const beforeDrive=(await agentDrives()).length;
+  await draft.fill("Move forward for 1 second please");
+  await page.getByRole("button",{name:"Send message",exact:true}).click();
+  await review.getByText("Move forward · 90% · 1 s").waitFor({timeout:5000});
+  await robot.getByRole("button",{name:"Disable controls",exact:true}).waitFor({timeout:5000});
+  assert.equal((await agentDrives()).length,beforeDrive);
+  await review.getByRole("button",{name:"Run once"}).click();
+  await page.locator(".tool-trace").filter({hasText:"Submitted"}).waitFor({timeout:4000});
+  const drives=await agentDrives();
+  assert.equal(drives.length,beforeDrive+1);
+  assert.equal(drives.at(-1).robot_id,"lan-test");
+  assert.equal(drives.at(-1).speed,.9);
+  assert.equal(drives.at(-1).direction,"forward");
+  const search=page.getByRole("searchbox",{name:"Search chat and activity"});
+  await search.fill("duration checking");
+  await page.getByText("Checking the requested duration.",{exact:true}).waitFor();
+  await search.fill("drive robot proposed");
+  assert.equal(await page.locator(".tool-trace").count(),1);
+  await search.fill("never-index");
+  assert.equal(await page.locator(".tool-trace").count(),0);
+  await search.fill("");
+  console.log("PASS scoped 1 s drive, approval, summary, search and redaction");
   await draft.fill('Make a power dashboard tab');
   await page.getByRole('button', {name:'Send message'}).click();
   await robot.locator('.studio-tab').getByText('75%').waitFor({timeout:6000});
@@ -1064,9 +1090,13 @@ try {
   assert.equal(await draft.inputValue(),'Hello');
   await page.getByRole('combobox',{name:'Chat model'}).waitFor();
   await page.screenshot({path:join(tmpdir(),'discovery-with-agent.png')});
+  await page.evaluate(()=>{
+    const v={kind:'route',visualId:'chat-route',robotId:'lan-test',createdAt:Date.now(),ageSeconds:0,expiresAfterSeconds:1.5,evidenceAgeSeconds:.1,evidenceAgeBasis:'acquisition',previewOnly:true,coordinateFrame:'map',revision:2,goal:[1,2],pose:{x:0,y:0},path:[[0,0],[1,2]],robotAssociation:'verified',note:'Synthetic chat route'};
+    window.__workspaceTest.visuals=[v];window.__workspaceTest.chatVisual=v;
+  });
   await page.getByRole('button', { name: 'Send message' }).click();
   await page.getByText('Hello from the test model.', { exact: true }).waitFor();
-  await page.locator('.tool-trace > summary').click();
+  await page.locator('.tool-trace > summary').filter({hasText:'preview_harness_route'}).click();
   await page.getByRole('button',{name:'Show saved visual',exact:true}).click();
   await page.locator('.harness-route').waitFor();
   await page.getByRole('status').filter({hasText:'Preview expired.'}).waitFor();

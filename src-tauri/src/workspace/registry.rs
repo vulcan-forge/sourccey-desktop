@@ -268,6 +268,7 @@ fn proposal_tools()->Vec<Value>{
             schema["properties"].as_object_mut().unwrap().remove("robot_id");
             schema["required"].as_array_mut().unwrap().retain(|k|k!="robot_id");
             if name=="drive_robot" {
+                schema["required"]=json!(["direction","duration_ms","speed"]);
                 schema["properties"].as_object_mut().unwrap()
                     .retain(|k,_|matches!(k.as_str(),"direction"|"speed"|"duration_ms"));
             }
@@ -303,6 +304,27 @@ async fn tools_for_access(a:&Access)->Value {
     definitions
 }
 async fn api_tools(h:HeaderMap)->Result<Json<Value>> {Ok(Json(json!({"tools":tools_for_access(&reader(&h)?).await})))}
+// Only the built-in LAN bridge and a verified live Desktop endpoint qualify.
+// Neither a client-provided bridge label nor an external API token is sufficient.
+fn local_target(a: &Access, id: &str, endpoint: Option<&Value>) -> bool {
+    if !native_workspace(a) || a.bridge.is_some() ||
+        !(a.admin || (a.tool_budget.is_some() && a.agent_robot.as_deref()==Some(id))) {
+        return false;
+    }
+    let Some(ip)=endpoint.and_then(|e|e["ipAddress"].as_str()) else {return false};
+    let state=store();
+    let Some(workspace)=state.workspaces.get(&a.workspace) else {return false};
+    let mut matches=workspace.bridges.values().flat_map(|b|b.robots.iter()
+        .filter(move |r|r["id"]==id).map(move |r|(&b.id,r)));
+    matches.next().is_some_and(|(bridge,r)|bridge=="desktop-lan" && r["ipAddress"]==ip)
+        && matches.next().is_none()
+}
+
+pub(super) fn local_agent_turn(owner: &str, id: &str) -> bool {
+    access(owner).is_ok_and(|a|a.admin && a.tool_budget.is_none()
+        && local_target(&a,id,super::execution::connected_endpoints().get(id)))
+}
+
 fn robot_for_access(a: &Access, id: &str) -> Result<Value> {
     let s = store();
     s.workspaces
@@ -332,7 +354,7 @@ async fn run_tool_with_transport(a: &Access, name: &str, args: &Value, native_to
 }
 async fn metered_dispatch(a: &Access, name: &str, args: &Value, native_token: Option<&str>, turn: Option<&str>) -> Result<Value> {
     let operation=dispatch(a,name,args,native_token);
-    // CLI leases are already metered once by the surrounding chat turn.
+    // The surrounding chat turn already resolved access for scoped CLI leases.
     if !cfg!(test) && !a.admin && a.tool_budget.is_none() && args["robot_id"].is_string() && !matches!(name,"stop_robot"|"disconnect_robot"|"release_robot") {
         if !native_workspace(a){return Err(error(StatusCode::FORBIDDEN,"A native desktop workspace is required."));}
         let robot=robot_for_access(a,args["robot_id"].as_str().unwrap())?;
@@ -360,14 +382,17 @@ async fn dispatch(a: &Access, name: &str, args: &Value, native_token: Option<&st
                 .map_err(|msg|error(StatusCode::BAD_REQUEST,&msg))?;
             return Ok(json!({"studioRequest":{"name":name,"arguments":args},"status":"proposed","executed":false}));
         }
-        if SENSORS.contains(&name) && (a.agent_robot.is_none() || a.agent_robot.as_deref()!=args["robot_id"].as_str()){
-            return Err(error(StatusCode::FORBIDDEN,"Read the selected robot only."));
-        }
-        if SENSORS.contains(&name) {
+        if SENSORS.contains(&name) || matches!(name, "get_robot_status" | "get_robot_logs") {
             let id=args["robot_id"].as_str().unwrap_or_default();
+            if a.agent_robot.as_deref().is_some_and(|selected|selected!=id)
+                || (a.agent_robot.is_none() && SENSORS.contains(&name)) {
+                return Err(error(StatusCode::FORBIDDEN,"Read the selected robot only."));
+            }
             let robot=robot_for_access(a,id)?;
-            super::ai::claim(robot["localId"].as_str().unwrap_or(id)).await
-                .map_err(|msg|error(StatusCode::PAYMENT_REQUIRED,&msg))?;
+            if !local_target(a,id,super::execution::connected_endpoints().get(id)) {
+                super::ai::claim(robot["localId"].as_str().unwrap_or(id)).await
+                    .map_err(|msg|error(StatusCode::PAYMENT_REQUIRED,&msg))?;
+            }
         }
     }
     if !args.is_object() {
@@ -441,6 +466,12 @@ async fn dispatch(a: &Access, name: &str, args: &Value, native_token: Option<&st
     match name {
         "list_bridges" => Ok(bridges(a)),
         "discover_robots" => {
+            // An attached chat has one target. Do not rescan the network
+            // or enumerate other robots in response to a model request.
+            if let Some(id)=a.agent_robot.as_deref() {
+                let robot=robot_for_access(a,id)?;
+                return Ok(json!({"robots":[robot],"scan":{"status":"selected"}}));
+            }
             if a.admin || a.tool_budget.is_some() {
                 if let Some(token)=native_token { let _=super::scan_lan(token).await; }
             }
@@ -497,10 +528,6 @@ async fn dispatch(a: &Access, name: &str, args: &Value, native_token: Option<&st
             let id = args["robot_id"]
                 .as_str()
                 .ok_or_else(|| error(StatusCode::BAD_REQUEST, "robot_id is required."))?;
-            if a.tool_budget.is_some() {
-                let robot=robot_for_access(a,id)?;
-                super::ai::claim(robot["localId"].as_str().unwrap_or(id)).await.map_err(|msg|error(StatusCode::PAYMENT_REQUIRED,&msg))?;
-            }
             let s = store();
             let w = s
                 .workspaces
@@ -921,6 +948,30 @@ mod tests {
         assert!(!result["content"][0]["text"].as_str().unwrap().contains("YWJjZA=="));
         assert_eq!(result["content"][1]["type"],"image");
         assert_eq!(result["content"][1]["data"],"YWJjZA==");
+    }
+    #[tokio::test]
+    async fn local_turn_requires_native_owner_and_matching_endpoint() {
+        let root=new_workspace().await.unwrap().0["token"].as_str().unwrap().to_owned();
+        let owner=access(&root).unwrap();
+        let endpoint=json!({"ipAddress":"192.168.1.20"});
+        update_desktop_lan(&root,vec![json!({"id":"fixture31","bridgeId":"desktop-lan","ipAddress":"192.168.1.20"})]);
+        assert!(!local_target(&owner,"fixture31",Some(&endpoint)));
+        trust_native_owner(&root);
+        assert!(!local_target(&owner,"fixture31",None));
+        assert!(!local_target(&owner,"fixture31",Some(&json!({"ipAddress":"192.168.1.21"}))));
+        assert!(local_target(&owner,"fixture31",Some(&endpoint)));
+        let lease=client_session(&root,Some("fixture31")).unwrap();
+        let a=access(&lease.token).unwrap();
+        assert!(local_target(&a,"fixture31",Some(&endpoint)));
+        assert!(!local_agent_turn(&lease.token,"fixture31"));
+        assert_eq!(run_tool(&a,"get_robot_logs",&json!({"robot_id":"other"})).await.unwrap_err().0,StatusCode::FORBIDDEN);
+        let other=client_session(&root,None).unwrap();
+        assert!(!local_target(&access(&other.token).unwrap(),"fixture31",Some(&endpoint)));
+        let Json(external)=agent_token(auth(&root),Json(json!({}))).await.unwrap();
+        assert!(!local_target(&access(external["token"].as_str().unwrap()).unwrap(),"fixture31",Some(&endpoint)));
+        let proposal=run_tool(&a,"drive_robot",&json!({"direction":"forward","speed":0.9,"duration_ms":1000})).await.unwrap();
+        assert_eq!(proposal["executed"],false);
+        assert_eq!(proposal["studioRequest"]["arguments"]["duration_ms"],1000);
     }
     #[tokio::test]
     async fn connected_agent_can_propose_but_cannot_actuate_or_administer() {

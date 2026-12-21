@@ -27,6 +27,8 @@ import { parseEvent, type Robot } from "@/workspace/lib/protocol";
 type Message = {
   id: string;
   role: "user" | "assistant" | "tool";
+  phase?: string;
+  at?: number;
   text: string;
   model?: string;
   image?: string;

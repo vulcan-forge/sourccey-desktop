@@ -960,3 +960,61 @@ pub async fn shutdown() {
     }
     super::camera_teleop::wait_for_export().await;
 }
+
+// Opt-in smoke test. This process has no Tauri hardware services. The
+// in-memory robot has a documentation-only address and no attached driver.
+#[cfg(test)]
+#[tokio::test]
+#[ignore = "uses one signed-in Codex turn on an isolated robot fixture"]
+async fn codex_simulated_drive_proposal() {
+    use super::{ai,registry};
+    let socket=tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let origin=format!("http://{}",socket.local_addr().unwrap());
+    let routes=registry::router().nest("/ai",ai::router(origin.clone()));
+    let server=tokio::spawn(async move { axum::serve(socket,routes).await.unwrap() });
+    let client=reqwest::Client::builder().no_proxy().build().unwrap();
+    let workspace:Value=client.post(format!("{origin}/registry/workspaces")).send().await.unwrap().json().await.unwrap();
+    let owner=workspace["token"].as_str().unwrap();
+    registry::trust_native_owner(owner);
+    let id="simulated-drive-only";
+    registry::update_desktop_lan(owner,vec![json!({"id":id,"name":"Simulated robot","bridgeId":"desktop-lan","ipAddress":"192.0.2.1","simulator":true})]);
+    {
+        let mut entries=history();
+        let entry=entries.entry(id.into()).or_default();
+        entry.connected=true;
+        entry.endpoint=Some(json!({"ipAddress":"192.0.2.1"}));
+    }
+    assert!(registry::local_agent_turn(owner,id));
+    let request=|op:&str|client.post(format!("{origin}/ai/{op}")).header("x-vulcan-workspace",owner);
+    let setup:Value=request("connect").json(&json!({"provider":"codex"})).send().await.unwrap().json().await.unwrap();
+    let model=setup["connections"][0]["models"].as_array().expect("signed-in Codex catalog").iter().find(|m|{
+        let name=m["name"].as_str().unwrap_or("").to_ascii_lowercase().replace(' ',"-");
+        (name=="gpt-6.3-astra" || m["id"]=="gpt-6.3-astra") && m["efforts"].as_array().is_some_and(|v|v.contains(&json!("medium")))
+    }).expect("GPT-6.3 Astra Medium must be in the provider catalog");
+    let body=json!({"requestId":uuid::Uuid::new_v4().to_string(),"provider":"codex","model":model["id"],"effort":"medium","fast":false,
+        "toolsEnabled":true,"studioRobot":id,"messages":[{"role":"user","content":"Move forward for 1 second please\n\nStudio simulated robot only. Current Studio view: robot_id simulated-drive-only, fresh true, controlsEnabled true, actionsEnabled true, speed medium 0.9. Propose one drive_robot call with explicit speed and duration_ms for operator review. Do not claim movement."}]});
+    let reply:Value=request("chat").json(&body).send().await.unwrap().json().await.unwrap();
+    server.abort();
+    let entry=history().remove(id).unwrap();
+    assert!(entry.actions.is_empty());
+    if let Some(error)=reply["error"].as_str(){panic!("Studio chat failed: {error}");}
+    let calls=reply["tools"].as_array().unwrap();
+    let summaries=reply["summaries"].as_array().map_or(0,Vec::len);
+    println!("{} medium, {} tool records, {} public summaries",model["id"],calls.len(),summaries);
+    let proposals=calls.iter().filter(|c|c["name"]=="drive_robot" && c["result"]["executed"]==false).collect::<Vec<_>>();
+    assert!(proposals.len()<=1);
+    let message=reply["message"].as_str().unwrap().trim();
+    let payload=message.strip_prefix("<studio_call>").and_then(|s|s.strip_suffix("</studio_call>"))
+        .expect("Studio must receive a reviewable proposal");
+    let proposed:Value=serde_json::from_str(payload).unwrap();
+    if let Some(tool)=proposals.first() {
+        assert_eq!(tool["result"]["studioRequest"],proposed);
+    } else {
+        assert!(calls.is_empty() || calls.iter().all(|c|c["name"]!="drive_robot"));
+    }
+    assert_eq!(proposed["name"],"drive_robot");
+    assert_eq!(proposed["arguments"]["duration_ms"],1000);
+    assert_eq!(proposed["arguments"]["direction"],"forward");
+    assert_eq!(proposed["arguments"]["speed"],0.9);
+    assert_eq!(proposed["arguments"].as_object().unwrap().len(),3);
+}

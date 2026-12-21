@@ -3878,3 +3878,25 @@ dialog.ai-dialog.model-dialog[open] {display:flex;flex-direction:column}
 .studio-agent-review button {font:inherit; padding:8px 12px; border-radius:9px; background:#ffffff0a; cursor:pointer}
 .studio-agent-review button:last-child {background:#fa9952; color:#17120f; font-weight:600}
 .studio-agent-review button:hover {filter:brightness(1.08)}
+
+.studio-trace-search {
+  position: sticky; top: 0; z-index: 2;
+  display: flex; align-items: center; gap: 8px;
+  color: #98a6b7; background: #141920f5;
+  border: 1px solid #ffffff13; border-radius: 10px; padding: 7px 10px;
+  font-size: 12px;
+}
+.studio-trace-search:focus-within { border-color: #6a94b6; }
+.studio-trace-search input { min-width: 0; flex: 1; color: #d9e2ea; font: inherit; background: none; border: 0; outline: 0; }
+.message.tool { margin: 6px 0; }
+.message.tool > div { width: 100%; }
+.tool-trace > summary { padding: 8px 11px; color: #aec3d5; gap: 7px; }
+.tool-trace > summary:hover { background: #ffffff06; border-radius: 11px; }
+.tool-trace > summary span { min-width: 0; overflow-wrap: anywhere; flex: 1; }
+.tool-trace > summary time { color: #909ba7; font-size: 11px; white-space: nowrap; }
+.tool-trace > summary small { font-size: 11px; color: #99cdbc; }
+.tool-trace > summary small[data-phase="Proposed"] { color: #e0ba84; }
+.tool-trace > summary small[data-phase="Failed"] { color: #ffaaa0; }
+.tool-trace[open] > summary > svg:last-child { transform: rotate(180deg); }
+.message .tool-trace p { padding: 0 12px 12px; font-size: 13px; line-height: 1.6; }
+.tool-trace img { max-width: 100%; height: auto; }

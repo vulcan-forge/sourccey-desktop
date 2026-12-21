@@ -172,6 +172,21 @@ def test_movement_has_wire_expiry_and_automatically_stops(pair, speed):
     assert worker.request("status")["data"]["connections"][0]["control"]["active"] is False
 
 
+def test_single_approved_second_renews_then_releases_without_another_request(pair):
+    host, worker = pair
+    command = {"operation": "drive", "direction": "forward", "speed": .9, "durationMs": 1000,
+               "controllerId": "desktop-fixture", "sequence": 1}
+    assert worker.request("control", ipAddress=host.ip, control=command)["ok"]
+    time.sleep(.68)
+    assert worker.request("status")["data"]["connections"][0]["control"]["active"]
+    assert len(host.actions) > 2
+    assert all(a.base_target_velocity.x_vel == pytest.approx(.9) for a in host.actions)
+    time.sleep(.55)
+    assert not worker.request("status")["data"]["connections"][0]["control"]["active"]
+    assert host.actions[-1].base_target_velocity.x_vel == 0
+    assert all(a.expires_at_unix_ms > 0 for a in host.actions)
+
+
 def test_stale_observations_and_late_commands_cannot_resume_movement(pair):
     host, worker = pair
     host.paused = True

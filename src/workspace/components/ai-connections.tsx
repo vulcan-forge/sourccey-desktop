@@ -213,13 +213,24 @@ export function AIConnections({
         if (!job || busy) return;
         setBusy(true);
         let message;
+        let summaries:string[]=[];
+        let activity:{name:string;failed:boolean}[]=[];
         try {
-            if (approved) message = (await call('chat', { ...job.request, remote: true, requestId: job.id })).message;
+            if (approved) {
+                const result=await call('chat', { ...job.request, remote: true, requestId: job.id });
+                message=result.message;
+                if(job.request.provider==="codex") summaries=result.summaries??[];
+                // Proposals already travel in the reviewed message. Do not
+                // share native tool arguments, images, or raw results.
+                if(job.request.toolsEnabled) activity=(result.tools??[])
+                    .filter((t:{result?:{studioRequest?:unknown}})=>!t.result?.studioRequest)
+                    .map((t:{name:string;result?:{error?:unknown}})=>({name:t.name,failed:!!t.result?.error}));
+            }
         } catch (e) {
             setError(String(e));
         }
         try {
-            await call('reply', { id: job.id, message });
+            await call('reply', { id: job.id, message, summaries, activity });
         } catch (e) {
             setError(String(e));
         }
@@ -336,7 +347,7 @@ export function AIConnections({
                         </section>
                         <details className="agent-help">
                             <summary>Usage and web access</summary>
-                            <p>Provider limits and charges apply. Claude Code uses separate API billing.</p>
+                            <p>Local robot tools don’t use your Vulcan task allowance. Provider limits and charges apply. Claude Code uses separate API billing.</p>
                             <p>To use an agent on the website, enable web requests in your Vulcan account. Web chats go through the Vulcan relay and require approval here.</p>
                         </details>
                     </> : <>
@@ -374,7 +385,7 @@ export function AIConnections({
                         </>
                     ) : (
                         <>
-                            <p>Connect to nearby robots without signing in. Link your account for agent tools and remote chat.</p>
+                            <p>Nearby robots and their Desktop agent tools work without a Vulcan account. Link Vulcan for remote chat and external clients.</p>
                             {open && (
                                 <DeviceSignIn
                                     site={site}
@@ -430,6 +441,7 @@ export function AIConnections({
                             job.request.model || 'Desktop default', job.request.effort,
                             job.request.fast ? 'Fast · increased usage' : 'Standard speed'
                         ].filter(Boolean).join(' · ')}</p>}
+                        <p>Replies include available public summaries and tool names.</p>
                         <p>{job.request.toolsEnabled ? 'Robot tools · Motion requires review in Studio' : 'Chat only'}</p>
                         <div className="remote-history">
                             {job.request.messages.map((m, i) => (

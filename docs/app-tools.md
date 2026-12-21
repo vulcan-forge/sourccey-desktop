@@ -2,11 +2,22 @@
 
 ## Connected Studio agents
 
-Connect an agent in **Agents**, select a robot and ask in chat. **Tools → Robot tools** defaults on for a connected robot and remembers your choice for the conversation. No MCP file, API key for Studio tools, or manual token setup is required. Provider authentication, existing Vulcan account and task limits, and the Desktop approval for remote agent requests still apply.
+Connect an agent in **Agents**, select a robot and ask in chat. **Tools → Robot tools** defaults on for a connected robot and remembers your choice for the conversation. No MCP file, API key for Studio tools, or manual token setup is required. Provider authentication and usage limits apply. Desktop chat with its selected native LAN robot does not require a Vulcan account or spend Vulcan tasks. Remote and external clients keep their account and task checks. Desktop must approve each web or phone request.
 
 Codex and Claude Code get a temporary Studio MCP connection. The token expires at the end of the turn and permits at most 12 calls. Direct sensor reads are restricted to the selected Desktop robot. Grok Build, Antigravity and local models use structured requests interpreted by Studio. These connectors receive no workspace bearer token. The web client handles requests against its own selection. Tools depend on installed versions and model support for structured replies.
 
 Try “Open the arm controls”, “Set Step to 50”, “Show the left wrist camera”, or “Prepare a reset of both arms at 10 units per second”. A requested move appears beside chat for operator review. **Run once** approves that request for the current selection. Approval expires after 30 seconds or when the window loses focus. A request is never confirmation of physical motion. Check fresh telemetry. A new turn can use the previous tool result as context. Camera frames stay in the tool result unless a native vision tool is used.
+
+### Reviewing activity
+
+For a timed drive, ask “Move forward for 1 second please”. Check the target robot, speed, direction and duration. Studio opens Controls for review. Start the robot and enable manual controls before authorizing movement. **Submitted** records the command response. Check live feedback to confirm actual motion.
+
+Use **Search chat and activity** to find a tool name, parameter, status or public summary in this conversation. Expand the row to inspect it. Search runs in memory. Studio excludes activity rows from the ordinary message history sent to the model. The last applicable tool response can inform the next request. Web replies relay bounded tool names and outcomes plus available public Codex summaries. Native result payloads stay on Desktop. The relay processes the approved conversation under its normal job retention rules.
+
+- [Codex CLI](https://developers.openai.com/codex/noninteractive) uses the official client’s login. The [CLI event schema](https://github.com/openai/codex/blob/main/codex-rs/exec/src/exec_events.rs) identifies public reasoning summaries. Their availability varies. Studio does not request or display raw reasoning.
+- [Claude Code](https://code.claude.com/docs/en/legal-and-compliance) uses separately billed Anthropic API access. Studio ignores thinking blocks.
+- [Grok Build](https://cursor.com/blog/typescript-sdk) uses the official SDK. [Antigravity](https://antigravity.google/docs/faq/) uses the unmodified headless CLI. Studio uses their final answers and Studio actions. Use your own eligible account. Do not pool or resell subscription access.
+- Local model servers return the final message. Review the specific model license and server configuration before deployment.
 
 Connected chat has no authority to manage credentials, install software, start motors over SSH or grant itself extra permissions. The manual MCP setup below is for independent external clients.
 

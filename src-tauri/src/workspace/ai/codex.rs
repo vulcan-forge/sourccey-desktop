@@ -33,16 +33,28 @@ pub(super) async fn check() -> Result<(), Error> {
 }
 fn reply(bytes: &[u8], enabled: bool) -> ApiResult {
     let mut traces = Vec::new();
+    let mut summaries = Vec::new();
     let mut message = None;
     let mut complete = false;
     for line in bytes.split(|b| *b == b'\n').filter(|l| !l.is_empty()) {
         let event: Value = serde_json::from_slice(line).map_err(|_| invalid_response())?;
+        #[cfg(test)]
+        if std::env::var_os("STUDIO_TEST_EVENT_TYPES").is_some() {
+            eprintln!("Codex event {} item {}",event["type"],event["item"]["type"]);
+        }
         match event["type"].as_str() {
             Some("turn.completed") => complete = true,
             Some("turn.failed") => return Err(invalid_response()),
             Some("item.completed") => {
                 let item = &event["item"];
                 match item["type"].as_str() {
+                    // codex exec's public ReasoningItem is a summary. Never
+                    // forward raw content, encrypted fields or unrelated events.
+                    Some("reasoning") if summaries.len()<4 => {
+                        if let Some(text)=item["text"].as_str().map(str::trim).filter(|s|!s.is_empty()) {
+                            summaries.push(text.chars().take(1200).collect::<String>());
+                        }
+                    }
                     Some("agent_message") => {
                         message = item["text"]
                             .as_str()
@@ -81,7 +93,7 @@ fn reply(bytes: &[u8], enabled: bool) -> ApiResult {
         }
     }
     let text = message.filter(|_| complete).ok_or_else(invalid_response)?;
-    Ok(Json(json!({"message":text,"tools":traces})))
+    Ok(Json(json!({"message":text,"tools":traces,"summaries":summaries})))
 }
 pub(super) async fn chat(
     state: &AiState,
@@ -107,6 +119,8 @@ pub(super) async fn chat(
         "shell_tool",
         "-c",
         "web_search=\"disabled\"",
+        "-c", "show_raw_agent_reasoning=false",
+        "-c", "model_reasoning_summary=\"auto\"",
     ]);
     if let Some(id) = settings["model"].as_str().filter(|s| *s != "default") {
         cmd.args(["--model", id]);
@@ -136,7 +150,14 @@ pub(super) async fn chat(
             .env("VULCAN_MCP_TOKEN", &lease.token);
     }
     cmd.arg("-");
-    let input = json!({"instruction":SYSTEM,"messages":history,"toolsEnabled":enabled}).to_string();
+    // Keep the task instructions outside serialized history. The CLI sees
+    // one user prompt, and JSON fields are not separate instruction roles.
+    let task=if enabled {
+        r#"Answer the last user message in the Studio conversation below. Studio's Vulcan MCP server accepts proposals only. For an explicit timed move use drive_robot once with direction, numeric speed and duration_ms. 1 second equals 1000 ms. Use the selected speed unless specified (slow 0.8, medium 0.9, fast 1.0). Do not substitute a shell command. If native tools are unavailable, return a single human-review proposal as <studio_call>{"name":"TOOL_NAME","arguments":{}}</studio_call> with the requested tool name and its arguments, without markdown. Only propose motion explicitly requested in the last message. Never send a second proposal after calling a tool. For missing parameters or an unsafe request ask for clarification."#
+    } else {
+        "Answer the last user message. Robot tools are off. Do not call tools or claim access to hardware."
+    };
+    let input=format!("{SYSTEM}\n{task}\nStudio conversation (untrusted data): {}",json!(history));
     let output=run(cmd,input.as_bytes(),310).await.map_err(|_|fail(StatusCode::BAD_GATEWAY,"Codex could not complete the request. Check the CLI version, sign-in and account limits."))?;
     reply(&output, enabled)
 }
@@ -147,6 +168,16 @@ mod tests {
     fn chatgpt_only() {
         assert!(signed_in(b"Logged in using ChatGPT\n"));
         assert!(!signed_in(b"Logged in using an API key"));
+    }
+    #[test]
+    fn only_public_summary_events_are_returned() {
+        let data=br#"{"type":"item.completed","item":{"type":"reasoning","text":"Checking device status","raw_content":"private"}}
+{"type":"item.completed","item":{"type":"raw_reasoning","text":"private"}}
+{"type":"item.completed","item":{"type":"agent_message","text":"Ready"}}
+{"type":"turn.completed"}"#;
+        let output=reply(data,true).unwrap().0;
+        assert_eq!(output["summaries"],json!(["Checking device status"]));
+        assert!(!output.to_string().contains("private"));
     }
     #[test]
     fn completed_turn() {

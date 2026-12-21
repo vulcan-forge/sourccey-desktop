@@ -22,7 +22,7 @@ The model receives the original camera image through the provider's existing ima
 
 One prompt in `src-tauri/src/workspace/harness/system-prompt.txt` is used by local generation and the existing hosted/subscription adapters. Native MCP initialization returns the same guidance, and capability/tool descriptions explain the workflow to external clients. Third-party MCP clients decide how to incorporate server instructions into their own prompts.
 
-The current product remains local-only: provider connection gates and the UI are unchanged. This feature does not enable Claude/ChatGPT subscription sign-in or hosted API billing. An external subscription-backed client that supports authenticated HTTP MCP can use the tools with a Desktop-issued token. The existing Claude adapter is wired to the shared prompt/catalog but remains subject to the app's provider gate. ChatGPT subscription support is not implemented.
+See [Connected Studio agents](app-tools.md) for current provider authentication, operator review and tool scope.
 
 The **App tools** switch disables helper access along with other model tools. Tools are limited to the authenticated native Desktop workspace and its visible robots. Read-only tokens can inspect capabilities/context and existing previews. Capturing/annotating, route previews and clearing require full tool access because they change retained UI state. Models cannot supply remote endpoints, tokens, arbitrary files, executables, transforms or robot commands through helper arguments.
 

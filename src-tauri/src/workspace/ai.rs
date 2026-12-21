@@ -287,8 +287,11 @@ async fn turn(
     } else {
         Value::Null
     };
-    let token = account::session().await;
     let remote = body["remote"] == true;
+    let enabled = body["toolsEnabled"] == true;
+    let selected = if remote { None } else { body["studioRobot"].as_str() };
+    let local = enabled && selected.is_some_and(|id| super::registry::local_agent_turn(workspace,id));
+    let token = if remote || (enabled && !local) { account::session().await } else { String::new() };
     if (provider == "claude" && remote) || (provider == "claude-api" && !remote) {
         return Err(fail(
             StatusCode::FORBIDDEN,
@@ -298,11 +301,11 @@ async fn turn(
     if remote {
         account::post("check", &token, json!({"id":body["requestId"]})).await?;
     }
-    let reservation = if body["toolsEnabled"] == true {
+    let reservation = if enabled && !local {
         if token.is_empty() {
             return Err(fail(
                 StatusCode::UNAUTHORIZED,
-                "Link Vulcan to use robot tools, or turn tools off for chat.",
+                "Connect a local robot in Desktop or link Vulcan for remote robot tools.",
             ));
         }
         let r = account::post(
@@ -319,8 +322,6 @@ async fn turn(
         None
     };
     let run = async {
-        let enabled = reservation.is_some();
-        let selected = if remote { None } else { body["studioRobot"].as_str() };
         match provider {
             "claude" | "claude-api" => subscription::chat(s, messages, workspace, enabled, selected).await,
             "local" => {
@@ -357,7 +358,7 @@ async fn turn(
     _=monitor=>Err(fail(StatusCode::CONFLICT,"Remote request ended.")),
     response=run=>response,
     };
-    if let Some(id) = reservation {
+    if enabled {
         // The remote desktop approval channel transports a message only.
         // Carry one typed proposal back to its originating view, never IPC access.
         if let Ok(Json(reply))=&mut result {
@@ -372,6 +373,8 @@ async fn turn(
                 reply["message"]=json!("Request one Studio action at a time.");
             }
         }
+    }
+    if let Some(id) = reservation {
         let used = result.as_ref().is_ok_and(|r| {
             r.0["message"].as_str().is_some_and(|s|s.trim().starts_with("<studio_call>")) ||
             r.0["tools"]

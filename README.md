@@ -85,16 +85,18 @@ without editing the Codex configuration file.
 3. Open **Agents → Local model → Set up**, select the server, choose a model and click
    **Connect model**. Disconnect to change the server or model. Desktop remembers the port
    and model ID and checks availability after restart.
-4. Start a chat. Local models, Antigravity and Grok Build support text only. Codex
-   and Claude Code can use read-only robot tools. Use **External MCP clients** for
-   separate tool setup. Only AI gestures require a separate OpenAI API connection.
+4. Start a chat. All connected providers can propose Studio actions. Codex and
+   Claude Code also support native sensor reads. See [Agent activity](docs/app-tools.md)
+   for operator review and search.
 
-Local desktop chat works without a Vulcan account. A local server may forward requests
-to another service. Check its configuration before sharing private information.
+Desktop chat with a selected native LAN robot uses your provider sign-in and does
+not require a Vulcan account or spend Vulcan tasks. The chosen provider receives
+the prompt and, with robot tools on, the selected robot’s current state.
+A local model server may forward requests to another service.
 Web and phone requests always travel through the Vulcan relay and require approval on Desktop.
 
 For metered agent tools, select **Sign in with Vulcan** in the top-right account menu, check the matching code and approve on the website. The allowance is one robot
-and 50 successful robot tasks per Vulcan account across all clients.
+and 50 successful robot tasks per Vulcan account across linked remote and external clients.
 Additional robots or tasks require an active subscription. Access is checked
 online. The system credential manager restores your session after restarting. Linux requires an unlocked Secret Service keyring.
 
