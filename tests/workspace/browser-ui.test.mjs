@@ -132,6 +132,11 @@ await page.addInitScript(({ frame,profile }) => {
               state.sim.dropWrist=false;
               return {ok:true,data:{target:goal}};
             }
+            // A loaded wrist stops just shy of the saved encoder position.
+            if(state.sim.wristLoad && key==="left_wrist_flex.pos" && goal===0) {
+              motor.position=.93;motor.goal=.93;motor.speed=0;
+              return {ok:true,data:{target:goal}};
+            }
             if (input.jog_direction && state.sim.trackJog) {
               motor.position=goal;motor.speed=0;
             }
@@ -675,6 +680,7 @@ try {
         Object.assign(motor,{position,goal:position,speed:0});
       }
     });
+    await robot.getByLabel("Joint step",{exact:true}).fill("100");
     const beforeReset=(await simTrace()).length;
     const stopReset=robot.getByRole("button",{name:"Stop reset",exact:true});
     await reset.click();
@@ -692,7 +698,7 @@ try {
     assert.equal((await simTrace()).length,released,"Escape cancels during startup");
     await page.evaluate(()=>{window.__workspaceTest.sim.freeze=true;});
     await reset.click();
-    await robot.getByText(/Reset paused · Waiting for feedback/).waitFor({timeout:3000});
+    await robot.getByText(/Reset stopped · Waiting for feedback/).waitFor({timeout:3000});
     await page.evaluate(()=>{window.__workspaceTest.sim.freeze=false;});
     await page.waitForTimeout(550);
     assert.equal((await simTrace()).length,released,"a frozen counter fails closed until re-pressed");
@@ -703,7 +709,7 @@ try {
     const interrupted=(await simTrace()).length;
     await page.waitForTimeout(650);
     assert.equal((await simTrace()).length,interrupted,"a link change cancels even after reconnection");
-    await page.evaluate(()=>{window.__workspaceTest.sim.dropWrist=true;});
+    await page.evaluate(()=>{window.__workspaceTest.sim.dropWrist=true;window.__workspaceTest.sim.wristLoad=true;});
     await reset.click();
     await page.waitForTimeout(450);
     await page.evaluate(()=>{window.__workspaceTest.sim.glitch=true;});
@@ -712,12 +718,18 @@ try {
     assert.equal(new Set(resetTrace.map(t=>t.key)).size,12);
     const wrist=resetTrace.filter(t=>t.key==="left_wrist_flex.pos" && t.goal===0);
     assert(wrist.length>=2 && wrist[1].at-wrist[0].at>=100,"renew the missed wrist endpoint without advancing it");
-    assert(resetTrace.every(t=>Math.abs(t.goal-t.position)<=2.001));
+    assert(resetTrace.every(t=>Math.abs(t.goal-t.position)<=12.001));
+    const paired=resetTrace.filter(t=>t.key.includes("wrist_flex"));
+    assert(paired[0].key.startsWith("left") && paired[1].key.startsWith("right"));
+    assert(Math.abs(paired[0].goal-paired[0].position-(-3.4))<.01);
+    assert(paired[1].at-paired[0].at>=24 && paired[1].at-paired[0].at<210);
+    const final=resetTrace.slice(interrupted-beforeReset);
+    assert(final.filter(t=>t.key.includes("shoulder_lift")).every(t=>Math.abs(t.goal)<=100));
     assert(await page.evaluate(()=>{
       const sim=window.__workspaceTest.sim;
-      return !sim.glitch && Object.entries(sim.axes).every(([k,m])=>Math.abs(m.position-sim.pose[k])<=.7);
+      return !sim.glitch && Object.entries(sim.axes).every(([k,m])=>k==="left_wrist_flex.pos"?m.position===.93:Math.abs(m.position-sim.pose[k])<=.7);
     }));
-    console.log("PASS two-arm calibration one-click reset, cancellation, stale feedback, epoch fence and transient read recovery");
+    console.log("PASS paired calibration reset, cancellation, loaded wrist, stale feedback, epoch fence and transient read recovery");
     await page.evaluate(()=>{window.__workspaceTest.sim.on=false;});
   }
   console.log("PASS clockwise LiDAR, absolute joint target, held jog and release");
@@ -792,7 +804,12 @@ try {
   const camera = robot.locator('.robot-camera-tile img').first();
   await camera.waitFor();
   await page.evaluate(()=>{window.__workspaceTest.commandsDown=true;});
-  await robot.locator(".drive-hint").filter({hasText:"Reconnecting controls"}).waitFor();
+  await page.waitForFunction(()=>document.querySelector('[aria-label="Move forward"]').disabled);
+  assert.equal(await robot.getByText(/Reconnecting|Targets are editable|Link offline/).count(),0);
+  assert.equal(await robot.getAttribute("data-link-gap"),"true");
+  await page.waitForTimeout(1100);
+  assert.equal(await robot.getAttribute("data-link-gap"),"true");
+  await robot.locator(".drive-hint").filter({hasText:"Control link offline"}).waitFor();
   assert(await robot.getByLabel('Move forward',{exact:true}).isDisabled());
   const frames = await callsFor("get_robot_camera");
   await page.waitForFunction(n=>window.__workspaceTest.calls.filter(c=>c.args?.body?.name==="get_robot_camera").length>n,frames);

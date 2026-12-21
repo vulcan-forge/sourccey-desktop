@@ -7,6 +7,7 @@ type Props = { logs: React.ReactNode;
   robot: string;
   ip?: string;
   fresh: boolean;
+  quietGap?: boolean;
   commandsReady?: boolean;
   enabled?: boolean;
   owner?: string | null;
@@ -16,7 +17,7 @@ type Props = { logs: React.ReactNode;
   settings: () => void;
 };
 
-export function StartActions({logs, stopStatus, robot, ip, fresh, commandsReady=true, enabled, owner, busy, refresh, stop, settings}: Props) {
+export function StartActions({logs, quietGap, stopStatus, robot, ip, fresh, commandsReady=true, enabled, owner, busy, refresh, stop, settings}: Props) {
   const [pending, setPending] = useState(false);
   const [message, setMessage] = useState("");
   const [seconds,setSeconds] = useState(0);
@@ -87,8 +88,8 @@ export function StartActions({logs, stopStatus, robot, ip, fresh, commandsReady=
   };
 
   const progress = checking ? "Checking robot status" : seconds >= 5 ? "Waiting for robot" : "Sending start request";
-  const status = stopStatus || (pending && !running ? progress + (seconds ? " · " + seconds + "s" : "") : !fresh ? "Reconnecting · Motion paused" : !commandsReady ? "Reconnecting controls" :
-    running ? "Live robot observations" : message || "Live robot observations");
+  const status = stopStatus || (pending && !running ? progress + (seconds ? " · " + seconds + "s" : "") : quietGap ? "Robot observations" : !fresh || !commandsReady ? "Link offline" :
+    running ? "Robot observations" : message || "Robot observations");
   return <footer className="robot-panel-footer studio-power">
     <span role="status" aria-live="polite">
       <i className={pending || !fresh || !commandsReady ? "is-starting" : "is-live"}/>
@@ -99,7 +100,7 @@ export function StartActions({logs, stopStatus, robot, ip, fresh, commandsReady=
     {logs}
     <button type="button" ref={startButton} className="studio-start" aria-label="Start robot"
       aria-busy={pending} disabled={!available || pending} onClick={submit}>
-      {pending ? <LoaderCircle className="studio-spin" size={15}/> : <Power size={15}/>}{!fresh && !pending ? "Paused" : running ? "Started" : pending ? "Starting…" : "Start"}
+      {pending ? <LoaderCircle className="studio-spin" size={15}/> : <Power size={15}/>}{!fresh && !quietGap && !pending ? "Paused" : running || (quietGap && enabled) ? "Started" : pending ? "Starting…" : "Start"}
     </button>
     <button type="button" className="robot-stop" aria-label="Stop robot"
       onClick={() => {request.current++; setPending(false); setMessage(""); stop();}}>

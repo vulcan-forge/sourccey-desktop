@@ -82,7 +82,7 @@ export function ArmPanel(props:Props) {
   const [note,message]=useState("");
   const [running,setRunning]=useState<Motion>();
   const targeting=running?.target!=null;
-  const canReset=enabled && stream && props.absolute!==false && sides.every(available)
+  const canReset=step>=.1 && step<=100 && enabled && stream && props.absolute!==false && sides.every(available)
     && completePose(props.pose) && completePose(positions) && Number.isFinite(props.sequence);
   const heldButton=useRef<HTMLButtonElement|null>(null);
   const heldKey=useRef<string|undefined>(undefined);
@@ -102,7 +102,7 @@ export function ArmPanel(props:Props) {
   const feedbackId=()=>current.current.sequence ?? current.current.positions;
   function cancel() {
     clearTimeout(press.current); press.current=undefined;
-    if (motion.current?.reset) message(old=>/^(Checking arm|Resetting )/.test(old)?"Reset stopped":old);
+    if (motion.current?.reset) message(old=>old.startsWith("Resetting ")?"Reset stopped":old);
     if (motion.current) markStep(performance.now());
     motion.current=undefined;
     if (sending.current) sending.current.abort();
@@ -148,9 +148,9 @@ export function ArmPanel(props:Props) {
         if (motion.current===running && !controller.signal.aborted) cancel();
         return;
       }
-      if (!controller.signal.aborted) timer=setTimeout(read,running?65:110);
+      if (!controller.signal.aborted) timer=setTimeout(read,running?.reset?45:running?65:110);
     };
-    let timer=setTimeout(read,80);
+    let timer=setTimeout(read,running?.reset?0:80);
     return ()=>{clearTimeout(timer);controller.abort();};
   },[enabled,running,lastStep,props.readFeedback]);
   useEffect(()=>{
@@ -350,19 +350,19 @@ export function ArmPanel(props:Props) {
     const job:Motion={side:"left",joint:"",step:0,direction:0,reset:true};
     const epoch=current.current.fault;
     const pose={...props.pose};
-    preview.current=null;motion.current=job;setRunning(job);message("Checking arm positions…");
+    preview.current=null;motion.current=job;setRunning(job);message("Resetting arms…");
     const active=()=>motion.current===job && current.current.fault===epoch && !document.hidden
       && details.current?.open && current.current.enabled && sides.every(current.current.available);
     try {
-      await returnToPose(pose,()=>active()?current.current:undefined,
+      await returnToPose(pose,step,()=>active()?current.current:undefined,
         (side,joint,target,direction)=>send(side,joint,target,direction),
-        label=>message("Resetting "+label+" · Esc to stop"));
+        label=>message("Resetting "+label+" · "+step+" units/s · Esc to stop"));
       if(active()) {
         fill({left:"",right:""});
         message("Calibration pose reached");
       }
     } catch (error) {
-      if(active()) message(error instanceof Error?error.message:"Reset paused");
+      if(active()) message(error instanceof Error?error.message:"Reset stopped");
     } finally {
       if(motion.current===job)cancel();
     }
@@ -439,17 +439,16 @@ export function ArmPanel(props:Props) {
         aria-pressed={!!running?.reset}
         title={running?.reset?"Stop reset (Esc)":!enabled?"Start the robot and enable controls":
           !canReset?"Both arms need live calibration data":
-          "Clear the arms and empty both grippers. Return slowly to the calibration pose."}
+          "Clear the arms and empty both grippers. Return in pairs at the selected step speed."}
         onKeyDown={e=>{if(e.repeat && (e.key==="Enter" || e.key===" "))e.preventDefault();}}
         onClick={()=>void resetArms()}>
         {running?.reset?"Stop reset":"Reset"}
       </button>
     </div>
-    {!enabled?<small className="joint-feedback" role="status">Targets are editable. Enable live controls to move.</small>
-      :note?<small className="joint-feedback" role="status">{note}</small>:feedback.note}
+    {note?<small className="joint-feedback" role="status">{note}</small>:feedback.note}
     <div className="arm-pair">{sides.map(side=>{
       const joint=chosen[side], value=positions?.[side+"_"+joint+".pos"], target=Number(targets[side]);
-      const live=enabled && available(side);
+      const live=enabled && available(side) && !running?.reset;
       const active=!running?.reset && running?.side===side;
       const floor=low(joint);
       const entered=targets[side]!=="";
@@ -484,7 +483,7 @@ export function ArmPanel(props:Props) {
               </select>
               <ChevronDown size={14}/>
             </div>
-            <span className="arm-reading">{live?"Now":"Last"} <b>{value?.toFixed(2)??"—"}</b></span>
+            <span className="arm-reading">Position <b>{value?.toFixed(2)??"—"}</b></span>
           </div>
           <div className="arm-scale" aria-hidden="true">
             <span>{floor}</span>

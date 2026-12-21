@@ -13,71 +13,105 @@ export function completePose(value?:Sample|null):value is Sample {
   });
 }
 export async function returnToPose(
-  pose:Sample,
+  pose:Sample, rate:number,
   read:()=>{positions?:Sample;pose?:Sample|null;sequence?:number}|undefined,
   send:(side:"left"|"right",joint:string,target:number,direction:number)=>Promise<boolean>,
   progress:(label:string)=>void
 ) {
+  if(!Number.isFinite(rate) || rate<.1 || rate>100) throw Error("Choose a valid step");
   const wait=(ms:number)=>new Promise<void>(resolve=>setTimeout(resolve,ms));
-  let sampled=performance.now(), tick=sampled, previous=read()?.sequence;
-  const start=tick;
-  // One newer snapshot may already be buffered before the click.
-  // A second advance proves that the stream is still running.
-  let advances=0;
-  // Require a new encoder sample after pressing, then require continuous
-  // feedback, including between joints. Never catch up after a late frame.
+  const start=performance.now();
+  let previous=read()?.sequence, sampled=start, advances=0, tick=start;
   const sample=async()=>{
     for(;;){
       const live=read(), now=performance.now();
-      if (!live || !Number.isFinite(live.sequence) || now-tick>210 || now-start>120000 || !completePose(live.positions)
-          || !completePose(live.pose) || axes.some(a=>live.pose![a.key]!==pose[a.key]))
-        throw Error("Reset paused · Check connection and arm positions");
+      if (!live || !Number.isFinite(live.sequence) || now-tick>210 ||
+          !completePose(live.positions) || !completePose(live.pose) ||
+          axes.some(a=>live.pose![a.key]!==pose[a.key]))
+        throw Error("Reset stopped · Check arm positions");
       tick=now;
-      if(now-sampled>(advances<2?450:285)) throw Error("Reset paused · Waiting for feedback");
-      if(live.sequence!==previous){sampled=now;previous=live.sequence;advances++;}
-      // A missed observation can delay progress, never authorize more motion.
-      // Wait here with no writes, including while settling between joints.
+      // Reject one buffered pre-click update. A repeated sample is not feedback.
+      if(now-sampled>450) throw Error("Reset stopped · Waiting for feedback");
+      if(live.sequence!==previous){
+        // On a delayed stream require a second advancing sample again.
+        // No commands while waiting. Faults or a changed link cancel read().
+        advances=now-sampled>=200?1:advances+1;
+        sampled=now;
+        previous=live.sequence;
+      }
       if(advances>=2 && now-sampled<150) return live.positions;
-      await wait(20);
+      await wait(12);
     }
   };
-  await sample();
-  for(const {side,joint,key} of axes){
-    const target=pose[key]!, initial=(await sample())[key]!;
-    if(Math.abs(target-initial)<=tolerance) continue;
-    const sign=Math.sign(target-initial);
-    let best=initial, planned=initial, moved=tick, settled=0, sent=0;
-    progress(side+" "+joint.replaceAll("_"," "));
-    while(true){
-      const position=(await sample())[key]!;
-      const distance=(target-position)*sign;
-      if(Math.abs(distance)<=tolerance){
-        if(!settled) settled=tick;
-        if(tick-settled>=360) break;
-        await wait(35);
-        continue;
+  // A loaded servo can settle just short of the exact encoder target.
+  // Keep the tighter starting tolerance. Only accept residual error after
+  // reaching the actual command endpoint and verifying stable feedback.
+  const settledAxes=new Set<string>();
+  const within=(a:typeof axes[number], value:number)=>
+    Math.abs(pose[a.key]!-value)<=(settledAxes.has(a.key)?1.25:tolerance);
+  // Send one patch at a time. Stagger left/right writes so neither the
+  // one-slot relay nor a motor bus receives a simultaneous pair of starts.
+  const slot=34;
+  const lead=Math.min(12, Math.max(2, rate*.14));
+  for(const joint of order){
+    const initial=await sample();
+    const pair=axes.filter(a=>a.joint===joint).map(axis=>{
+      const value=initial[axis.key]!, target=pose[axis.key]!;
+      return {...axis, target, sign:Math.sign(target-value), planned:value,
+        best:value, moved:tick, sent:0, endpointWrites:0, settled:0, resting:value, done:within(axis,value)};
+    });
+    if(pair.every(a=>a.done)) continue;
+    progress(joint.replaceAll("_"," "));
+    const deadline=tick+4000+Math.max(...pair.map(a=>Math.abs(a.target-a.best)))*3000/rate;
+    while(!pair.every(a=>a.done)){
+      for(const a of pair){
+        if(a.done) continue;
+        const value=(await sample())[a.key]!, now=tick;
+        const {target,sign}=a;
+        const remaining=(target-value)*sign;
+        const fail=(reason:string)=>Error("Reset stopped · "+a.side+" "+joint.replaceAll("_"," ")+" · "+reason);
+        if(now>deadline) throw fail("Time limit");
+        const near=within(a,value) && (a.planned===target || remaining<=0);
+        const holding=a.endpointWrites>=2 && Math.abs(remaining)<=1.25;
+        if(near || holding){
+          if(!a.settled || Math.abs(value-a.resting)>.25){
+            a.settled=now;
+            a.resting=value;
+          }
+          // Both streams must have settled beyond the command lease.
+          a.done=now-a.settled>=(near?120:350) && now-a.sent>=310;
+          if(a.done && holding) settledAxes.add(a.key);
+        } else {
+          if(remaining<0 || (value-a.best)*sign < -1 || (value-a.planned)*sign>1)
+            throw fail("Check position");
+          a.settled=0;
+          if((value-a.best)*sign>.12){a.best=value;a.moved=now;}
+          if(now-a.moved>=Math.max(950,300/rate)) throw fail("No progress");
+          const elapsed=a.sent?now-a.sent:slot;
+          // A short gap may outlive a single waypoint. Only plan from
+          // confirmed progress, never replay a lapsed command or jump ahead.
+          const delayed=elapsed>=200;
+          if(delayed && (elapsed>=550 || Math.abs(value-a.planned)>1.25))
+            throw fail("Check feedback");
+          // Step is normalized units/second. Cap a delayed tick instead of
+          // catching up, and never command past the endpoint or reverse it.
+          const outstanding=(a.planned-value)*sign;
+          const advance=Math.min(rate*Math.min(delayed?slot:75,elapsed)/1000,
+            (delayed?Math.min(lead,5):lead)-outstanding,(target-a.planned)*sign);
+          if(delayed && advance<=0) throw fail("Check feedback");
+          if(advance>0 || (a.sent && elapsed>=105 && outstanding>0)){
+            const next=advance<=0?a.planned:advance>=(target-a.planned)*sign?target:a.planned+sign*advance;
+            if(!await send(a.side,joint,next,sign)) throw fail("Command unavailable");
+            if(next===target) a.endpointWrites++;
+            a.planned=next;
+            a.sent=now;
+          }
+        }
+        // Acknowledgement latency counts towards the cadence.
+        await wait(Math.max(26,slot-(performance.now()-now)));
       }
-      if(settled || distance<0 || (position-best)*sign < -1 || (position-planned)*sign>1)
-        throw Error("Reset paused · Check "+side+" "+joint.replaceAll("_"," "));
-      if((position-best)*sign>.12){best=position;moved=tick;}
-      if(tick-moved>=650) throw Error("Reset paused · No progress on "+side+" "+joint.replaceAll("_"," "));
-      // At most 1 unit per 60 ms, 2 ahead of live position. Never step
-      // backwards from noisy feedback or drive beyond the saved target.
-      const advance=Math.min(1,2-(planned-position)*sign,(target-planned)*sign);
-      // A successful send can still miss its short robot-side lease.
-      // While fresh, renew the same outstanding waypoint without adding
-      // distance. Never revive a lapsed stream or extend the stall timer.
-      if(sent && tick-sent>=220) throw Error("Reset paused · Waiting for feedback");
-      if(advance>.001 || (sent && tick-sent>=105 && (planned-position)*sign>0)){
-        const next=advance<=.001?planned:advance>=(target-planned)*sign?target:planned+sign*advance;
-        sent=tick;
-        if(!await send(side,joint,next,sign)) throw Error("Reset paused · Check arm status");
-        planned=next;
-      }
-      await wait(60);
     }
   }
   const final=await sample();
-  if(axes.some(({key})=>Math.abs(pose[key]!-final[key]!)>tolerance))
-    throw Error("Reset paused · Check final positions");
+  if(axes.some(a=>!within(a,final[a.key]!))) throw Error("Reset stopped · Check final positions");
 }

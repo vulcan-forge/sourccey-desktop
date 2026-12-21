@@ -1,5 +1,5 @@
 "use client";
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 
 export const driveLevels = [0.8, 0.9, 1] as const;
 
@@ -111,4 +111,16 @@ export function useDriveKeyboard(panel: React.RefObject<HTMLElement | null>, ena
       cancel();
     };
   }, [panel, enabled, drive]);
+}
+
+
+// Presentation only. Motion, Start and agent tools always use live readiness.
+export function useLinkGrace(id:string|null, healthy:boolean) {
+  const [recent,setRecent]=useState<string|null>(null);
+  useEffect(()=>{
+    if (!id || healthy) {setRecent(id);return;}
+    const timer=setTimeout(()=>setRecent(null),2200);
+    return ()=>clearTimeout(timer);
+  },[id,healthy]);
+  return !!id && recent===id && !healthy;
 }

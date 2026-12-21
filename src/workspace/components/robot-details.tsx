@@ -1,7 +1,7 @@
 "use client";
 import { ArmPanel } from "./arm-panel";
 import { LidarView } from "./manual-instruments";
-import { DriveToolbar, useDriveKeyboard, useDriveDefault, driveLevels } from "./drive-toolbar";
+import { useLinkGrace, DriveToolbar, useDriveKeyboard, useDriveDefault, driveLevels } from "./drive-toolbar";
 import { StudioTab, StudioTabButtons } from "./studio-tabs";
 import { RobotLogs, ActivityList } from "./robot-activity";
 import { InstallLeRobot,SshSettings } from "./ssh-settings";
@@ -50,10 +50,11 @@ function CameraFeed({ id, name, active, still=false }: { id: string; name: strin
     };
     void next(); return () => { controller.abort(); clearTimeout(timer); };
   }, [id, name, active, still]);
+  const quiet=useLinkGrace(id, active && !!frame && !error);
   return <article className="robot-camera-tile" aria-label={`${label(name)} camera`}>
     {frame ? <Image fill unoptimized sizes="(max-width: 700px) 50vw, 480px" src={`data:image/jpeg;base64,${frame.jpegBase64}`} alt={`${label(name)} robot camera`} /> : <div className="robot-camera-placeholder"><Camera size={26} /><span>{active ? "Waiting for a frame" : "Camera paused"}</span></div>}
     <span className="robot-camera-name"><Camera size={12} />{label(name)}</span>
-    <span className="robot-camera-freshness">{frame && (error || !active) ? "Last frame · stale" : error ? "Feed unavailable" : !active ? "Paused" : frame ? new Date(frame.observedAt * 1000).toLocaleTimeString() : "Connecting"}</span>
+    <span className="robot-camera-freshness">{frame && quiet ? new Date(frame.observedAt * 1000).toLocaleTimeString() : frame && (error || !active) ? "Last frame · stale" : error ? "Feed unavailable" : !active ? "Paused" : frame ? new Date(frame.observedAt * 1000).toLocaleTimeString() : "Connecting"}</span>
   </article>;
 }
 function StatusHistory({id, tab}:{id:string; tab:string}) {
@@ -244,8 +245,10 @@ function ConnectedRobotDetails({ w, onPackages }: { w: Workspace; onPackages: ()
   }, connection?.linkEpoch);
 
   const control = connection?.hostControl;
-  const hint = !fresh ? "Motion paused · Waiting for live observations"
-    : connection?.commandReady === false ? "Reconnecting controls · Motion paused"
+  const quietGap=useLinkGrace(w.selected, fresh && connection?.commandReady!==false);
+  const shortcuts="WASD / arrows drive · Z/X rotate · Q/E lift · Release to stop";
+  const hint = quietGap ? shortcuts : !fresh ? "Motion paused · Waiting for live observations"
+    : connection?.commandReady === false ? "Control link offline"
     : control?.actions_enabled === false ? "Start the robot to drive"
     : control?.owner && control.owner !== "lan" ? "Another controller is driving"
     : runtime.snapshot?.activeOperation ? "Another operation is running"
@@ -254,7 +257,7 @@ function ConnectedRobotDetails({ w, onPackages }: { w: Workspace; onPackages: ()
     : busy("base") ? "Wheels in use by web"
     : busy("lift") ? "Lift in use by web"
     : !baseReady ? "Wheel controls unavailable"
-    : "WASD / arrows drive · Z/X rotate · Q/E lift · Release to stop";
+    : shortcuts;
   const hold=drive.hold, release=drive.release;
   const keyboardDrive = useCallback((key: string, pressed: boolean) => {
     if (!pressed) { release(); return; }
@@ -274,7 +277,7 @@ function ConnectedRobotDetails({ w, onPackages }: { w: Workspace; onPackages: ()
   if(!w.rightOpen)return null;
 
   return <>
-    <aside ref={panel} tabIndex={-1} id="robot-panel" className="robot-panel station-panel" data-connected={!!w.selected}
+    <aside ref={panel} tabIndex={-1} id="robot-panel" data-link-gap={quietGap} className="robot-panel station-panel" data-connected={!!w.selected}
       role="dialog" aria-label={info.name} onBlur={event=>{
         if (!event.currentTarget.contains(event.relatedTarget as Node | null) && manual) {
           release();
@@ -282,7 +285,7 @@ function ConnectedRobotDetails({ w, onPackages }: { w: Workspace; onPackages: ()
       }}>
       <header className="robot-panel-header panel-heading"><BackButton data-robot-close label="Close robotics" onClick={()=>w.setRightOpen(false)}/><Identity info={info}/></header>
       <div className="robot-panel-body">
-        <div className="robot-link-status"><span><i className={runtime.fresh?"is-live":""}/>{runtime.fresh?(connection?.commandReady===false?"Reconnecting controls":"Connected"):w.selected?"Reconnecting…":"No robot connected"}</span>{w.selected?<button onClick={w.disconnect}><Unplug size={14}/>Disconnect</button>:<button onClick={()=>{w.setDiscover(true);w.setRightOpen(false);}}>Discover robots<ArrowRight size={14}/></button>}</div>
+        <div className="robot-link-status"><span><i className={runtime.fresh?"is-live":""}/>{!w.selected?"No robot connected":quietGap || (fresh && connection?.commandReady!==false)?"Connected":"Offline"}</span>{w.selected?<button onClick={w.disconnect}><Unplug size={14}/>Disconnect</button>:<button onClick={()=>{w.setDiscover(true);w.setRightOpen(false);}}>Discover robots<ArrowRight size={14}/></button>}</div>
         {runtime.error&&<p className="robot-error" role="alert">{runtime.error}</p>}
 
         <SectionTabs desktop value={section} onChange={next=>{setSection(next);setFeed("all");if(next!=="drive" && next!=="teleoperator")setArmed(false);if(next==="drive")setPreview(true)}}><StudioTabButtons tabs={w.studio}/></SectionTabs>
@@ -327,7 +330,7 @@ function ConnectedRobotDetails({ w, onPackages }: { w: Workspace; onPackages: ()
           </>}
           {showPad && <section className="robot-manual-controls">
             <DriveToolbar level={level} select={setLevel} ready={available}
-              locked={!armed || !ready} toggle={()=>{release();setArmed(v=>!v)}}/>
+              locked={!armed || (!ready && !quietGap)} toggle={()=>{release();setArmed(v=>!v)}}/>
             <div className="robot-drive-layout"><div className="robot-direction-pad">{[["turn_left","Rotate left",RotateCcw],["forward","Forward",ArrowUp],["turn_right","Rotate right",RotateCw],["left","Left",ArrowLeft],["backward","Backward",ArrowDown],["right","Right",ArrowRight]].map(([direction,name,Icon])=>{const DirectionIcon=Icon as typeof ArrowUp;return <button key={direction as string} aria-label={`Move ${String(name).toLowerCase()}`} disabled={!manual || !baseReady} {...press(direction as string)}><DirectionIcon size={20}/><span>{name as string}</span></button>;})}</div><div className="robot-lift-pad"><button disabled={!manual || !liftReady} aria-label="Lift up" {...press("up")}><ArrowUp size={18}/>Lift</button><button disabled={!manual || !liftReady} aria-label="Lift down" {...press("down")}><ArrowDown size={18}/>Lower</button></div></div>
             <div className="drive-hint" role="status">{hint}
             </div>
@@ -359,7 +362,7 @@ function ConnectedRobotDetails({ w, onPackages }: { w: Workspace; onPackages: ()
         {section==="images" && w.selected && <HarnessPanel key={`harness-${w.selected}`} robotId={w.selected} cameras={cameras} />}
 
       </div>
-      <StartActions stopStatus={w.activity.stopStatus} logs={<RobotLogs activity={w.activity} onOpen={drive.release}/>} key={String(w.selected)+info.ip} robot={w.selected || ""} ip={info.ip}
+      <StartActions quietGap={quietGap} stopStatus={w.activity.stopStatus} logs={<RobotLogs activity={w.activity} onOpen={drive.release}/>} key={String(w.selected)+info.ip} robot={w.selected || ""} ip={info.ip}
         fresh={runtime.fresh && runtime.snapshot?.robotId===w.selected} commandsReady={connection?.commandReady!==false} enabled={connection?.hostControl?.actions_enabled}
         owner={connection?.hostControl?.owner} busy={!!runtime.snapshot?.activeOperation || !!runtime.pending}
         settings={()=>{setArmed(false);setSection("settings")}}

@@ -3857,3 +3857,14 @@ dialog.ai-dialog.model-dialog[open] {display:flex;flex-direction:column}
 .arm-presets .arm-reset:enabled:hover {background:#ffffff0d}
 .arm-presets .arm-reset[aria-pressed=true] {color:#ffc18e;background:#ffb47818;border-color:#ffb47855}
 .arm-presets .arm-reset:disabled {opacity:.48}
+
+/* Keep layout stable during brief gaps. Native disabled semantics remain. */
+.station-panel[data-link-gap="true"] .drive-console button:disabled {
+  opacity: 1;
+  cursor: wait;
+}
+.station-panel[data-link-gap="true"] .studio-power i,
+.station-panel[data-link-gap="true"] .robot-link-status i {
+  background: #d7aa63;
+  box-shadow: none;
+}

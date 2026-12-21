@@ -81,7 +81,7 @@ class MotionControls:
             raise ValueError("Invalid control request.")
         op = command.get("operation")
         if op != "servo":
-            session.pop("servo_stream", None)
+            session.pop("servo_streams", None)
         if op == "release":
             self._sequence(session, command, stop=True)
             self.stop(session)
@@ -130,12 +130,18 @@ class MotionControls:
             # may use the fast path. Keep the legacy step throttle intact.
             stream = (session.get("epoch"), command["controllerId"], side, joint,
                       "jog" if jog else "target", command.get("jogDirection") if jog else command.get("target"))
-            elapsed = self.clock()-session.get("last_servo", -100)
-            continuing = absolute and elapsed < .24 and session.get("servo_stream") == stream
-            if elapsed < (.025 if continuing else .075 if jog else .15):
-                raise ValueError("Wait briefly before the next servo step.")
             if side not in ("left", "right") or joint not in JOINTS:
                 raise ValueError("Choose an arm and joint.")
+            # An alternating left/right reset is two independent jog streams.
+            # Keep the bus-wide limit and each arm's own continuity checks.
+            prior = session.get("servo_streams", {}).get(side, {})
+            now = self.clock()
+            if now - session.get("last_servo", -100) < .025:
+                raise ValueError("Wait briefly before the next servo step.")
+            elapsed = now - session.get("servo_times", {}).get(side, -100)
+            continuing = absolute and elapsed < .24 and prior.get("stream") == stream
+            if elapsed < (.025 if continuing else .075 if jog else .15):
+                raise ValueError("Wait briefly before the next servo step.")
             if absolute:
                 if "delta" in command or "waypoint" in command:
                     raise ValueError("Cannot combine target and relative commands.")
@@ -162,7 +168,7 @@ class MotionControls:
                     lead_limit = 20 if continuing else 6
                     if type(direction) not in (int, float) or direction not in (-1, 1) or not 0 <= (target-current)*direction <= lead_limit+.00001:
                         raise ValueError("Jog no longer matches the measured position.")
-                    if continuing and not 0 <= (target-session["servo_target"])*direction <= 7.50001:
+                    if continuing and not 0 <= (target-prior["target"])*direction <= 7.50001:
                         raise ValueError("Jog no longer matches the measured position.")
                 if target == current:
                     return {"status": "at_target", "operation": "servo", "joint": key, "target": target}
@@ -185,8 +191,10 @@ class MotionControls:
             self.stop(session)
             self._send(session, {key: target, "untorque_"+side: False})
             session["last_servo"] = self.clock()
-            session["servo_stream"] = stream if absolute else None
-            session["servo_target"] = target
+            session.setdefault("servo_times", {})[side] = session["last_servo"]
+            session.setdefault("servo_streams", {})[side] = {
+                "stream": stream if absolute else None, "target": target
+            }
             return {"status": "sent", "operation": "servo", "joint": key, "target": target,
                     "detail": "Command sent; confirm the reported position."}
         raise ValueError("Unknown control operation.")

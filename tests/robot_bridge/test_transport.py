@@ -73,10 +73,11 @@ class Host:
             if not self.paused and observation is not None:
                 state = proto.SourcceyRobotState(protocol_version=self.version)
                 state.left_arm_joints.shoulder_pan = 12.5
+                state.right_arm_joints.shoulder_pan = 12.5
                 state.base_position.z_pos = 20
                 state.telemetry_json = json.dumps({"schema_version": 1, "control": self.control, "host_time_ms": int(time.time()*1000) - self.delay_ms, "capabilities": {
                     "command_expiry": True, "stop_motion": True, "base_ready": True, "lift_ready": True,
-                    "joint_units": "normalized", "arms": {"left": {"ready": True}}},
+                    "joint_units": "normalized", "arms": {"left": {"ready": True}, "right": {"ready": True}}},
                     "imu": {"temperature_c": 24}, "lidar": {"scan": {"points": [[90, 2, 100]]}}})
                 if self.rotate:
                     state.interleaved_video = True
@@ -478,3 +479,20 @@ def test_stalled_native_servo_request_is_not_reissued_after_timeout(pair):
     assert not host.actions
     assert worker.request("control", ipAddress=host.ip, control=args,
                           submittedAtMs=int(time.time() * 1000))["ok"]
+
+
+def test_reset_alternates_arms_with_independent_lead_checks(pair):
+    host, worker = pair
+    def jog(seq, side, target):
+        args = dict(operation="servo", side=side, joint="shoulder_pan", controllerId="reset",
+                    sequence=seq, target=target, jogDirection=1)
+        result = worker.request("control", ipAddress=host.ip, control=args)
+        time.sleep(.036)
+        return result["ok"]
+    assert jog(1, "left", 16)
+    assert jog(2, "right", 17)
+    assert jog(3, "left", 22)
+    assert jog(4, "right", 23)
+    assert not jog(5, "left", 30)  # more than 7.5 from the last left target
+    assert not jog(6, "right", 22)
+    assert len(host.actions) == 4
