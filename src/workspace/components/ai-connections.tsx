@@ -213,12 +213,14 @@ export function AIConnections({
         if (!job || busy) return;
         setBusy(true);
         let message;
+        let usage:unknown;
         let summaries:string[]=[];
         let activity:{name:string;failed:boolean}[]=[];
         try {
             if (approved) {
                 const result=await call('chat', { ...job.request, remote: true, requestId: job.id });
                 message=result.message;
+                usage=result.usage;
                 if(job.request.provider==="codex") summaries=result.summaries??[];
                 // Proposals already travel in the reviewed message. Do not
                 // share native tool arguments, images, or raw results.
@@ -230,7 +232,7 @@ export function AIConnections({
             setError(String(e));
         }
         try {
-            await call('reply', { id: job.id, message, summaries, activity });
+            await call('reply', { id: job.id, message, usage, summaries, activity });
         } catch (e) {
             setError(String(e));
         }
@@ -269,6 +271,7 @@ export function AIConnections({
                 <div className="ai-dialog-content agent-settings">
                     {!accountOnly ? <>
                         <p>{ai.connections.length ? ai.connections.length+" connected · Switch models in chat or add another agent." : "Choose a provider or connect a model on this computer."}</p>
+                        {ai.connections.some(c=>c.provider==="codex") && <CodexUsage/>}
                         <h3 className="agent-group">Providers</h3>
                         {aiProviders.map(({ id, name }) => {
                             const linked = ai.connections.some(c => c.provider === id);
@@ -469,4 +472,29 @@ export function AIConnections({
             </dialog>
         </>
     );
+}
+
+type UsageWindow={used:number;minutes:number;reset?:number};
+function CodexUsage(){
+    const [windows,setWindows]=useState<UsageWindow[]>();
+    const [loading,setLoading]=useState(false);
+    async function refresh(){
+        if(loading)return;
+        setLoading(true);
+        try{
+            const data=await call("usage");
+            setWindows(Array.isArray(data.windows)?data.windows:[]);
+        }catch{setWindows([]);}
+        finally{setLoading(false);}
+    }
+    return <details className="codex-usage" onToggle={e=>{if(e.currentTarget.open && !windows)void refresh();}}>
+        <summary>Codex plan usage</summary>
+        {windows?.map(({used,minutes,reset},i)=><div key={i}>
+            <span>{minutes%1440===0?minutes/1440+"d":minutes%60===0?minutes/60+"h":minutes+" min"} · {used}% used</span>
+            <progress max={100} value={used} aria-label={"Codex usage over "+minutes+" minutes"}/>
+            {reset && <small>Resets {new Date(reset*1000).toLocaleString()}</small>}
+        </div>)}
+        {windows?.length===0 && <div>Plan usage unavailable from this CLI.</div>}
+        <button type="button" disabled={loading} onClick={()=>void refresh()}>{loading?"Reading usage…":"Refresh usage"}</button>
+    </details>;
 }

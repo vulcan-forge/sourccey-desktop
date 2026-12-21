@@ -28,11 +28,12 @@ export function useDriveDefault(robot: string | null, visible: boolean, started:
   }, [robot,visible,started,ready,setEnabled]);
 }
 
-export function DriveToolbar({level,select,locked,ready,toggle,agent}:{
+export function DriveToolbar({level,select,locked,ready,toggle,agent,startMove}:{
+  startMove:SpeedControl["startMove"];
   agent?:React.Ref<SpeedControl>;
   level:number; select:(level:number)=>void; locked:boolean; ready:boolean; toggle:()=>void;
 }) {
-  useImperativeHandle(agent,()=>({level,select,enabled:ready&&!locked}));
+  useImperativeHandle(agent,()=>({level,select,startMove,enabled:ready&&!locked}));
   return <div className="studio-drive-tools">
     <h3>Manual controls</h3>
     <div role="group" data-drive-speed aria-label="Drive speed">

@@ -282,6 +282,9 @@ fn proposal_tools()->Vec<Value>{
             schema["properties"].as_object_mut().unwrap().remove("robot_id");
             schema["required"].as_array_mut().unwrap().retain(|k|k!="robot_id");
             if name=="drive_robot" {
+                // Only a proposal. The foreground view must keep renewing short,
+                // fenced driver leases for the requested trip.
+                schema["properties"]["duration_ms"]=json!({"type":"integer","minimum":100,"maximum":9007199254740991u64});
                 schema["required"]=json!(["direction","duration_ms","speed"]);
                 schema["properties"].as_object_mut().unwrap()
                     .retain(|k,_|matches!(k.as_str(),"direction"|"speed"|"duration_ms"));
@@ -1002,9 +1005,9 @@ mod tests {
         assert!(!local_target(&access(&other.token).unwrap(),"fixture31",Some(&endpoint)));
         let Json(external)=agent_token(auth(&root),Json(json!({}))).await.unwrap();
         assert!(!local_target(&access(external["token"].as_str().unwrap()).unwrap(),"fixture31",Some(&endpoint)));
-        let proposal=run_tool(&a,"drive_robot",&json!({"direction":"forward","speed":0.9,"duration_ms":1000})).await.unwrap();
+        let proposal=run_tool(&a,"drive_robot",&json!({"direction":"forward","speed":0.9,"duration_ms":12500})).await.unwrap();
         assert_eq!(proposal["executed"],false);
-        assert_eq!(proposal["studioRequest"]["arguments"]["duration_ms"],1000);
+        assert_eq!(proposal["studioRequest"]["arguments"]["duration_ms"],12500);
         let mut reply=json!({"tools":[]});
         other.attach_activity(&mut reply);
         assert_eq!(reply["tools"],json!([]));

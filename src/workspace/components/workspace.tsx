@@ -1,5 +1,6 @@
 "use client";
 import {useReloadRecovery} from "../hooks/use-reload-recovery";
+import {ChatHistory} from "./chat-history";
 import {Conversation,summaryMessages,traceMessage} from "./chat-activity";
 import {useAgentTools} from "./agent-tools";
 import {studioPrompt} from "./studio-tabs";
@@ -51,6 +52,7 @@ import { WorkspaceSettings } from "./workspace-settings";
 export function Workspace() {
   const mobileNavigation = useMobileNavigation();
   const ai = useAIConnection();
+  const archiveOwner="desktop";
   const w = useRobotWorkspace(ai.connection || undefined);
   useReloadRecovery(w);
   const requested =
@@ -155,7 +157,7 @@ export function Workspace() {
   const speed = selectedModel?.supportsFast ? (selection?.fast ? "Fast" : "Standard") : "";
   const settingsLabel = [effort, speed].filter(Boolean).join(" · ");
   const toolsEnabled = !!w.selected && w.connected.includes(w.selected) && (w.chat?.toolsEnabled ?? true);
-  const agentTools=useAgentTools(w,toolsEnabled,JSON.stringify([selection?.provider,selection?.model]),w.runtime.connection?.linkEpoch);
+  const agentTools=useAgentTools(w,toolsEnabled && available,JSON.stringify([selection?.provider,selection?.model,selection?.effort,selection?.fast]),w.runtime.connection?.linkEpoch);
   const browseModels = (provider: AIProviderId | null = null) => {
     setModelFilter(provider);
     setModelPickerOpen(true);
@@ -223,6 +225,7 @@ export function Workspace() {
   const sendMessage = async () => {
     const text = w.draft.trim();
     if (!text) return;
+    setToolsOpen(false);
     agentTools.clear();
     // Execution always comes from the operator, never from generated text.
     if (/^(execute|cancel|stop) arm[.!]?$/i.test(text)) {
@@ -266,6 +269,7 @@ export function Workspace() {
     w.setError("");
     w.setNotice("");
     try {
+      const approved=agentTools.begin(text);
       const reply = await ai.send(
         [...history, { role: "user", content: toolsEnabled ? agentTools.prompt(studioPrompt(text)) : text }],
         selection,
@@ -282,7 +286,7 @@ export function Workspace() {
         )
       )
         void ai.reload();
-      const handled=await agentTools.handle(reply.message,id,reply.tools);
+      const handled=await agentTools.handle(reply.message,id,reply.tools,approved);
       const answer = handled ?? (!toolsEnabled ? reply.message : w.studio.consume(text,reply.message,target=>{
         if(target==="agents") openAI();
         if(target==="preferences") setSettingsOpen(true);
@@ -291,7 +295,7 @@ export function Workspace() {
       w.appendMessages(id, [
         ...summaryMessages(selection.provider,reply.summaries),
         ...reply.tools.map(tool=>traceMessage(tool)),
-        { role: "assistant", text: answer, model: [displayModel,settingsLabel].filter(Boolean).join(" · ") },
+        { role: "assistant", text: answer, usage:reply.usage, model: [displayModel,settingsLabel].filter(Boolean).join(" · ") },
       ]);
     } catch (error) {
       if (error instanceof DOMException && error.name === "AbortError") {
@@ -422,6 +426,7 @@ export function Workspace() {
           aria-label="Workspace navigation"
         >
           <SimpleNavigation
+            history={<ChatHistory key={archiveOwner} w={w} owner={archiveOwner} busy={ai.pending || w.pending || !!agentTools.panel}/>}
             robots={w.connected.map(id => {
               const r=w.robots.find(r=>r.id===id);
               const info=robotIdentity(r);
@@ -636,7 +641,7 @@ export function Workspace() {
                       onClick={() => setToolsOpen((v) => !v)}
                     >
                       <Plus size={17} />
-                      Tools
+                      {agentTools.auto ? "Tools · Auto" : "Tools"}
                     </button>
                     {toolsOpen && (
                       <div className="tools-menu">
@@ -645,7 +650,7 @@ export function Workspace() {
                             <Sparkles size={16} />
                             <span>
                               Robot tools
-                              <small>Connected automatically · Review motion before it runs</small>
+                              <small>Connected automatically</small>
                             </span>
                           </span>
                           <input
@@ -659,6 +664,17 @@ export function Workspace() {
                               w.setChatTools(id, e.target.checked);
                             }}
                           />
+                        </label>
+                        <label className="robot-tools-switch">
+                          <span><span>Always approve timed drives
+                            <small>Match direction, time and speed · Ends on focus loss</small>
+                          </span></span>
+                          <input type="checkbox" role="switch" aria-label="Always approve timed drives"
+                            disabled={!toolsEnabled || !available || ai.pending}
+                            checked={agentTools.auto} onChange={e=>{
+                              if(e.target.checked && (!w.rightOpen || w.robotView!=="drive"))w.studio.openPanel("drive");
+                              agentTools.allow(e.target.checked);
+                            }}/>
                         </label>
 
                         <button

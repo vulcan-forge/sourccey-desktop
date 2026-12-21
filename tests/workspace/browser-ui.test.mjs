@@ -194,11 +194,12 @@ await page.addInitScript(({ frame,profile }) => {
         if (args.action === 'models') return {ok:true,data:{models:[{id:'codex-test',name:'Test Codex'}]}};
         if (args.action === 'connect') { state.connected = true; return { ok: true, data: connection() }; }
         if (args.action === 'disconnect') { state.connected = false; return { ok: true, data: { connected: false } }; }
-        if (args.action==="chat" && args.body.messages.at(-1).content.startsWith("Move forward for 1 second please")) {
+        if (args.action==="chat" && args.body.messages.at(-1).content.startsWith("Move forward for ")) {
           if(args.body.provider!=="codex" || !args.body.toolsEnabled || args.body.studioRobot!=="lan-test")throw Error("Wrong tool scope");
-          const call={name:"drive_robot",arguments:{direction:"forward",duration_ms:1000,speed:.9}};
+          const duration=args.body.messages.at(-1).content.startsWith("Move forward for 2 seconds")?2000:1000;
+          const call={name:"drive_robot",arguments:{direction:"forward",duration_ms:duration,speed:.9}};
           return {ok:true,data:{message:"<studio_call>"+JSON.stringify(call)+"</studio_call>",
-            summaries:["Checking the requested duration."],
+            usage:{input:123,output:45},summaries:["Checking the requested duration."],
             tools:[{name:"Codex · exec",result:{status:"reported"}},{name:call.name,result:{studioRequest:call,status:"proposed",executed:false,token:"never-index"}}]}};
         }
         if (args.action==='chat' && args.body.messages.at(-1).content.startsWith("Request paired reset")) {
@@ -1057,7 +1058,7 @@ try {
   assert.equal(await page.evaluate(()=>window.__workspaceTest.sim.trace.length),beforeReview);
   await review.getByRole("button",{name:"Cancel"}).click();
   await review.waitFor({state:"hidden"});
-  const agentDrives=()=>page.evaluate(()=>window.__workspaceTest.calls.filter(c=>c.args?.body?.name==="drive_robot" && c.args.body.arguments.duration_ms===1000).map(c=>c.args.body.arguments));
+  const agentDrives=()=>page.evaluate(()=>window.__workspaceTest.calls.filter(c=>c.args?.body?.name==="drive_robot" && c.args.body.arguments.duration_ms<=350).map(c=>c.args.body.arguments));
   const beforeDrive=(await agentDrives()).length;
   await draft.fill("Move forward for 1 second please");
   await page.getByRole("button",{name:"Send message",exact:true}).click();
@@ -1067,7 +1068,7 @@ try {
   await review.getByRole("button",{name:"Run once"}).click();
   await page.locator(".tool-trace").filter({hasText:"Submitted"}).waitFor({timeout:4000});
   const drives=await agentDrives();
-  assert.equal(drives.length,beforeDrive+1);
+  assert(drives.length>beforeDrive);
   assert.equal(drives.at(-1).robot_id,"lan-test");
   assert.equal(drives.at(-1).speed,.9);
   assert.equal(drives.at(-1).direction,"forward");
@@ -1081,7 +1082,43 @@ try {
   await search.fill("never-index");
   assert.equal(await page.locator(".tool-trace").count(),0);
   await search.fill("");
-  console.log("PASS scoped 1 s drive, approval, summary, search and redaction");
+  await robot.getByRole("button",{name:"Medium",exact:true}).click();
+  await page.getByRole("button",{name:"Tools",exact:true}).click();
+  const auto=page.getByRole("switch",{name:"Always approve timed drives"});
+  await auto.check();
+  await draft.fill("Move forward for 2 seconds please");
+  const startCount=(await agentDrives()).length;
+  await page.getByRole("button",{name:"Send message",exact:true}).click();
+  const moving=page.getByRole("group",{name:"Active timed move"});
+  await moving.waitFor({timeout:3500});
+  await page.waitForTimeout(1200);
+  assert(await moving.isVisible());
+  assert((await agentDrives()).length>=startCount+5);
+  await moving.waitFor({state:"hidden",timeout:2000});
+  const after=(await agentDrives()).length;
+  await page.waitForTimeout(350);
+  assert.equal((await agentDrives()).length,after);
+  await draft.fill("Move forward for 3 seconds please");
+  await page.getByRole("button",{name:"Send message",exact:true}).click();
+  await review.waitFor({timeout:4000}); // provider returned 1000 instead of 3000
+  await review.getByRole("button",{name:"Cancel"}).click();
+  assert.equal((await agentDrives()).length,after);
+  await page.evaluate(()=>window.dispatchEvent(new Event("blur")));
+  await page.getByRole("button",{name:"Tools",exact:true}).waitFor();
+  if(await page.getByRole("button",{name:"Open navigation",exact:true}).isVisible())
+    await page.getByRole("button",{name:"Open navigation",exact:true}).click();
+  await page.getByRole("button",{name:"Conversations",exact:true}).click();
+  const archive=page.getByRole("dialog",{name:"Conversation history"});
+  await archive.getByRole("searchbox").fill("drive robot submitted");
+  await archive.locator(".history-rows>div button:first-child").first().click();
+  await archive.getByText(/reported tokens/).waitFor();
+  assert(!JSON.stringify(await page.evaluate(()=>localStorage.getItem("studio.chats.v1.desktop"))).includes("never-index"));
+  await archive.getByRole("button",{name:"Back to conversations"}).click();
+  await archive.getByRole("button",{name:"Clear history"}).click();
+  await archive.getByRole("button",{name:"Delete all chats"}).click();
+  assert.equal(await page.evaluate(()=>localStorage.getItem("studio.chats.v1.desktop")),null);
+  await archive.getByRole("button",{name:"Close history"}).click();
+  console.log("PASS scoped 2 s drive, approval, mismatch, blur, summary, archive, usage and redaction");
   await draft.fill('Make a power dashboard tab');
   await page.getByRole('button', {name:'Send message'}).click();
   await robot.locator('.studio-tab').getByText('75%').waitFor({timeout:6000});

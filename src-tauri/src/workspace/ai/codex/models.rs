@@ -48,13 +48,33 @@ fn models(items: &[Value]) -> Vec<Value> {
 
 // Only query public model capabilities. Never load user config or tokens into the UI.
 pub(in crate::workspace::ai) async fn catalog() -> Vec<Value> {
-    tokio::time::timeout(Duration::from_secs(9), read_catalog())
+    tokio::time::timeout(Duration::from_secs(9), read_catalog(false))
         .await
         .ok()
         .flatten()
         .unwrap_or_default()
 }
-async fn read_catalog() -> Option<Vec<Value>> {
+pub(in crate::workspace::ai) async fn limits() -> Vec<Value> {
+    tokio::time::timeout(Duration::from_secs(9),read_catalog(true)).await.ok().flatten().unwrap_or_default()
+}
+
+fn windows(result:&Value)->Vec<Value>{
+    let codex=&result["rateLimitsByLimitId"]["codex"];
+    let plan=if codex.is_object(){codex}else{&result["rateLimits"]};
+    ["primary","secondary"].into_iter().filter_map(|k|{
+        let w=&plan[k];
+        let used=w["usedPercent"].as_u64()?;
+        let minutes=w["windowDurationMins"].as_u64()?;
+        (minutes>0 && used<=100).then(||json!({"used":used,"minutes":minutes,"reset":w["resetsAt"].as_u64()}))
+    }).collect()
+}
+
+#[test]
+fn plan_usage_is_numeric_only(){
+    assert_eq!(windows(&json!({"rateLimits":{"primary":{"usedPercent":24,"windowDurationMins":300,"secret":"hidden"},"secondary":{"usedPercent":-1}}})),
+        vec![json!({"used":24,"minutes":300,"reset":null})]);
+}
+async fn read_catalog(usage:bool) -> Option<Vec<Value>> {
     let dir = WorkingDirectory::new().ok()?;
     let mut cmd = command(&binary().ok()?);
     let mut child = cmd
@@ -69,6 +89,8 @@ async fn read_catalog() -> Option<Vec<Value>> {
     for id in 1..=6 {
         let request = if id == 1 {
             json!({"id":1,"method":"initialize","params":{"clientInfo":{"name":"vulcan_studio","title":"Vulcan Studio","version":env!("CARGO_PKG_VERSION")},"capabilities":{"experimentalApi":true}}})
+        } else if usage {
+            json!({"id":id,"method":"account/rateLimits/read"})
         } else {
             json!({"id":id,"method":"model/list","params":{"includeHidden":false,"cursor":cursor}})
         };
@@ -89,6 +111,8 @@ async fn read_catalog() -> Option<Vec<Value>> {
                     .write_all(b"{\"method\":\"initialized\",\"params\":{}}\n")
                     .await
                     .ok()?;
+            } else if usage {
+                return Some(windows(&event["result"]));
             } else {
                 list.extend(event["result"]["data"].as_array()?.iter().cloned());
                 cursor = event["result"]["nextCursor"].clone();

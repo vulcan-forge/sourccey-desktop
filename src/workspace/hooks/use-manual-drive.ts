@@ -4,11 +4,12 @@ import { robotTool } from "../lib/robot-runtime";
 /** Pointer/keyboard renewals share one fenced controller; release never disarms the host. */
 export function useManualDrive(robotId: string | null, enabled: boolean, speed: number, onError: (error: string) => void, epoch?: string) {
   const current = useRef({ robotId, enabled, speed, onError }); current.current = { robotId, enabled, speed, onError };
-  const control = useRef({ id: "", sequence: 0, direction: "", epoch: undefined as string | undefined, robotId: "", inFlight: false, lastSend: 0 });
+  const control = useRef({ id: "", sequence: 0, direction: "", epoch: undefined as string | undefined, robotId: "", inFlight: false, lastSend: 0, trip: null as {speed:number;deadline:number}|null });
   const release = useCallback(() => {
     const c = control.current;
     if (!c.direction) return;
     c.direction = "";
+    c.trip = null;
     c.lastSend = 0;
     // The next press starts its own request even if the previous reply is pending.
     c.inFlight = false;
@@ -19,7 +20,7 @@ export function useManualDrive(robotId: string | null, enabled: boolean, speed: 
     if (!state.enabled || !c.direction || state.robotId !== c.robotId) return;
     // An IPC stall or suspended window must not renew an expired hold.
     const now = performance.now();
-    if (c.lastSend && now - c.lastSend >= 300) {
+    if ((c.lastSend && now - c.lastSend >= 300) || (c.trip && now >= c.trip.deadline)) {
       release();
       return;
     }
@@ -27,7 +28,8 @@ export function useManualDrive(robotId: string | null, enabled: boolean, speed: 
     c.lastSend = now;
     c.inFlight = true;
     const sequence = ++c.sequence;
-    void robotTool(c.robotId, "drive_robot", { direction: c.direction, speed: c.direction === "up" || c.direction === "down" ? 1 : state.speed, duration_ms: 350, link_epoch: c.epoch, controller_id: c.id, sequence })
+    void robotTool(c.robotId, "drive_robot", { direction: c.direction, speed: c.direction === "up" || c.direction === "down" ? 1 : c.trip?.speed ?? state.speed,
+      duration_ms: c.trip ? Math.min(350,Math.max(100,Math.ceil(c.trip.deadline-now))) : 350, link_epoch: c.epoch, controller_id: c.id, sequence })
       .catch(error => {
         // Release advances the sequence. An older reply cannot cancel a new hold.
         if (sequence !== c.sequence || !c.direction || current.current.robotId !== c.robotId) return;
@@ -38,7 +40,7 @@ export function useManualDrive(robotId: string | null, enabled: boolean, speed: 
   const hold = useCallback((direction: string) => {
     const state = current.current, c = control.current;
     if (!state.enabled || !state.robotId) return;
-    if (c.direction && c.direction !== direction) release();
+    if (c.direction && (c.trip || c.direction !== direction)) release();
     if (!c.id) c.id = crypto.randomUUID();
     if (!c.direction) c.epoch = epoch;
     c.robotId = state.robotId; c.direction = direction; renew();
@@ -51,5 +53,13 @@ export function useManualDrive(robotId: string | null, enabled: boolean, speed: 
   }, [release, renew]);
   useEffect(() => { if (!enabled) release(); }, [enabled, release]);
   useEffect(() => () => release(), [robotId, epoch, release]);
-  return { hold, release };
+  function startMove(direction:string,speed:number,deadline:number){
+    const c=control.current;
+    if(c.direction || !current.current.enabled || !current.current.robotId)return;
+    const trip={speed,deadline};
+    c.trip=trip;
+    hold(direction);
+    return {active:()=>c.trip===trip,release:()=>{if(c.trip===trip)release();}};
+  }
+  return { hold, release, startMove };
 }

@@ -96,7 +96,10 @@ fn reply(data: &Value) -> ApiResult {
         .map(str::trim)
         .filter(|s| !s.is_empty())
         .ok_or_else(invalid_response)?;
-    Ok(Json(json!({"message":message,"tools":[]})))
+    let mut reply=json!({"message":message,"tools":[]});
+    let counts=super::token_counts(&data["usage"]);
+    if counts.is_object(){reply["usage"]=counts;}
+    Ok(Json(reply))
 }
 pub(super) async fn chat(model: &Model, history: &[Value], enabled: bool) -> ApiResult {
     let mut messages = vec![

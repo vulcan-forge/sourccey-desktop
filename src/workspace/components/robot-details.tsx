@@ -274,7 +274,9 @@ function ConnectedRobotDetails({ w, onPackages }: { w: Workspace; onPackages: ()
           </div>}
           </>}
           {showPad && <section className="robot-manual-controls">
-            <DriveToolbar agent={w.studio.speedControl} level={level} select={setLevel} ready={available}
+            <DriveToolbar startMove={(direction,speed,deadline)=>
+              manual && (["up","down"].includes(direction)?liftReady:baseReady)
+                ? drive.startMove(direction,speed,deadline):undefined} agent={w.studio.speedControl} level={level} select={setLevel} ready={available}
               locked={!armed || (!ready && !quietGap)} toggle={()=>{release();setArmed(v=>!v)}}/>
             <div className="robot-drive-layout"><div className="robot-direction-pad">{[["turn_left","Rotate left",RotateCcw],["forward","Forward",ArrowUp],["turn_right","Rotate right",RotateCw],["left","Left",ArrowLeft],["backward","Backward",ArrowDown],["right","Right",ArrowRight]].map(([direction,name,Icon])=>{const DirectionIcon=Icon as typeof ArrowUp;return <button key={direction as string} aria-label={`Move ${String(name).toLowerCase()}`} disabled={!manual || !baseReady} {...press(direction as string)}><DirectionIcon size={20}/><span>{name as string}</span></button>;})}</div><div className="robot-lift-pad"><button disabled={!manual || !liftReady} aria-label="Lift up" {...press("up")}><ArrowUp size={18}/>Lift</button><button disabled={!manual || !liftReady} aria-label="Lift down" {...press("down")}><ArrowDown size={18}/>Lower</button></div></div>
             <div className="drive-hint" role="status">{hint}

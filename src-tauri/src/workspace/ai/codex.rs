@@ -1,7 +1,7 @@
 use super::subscription::{command, run, WorkingDirectory};
 mod models;
 use super::*;
-pub(super) use models::{catalog, selection};
+pub(super) use models::{catalog, limits, selection};
 use std::{path::PathBuf, process::Stdio};
 fn unavailable() -> Error {
     fail(
@@ -37,10 +37,11 @@ fn reply(bytes: &[u8], enabled: bool) -> ApiResult {
     let mut events=Vec::new();
     let mut message = None;
     let mut complete = false;
+    let mut usage=Value::Null;
     for line in bytes.split(|b| *b == b'\n').filter(|l| !l.is_empty()) {
         let event: Value = serde_json::from_slice(line).map_err(|_| invalid_response())?;
         match event["type"].as_str() {
-            Some("turn.completed") => complete = true,
+            Some("turn.completed") => { complete = true; usage=token_counts(&event["usage"]); },
             Some("turn.failed") => return Err(invalid_response()),
             Some("item.completed") => {
                 let item = &event["item"];
@@ -98,7 +99,7 @@ fn reply(bytes: &[u8], enabled: bool) -> ApiResult {
         }
     }
     let text = message.filter(|_| complete).ok_or_else(invalid_response)?;
-    Ok(Json(json!({"message":text,"tools":traces,"summaries":summaries,"providerEvents":events})))
+    Ok(Json(json!({"message":text,"tools":traces,"summaries":summaries,"providerEvents":events,"usage":usage})))
 }
 pub(super) async fn chat(
     state: &AiState,
@@ -158,7 +159,7 @@ pub(super) async fn chat(
     // Keep the task instructions outside serialized history. The CLI sees
     // one user prompt, and JSON fields are not separate instruction roles.
     let task=if enabled {
-        r#"Answer the last user message in the Studio conversation below. Studio's Vulcan MCP server accepts proposals only. For an explicit timed move use drive_robot once with direction, numeric speed and duration_ms. 1 second equals 1000 ms. Use the selected speed unless specified (slow 0.8, medium 0.9, fast 1.0). Do not substitute a shell command. If native tools are unavailable, return a single human-review proposal as <studio_call>{"name":"TOOL_NAME","arguments":{}}</studio_call> with the requested tool name and its arguments, without markdown. Only propose motion explicitly requested in the last message. Never send a second proposal after calling a tool. For missing parameters or an unsafe request ask for clarification."#
+        r#"Answer the last user message in the Studio conversation below. Studio's Vulcan MCP server accepts proposals only. For an explicit timed move use drive_robot once with direction, numeric speed and duration_ms. Use the full requested time in milliseconds, including trips over one second. Use the selected speed unless specified (slow 0.8, medium 0.9, fast 1.0). Do not substitute a shell command. If native tools are unavailable, return a single human-review proposal as <studio_call>{"name":"TOOL_NAME","arguments":{}}</studio_call> with the requested tool name and its arguments, without markdown. Only propose motion explicitly requested in the last message. Never send a second proposal after calling a tool. For missing parameters or an unsafe request ask for clarification."#
     } else {
         "Answer the last user message. Robot tools are off. Do not call tools or claim access to hardware."
     };
@@ -182,8 +183,9 @@ mod tests {
 {"type":"item.completed","item":{"type":"raw_reasoning","text":"private"}}
 {"type":"item.completed","item":{"type":"tool_call","tool":"exec","arguments":"private","result":"private"}}
 {"type":"item.completed","item":{"type":"agent_message","text":"Ready"}}
-{"type":"turn.completed"}"#;
+{"type":"turn.completed","usage":{"input_tokens":140,"output_tokens":26,"secret":"private"}} "#;
         let output=reply(data,true).unwrap().0;
+        assert_eq!(output["usage"],json!({"input":140,"output":26}));
         assert_eq!(output["summaries"],json!(["Checking device status"]));
         assert!(!output.to_string().contains("private"));
         assert_eq!(output["providerEvents"],json!([{"name":"Codex · exec","result":{"status":"reported"}}]));

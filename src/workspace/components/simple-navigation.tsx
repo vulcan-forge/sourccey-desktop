@@ -5,7 +5,8 @@ export function SimpleNavigation({
     selected,
     onView, onSelect,
     onNewChat,
-    onLLMs,
+    history,
+  onLLMs,
     onRobots,
     onSettings,
 }: {
@@ -14,7 +15,8 @@ export function SimpleNavigation({
     onView?: (view: string) => void;
   onSelect: (id: string) => void;
     onNewChat: () => void;
-    onLLMs: () => void;
+    history: React.ReactNode;
+  onLLMs: () => void;
     onRobots: () => void;
     onSettings: () => void;
 }) {
@@ -52,6 +54,7 @@ export function SimpleNavigation({
                     <Plus size={18} />
                     <span>Connect a robot</span>
                 </button>
+              {history}
             </nav>
             <div className="simple-navigation-bottom">
                 <button onClick={onLLMs}>

@@ -25,6 +25,7 @@ import type { AISelection } from "@/workspace/lib/ai";
 import { parseEvent, type Robot } from "@/workspace/lib/protocol";
 
 type Message = {
+  usage?:{input:number;output:number};
   id: string;
   role: "user" | "assistant" | "tool";
   phase?: string;
@@ -213,7 +214,7 @@ export function useRobotWorkspace(defaultAI?: AISelection) {
                   c.title,
               messages: [
                 ...c.messages,
-                ...additions.map((m) => ({ ...m, id: uid() })),
+                ...additions.map((m) => ({ at:Date.now(), ...m, id: uid() })),
               ],
             }
           : c,
@@ -582,6 +583,11 @@ export function useRobotWorkspace(defaultAI?: AISelection) {
     connecting,
     stopped,
     chats,
+    removeHistory:(id?:string)=>{
+      const blank=chat && (!id || chatId===id) ? {...chat,id:uid(),title:"New conversation",messages:[]} : null;
+      setChats(rows=>[...(blank?[blank]:[]),...(id?rows.filter(c=>c.id!==id):[])]);
+      if(blank)setChatId(blank.id);
+    },
     chatId,
     setChatId,
     draft,

@@ -19,6 +19,7 @@ export type AIConnection = AISelection & {
     tools: string[];
 };
 export type AIReply = {
+  usage?:{input:number;output:number};
   summaries?: string[];
     message: string;
     tools: { name: string; result: unknown }[];

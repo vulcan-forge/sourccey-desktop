@@ -339,7 +339,7 @@ fn request_route(
     use reqwest::Method;
     let route = match (area, action) {
         ("ai", "connection") => (Method::GET, "/ai/connection".into()),
-        ("ai", "localmodels" | "start" | "complete" | "discover" | "link" | "logout" | "poll" | "status" | "reply" | "connect" | "disconnect" | "default" | "refresh" | "cancel" | "chat") => {
+        ("ai", "usage" | "localmodels" | "start" | "complete" | "discover" | "link" | "logout" | "poll" | "status" | "reply" | "connect" | "disconnect" | "default" | "refresh" | "cancel" | "chat") => {
             (Method::POST, format!("/ai/{action}"))
         }
         ("robots", "session") => (Method::GET, "/registry/session".into()),

@@ -187,6 +187,7 @@ fn reply(output: &[u8], enabled: bool) -> ApiResult {
     let mut names = HashMap::<String, String>::new();
     let mut traces = Vec::new();
     let mut result = None;
+    let mut usage=Value::Null;
     for line in output.split(|b| *b == b'\n').filter(|l| !l.is_empty()) {
         let event: Value = serde_json::from_slice(line).map_err(|_| invalid_response())?;
         if event["type"] == "assistant" {
@@ -245,6 +246,7 @@ fn reply(output: &[u8], enabled: bool) -> ApiResult {
             if event["is_error"] == true {
                 return Err(fail(StatusCode::BAD_GATEWAY,"Claude Code could not complete the response. Check its sign-in, plan limits, and model availability."));
             }
+            usage=super::token_counts(&event["usage"]);
             result = event["result"]
                 .as_str()
                 .filter(|s| !s.trim().is_empty())
@@ -252,7 +254,7 @@ fn reply(output: &[u8], enabled: bool) -> ApiResult {
         }
     }
     let message = result.ok_or_else(invalid_response)?;
-    Ok(Json(json!({"message":message,"tools":traces})))
+    Ok(Json(json!({"message":message,"tools":traces,"usage":usage})))
 }
 
 pub(super) fn api_available() -> bool {

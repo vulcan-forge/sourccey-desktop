@@ -5,7 +5,7 @@ import {HarnessTrace} from "../harness/trace";
 import Image from "next/image";
 
 type Trace={name:string;result:unknown};
-type Message={id:string;role:string;text:string;model?:string;image?:string;phase?:string;at?:number};
+type Message={usage?:{input:number;output:number};id:string;role:string;text:string;model?:string;image?:string;phase?:string;at?:number};
 
 // Keep trace text in this chat only. No image bytes, credentials, private
 // model fields or large binary payloads in the searchable representation.
@@ -18,7 +18,7 @@ export function traceMessage(tool:Trace, phase?:string) {
   const data=tool.result as {error?:unknown;status?:unknown;jpegBase64?:unknown}|null;
   const text=JSON.stringify(data,printable,2)??"";
   return {role:"tool" as const,at:Date.now(),text:tool.name+"\n"+(text.length>16000?text.slice(0,16000)+"\n…":text),
-    phase:phase??(data?.status==="reported"?"Reported":data?.error || data?.status==="failed"?"Failed":data?.status==="proposed"?"Proposed":"Returned"),
+    phase:phase??(data?.status==="submitted"?"Submitted":data?.status==="reported"?"Reported":data?.error || data?.status==="failed"?"Failed":data?.status==="proposed"?"Proposed":"Returned"),
     image:typeof data?.jpegBase64==="string"?"data:image/jpeg;base64,"+data.jpegBase64:undefined};
 }
 
@@ -64,6 +64,8 @@ export function Conversation({messages,model}:{messages:Message[];model?:string}
       {message.role==="tool"?<TraceRow message={message} searching={!!words.length}/>:<>
         {message.role==="assistant" && <strong>{message.model || model}</strong>}
         <p>{message.text}</p>
+        {message.usage && Number.isSafeInteger(message.usage.input) && Number.isSafeInteger(message.usage.output) &&
+          <small style={{opacity:.68}}>{message.usage.input.toLocaleString()} in · {message.usage.output.toLocaleString()} out · tokens</small>}
       </>}
     </div></div>)}
   </>;

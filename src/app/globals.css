@@ -3900,3 +3900,31 @@ dialog.ai-dialog.model-dialog[open] {display:flex;flex-direction:column}
 .tool-trace[open] > summary > svg:last-child { transform: rotate(180deg); }
 .message .tool-trace p { padding: 0 12px 12px; font-size: 13px; line-height: 1.6; }
 .tool-trace img { max-width: 100%; height: auto; }
+
+/* Conversation drawer */
+dialog.studio-history { position:fixed; inset:10px auto 10px 10px; margin:0; padding:0; border:1px solid #ffffff19; color:#e5ecf6; background:#121a25; width:min(430px,calc(100vw - 20px)); height:calc(100dvh - 20px); max-height:none; max-width:none; border-radius:18px; box-shadow:0 16px 52px #0005 }
+.studio-history::backdrop { background:#070b1280 }
+.studio-history section {display:flex;flex-direction:column;height:100%;padding:16px;gap:14px}
+.studio-history header,.studio-history footer,.history-rows>div,.studio-history label {display:flex;align-items:center;gap:8px}
+.studio-history header strong {flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.studio-history footer {justify-content:flex-end;border-top:1px solid #ffffff13;padding-top:10px}
+.simple-navigation .studio-history button {width:auto;min-height:34px;height:auto;display:flex;align-items:center;justify-content:center;padding:9px;gap:6px;font-size:13px;border-radius:10px;color:#c5d1e0}
+.simple-navigation .studio-history button:hover {background:#ffffff0b;color:#fff}
+.simple-navigation .studio-history button:disabled {opacity:.5}
+.studio-history label {background:#ffffff06;border:1px solid #ffffff17;padding:10px;border-radius:12px;color:#9bafc6}
+.studio-history input {background:none;width:100%;min-width:0;border:0;color:inherit;font:inherit;font-size:14px}
+.history-rows {overflow:auto;min-height:0;flex:1}
+.history-rows>div {border-bottom:1px solid #ffffff0b;padding:3px 0}
+.simple-navigation .history-rows>div button:first-child {flex:1;flex-direction:column;align-items:flex-start;min-width:0}
+.history-rows button span {width:100%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.studio-history small,.history-stats span {font-size:12px;color:#99abc1}
+.history-rows article {padding:12px 6px;border-top:1px solid #ffffff0c}
+.history-rows p {font-size:14px;line-height:1.5;white-space:pre-wrap;overflow-wrap:anywhere;margin:6px 0}
+.history-stats {display:flex;flex-wrap:wrap;align-items:center;gap:6px 12px;font-size:13px}
+.history-stats small {width:100%}
+.codex-usage {font-size:13px; margin:12px 0; padding:12px;border-radius:12px;background:#ffffff05}
+.codex-usage summary {cursor:pointer}
+.codex-usage div {display:grid;gap:5px;margin-top:12px}
+.codex-usage progress {width:100%;accent-color:#7ed7bc;height:6px}
+.codex-usage small {color:#9db0c8}
+.codex-usage button {font:inherit;color:#bcd0e9;padding:8px 0;margin-top:5px}

@@ -151,6 +151,10 @@ async fn action(
         ));
     }
     match op.as_str() {
+        "usage" if active.providers.iter().any(|p|p=="codex") => {
+            drop(active);
+            return Ok(Json(json!({"windows":codex::limits().await})));
+        }
         "localmodels" => {
             drop(active);
             return Ok(Json(json!({"models":local::list(&body).await?})));
@@ -273,6 +277,13 @@ async fn action(
         _ => return Err(fail(StatusCode::NOT_FOUND, "Unknown agent action.")),
     }
     Ok(Json(active.public()))
+}
+fn token_counts(usage:&Value) -> Value {
+    let count=|key:&str|usage[key].as_u64().filter(|n|*n<=9007199254740991);
+    match (count("input_tokens").or_else(||count("prompt_tokens")),count("output_tokens").or_else(||count("completion_tokens"))) {
+        (Some(input),Some(output))=>json!({"input":input,"output":output}),
+        _=>Value::Null
+    }
 }
 async fn turn(
     s: &AiState,
