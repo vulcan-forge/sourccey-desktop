@@ -85,6 +85,19 @@ await page.addInitScript(({ frame,profile }) => {
         if(args.action==='login')throw 'Sign-in was not completed.';
         return 'cancelled';
       }
+      if (command === 'whisper_package') {
+        if(args.action==="install")state.whisper=true;
+        if(args.action==="remove")state.whisper=false;
+        if(args.action==="test")return "Hello world. This is a test of the robot microphone.";
+        return {installed:!!state.whisper,supported:true,installing:false,bytes:0,total:1};
+      }
+      if(command==="studio_hardware")return {cpu:"Fixture CPU",gpus:["Fake GPU"],ram:16,free:8,memory:[]};
+      if(command==="voice_input"){
+        if(args.action==="start")return new Promise(resolve=>{state.voiceResolve=resolve;});
+        if(args.action==="pulse")return {stage:"listening",finish:false,db:-20};
+        if(args.action==="finish"||args.action==="cancel")state.voiceResolve?.({text:"Look at the door."});
+        return {};
+      }
       if (command === 'desktop_updates') {
         if (state.updateFailure === args.action) throw Error('Test update network/signature failure');
         if (args.action === 'check') return {status:'available',currentVersion:'0.1.4',version:'0.1.5',notes:'Improved robot controls'};
@@ -97,6 +110,10 @@ await page.addInitScript(({ frame,profile }) => {
           if (args.body.op === 'save') state.savedSSH=true;
           if (args.body.op === 'forget') state.savedSSH=false;
           return {ok:true,data:{user:'sourccey',saved:!!state.savedSSH}};
+        }
+        if (args.area === "robots" && args.action === "audio") {
+          if(!args.body.confirmed || args.body.robot!=="lan-test" || !args.body.epoch)throw Error("Unscoped audio");
+          return {ok:true,data:args.body.name==="check_microphone_level"?{status:"completed",level_dbfs:-22}:{status:"completed"}};
         }
         if (args.area === 'camera') {
           const camera = state.camera ??= {connected:false,armed:false,running:false,frames:0};
@@ -152,6 +169,9 @@ await page.addInitScript(({ frame,profile }) => {
             setTimeout(()=>{state.pan=input.target??((state.pan??12.5)+input.delta);},120);
           if (name === 'get_robot_actions') return {ok:true,data:{actions:state.actions.slice().reverse()}};
           if (name === 'get_robot_events') return {ok:true,data:{events:state.events.slice().reverse()}};
+          if (name==="get_robot_capabilities" && state.missingStatus) {
+            return {ok:true,data:{robotId:"lan-test",connection:null,lerobotInstalled:state.installed,executionTransport:true,actions:[],events:[]}};
+          }
           if (name==='get_robot_capabilities' && state.sim.glitch) {
             state.sim.glitch=false;
             throw Error("Read temporarily unavailable");
@@ -197,8 +217,20 @@ await page.addInitScript(({ frame,profile }) => {
         if (args.action === 'models') return {ok:true,data:{models:[{id:'codex-test',name:'Test Codex'}]}};
         if (args.action === 'connect') { state.connected = true; return { ok: true, data: connection() }; }
         if (args.action === 'disconnect') { state.connected = false; return { ok: true, data: { connected: false } }; }
+        if(args.action==="chat" && args.body.messages.at(-1).content.startsWith("Read the battery")){
+          return {ok:true,data:{message:'<studio_call>{"name":"check_microphone_level","arguments":{}}</studio_call>',tools:[]}};
+        }
+        if (args.action==="chat" && args.body.messages.at(-1).content.startsWith("Greet the group")){
+          return {ok:true,data:{message:'<studio_call>{"name":"speak_text","arguments":{"text":"Welcome everyone!"}}</studio_call>',tools:[]}};
+        }
         if (args.action==="chat" && args.body.studioContext?.image) {
           const {robotId,state:snapshot,image}=args.body.studioContext;
+          const devices=args.body.studioContext.devices;
+          if(Object.keys(devices).length!==22 || devices.left_gripper.connected!==true ||
+            devices.right_gripper.connected!==false || devices.imu.temperatureC!==24 || devices.battery.percent!==75 ||
+            devices.front_left.imageAvailable!==true || !devices.speaker.actions.includes("speak_text") ||
+            "follow" in snapshot || "arms" in snapshot || "calibrationPose" in snapshot)
+              throw Error("Device inventory missing or UI inspection leaked");
           if(robotId!=="lan-test" || !snapshot.hardware || !image.jpegBase64.startsWith("/9j/") || image.jpegBase64.length>160000)
             throw Error("Invalid vision context");
           return {ok:true,data:{message:"Vision fixture "+image.camera+" missing "+image.missing.join(","),tools:[]}};
@@ -218,8 +250,20 @@ await page.addInitScript(({ frame,profile }) => {
         if (args.action === 'chat' && args.body.messages.at(-1).content.includes("[Studio UI]")) {
           return {ok:true,data:{message:'<studio>{"title":"Power","widgets":[{"type":"battery"},{"type":"left_arm"}]}</studio>',tools:[]}};
         }
+        if(args.action==="chat"&&args.body.messages.at(-1).content.startsWith("Voice conversation.")){
+          if(args.body.toolsEnabled||args.body.studioContext)throw Error("Unexpected ambient tools");
+          return {ok:true,data:{message:"Here is a short joke.",tools:[]}};
+        }
         if (args.action === 'chat') return { ok: true, data: { message: 'Hello from the test model.', tools: state.chatVisual ? [{name:'preview_harness_route',result:state.chatVisual}] : [] } };
         return { ok: true, data: state.connected ? connection() : { connected: false, connections: [] } };
+      }
+      if(command==="studio_slam"){
+        if(args.action==="import")state.slamInstalled=true;
+        if(args.action==="remove")state.slamInstalled=false;
+        if(args.action==="start"){state.slamOwned=true;return {instance:"first-service"};}
+        if(args.action==="stop")state.slamOwned=false;
+        if(args.action==="scan")return {accepted:true,tracking:"tracking"};
+        return {};
       }
       if (command === 'connect_slam_package') { if(args.port===17411) throw new Error('SLAM is not available on port 17411'); state.slamConnected=true; return; }
       if (command === 'disconnect_slam_package') { state.slamConnected=false; return; }
@@ -235,7 +279,7 @@ await page.addInitScript(({ frame,profile }) => {
       if (command === 'remove_package_model') { state.packageModels=[]; return; }
       if (command === 'list_packages') return { schemaVersion: 1, packages: [
         { id: 'lerobot', name: 'LeRobot', description: 'Calibration and teleoperation.', platforms: ['linux', 'macos', 'windows'], driver: 'lerobot', models:state.packageModels,runtime:{version:'vulcan/0.6.0',revision:'b'.repeat(40),development:true},aiEngineInstalled:false,canRemove:false,status: state.installed ? 'installed' : 'available' },
-        { id: 'slam', name: 'Sourccey SLAM', description: 'Mapping, localization, and spatial memory.', platforms: ['linux', 'macos', 'windows'], driver: null, integration:'local-service',status:state.slamConnected?'connected':'available',connection:{port:7410,connected:state.slamConnected,summary:{tracking:'waiting'}} },
+        { id: 'slam', name: 'Sourccey SLAM', description: 'Mapping, localization, and spatial memory.', platforms: ['linux', 'macos', 'windows'], driver: null, integration:'local-service',managed:{version:'0.1.0',bytes:1800000,supported:true,installed:!!state.slamInstalled,running:!!state.slamOwned},status:state.slamConnected||state.slamOwned?'connected':'available',connection:{port:7410,connected:state.slamConnected,summary:{tracking:'waiting'}} },
       ] };
       if (command === 'install_package') {
         state.installAttempts++;
@@ -817,6 +861,16 @@ try {
   assert.equal(await robot.getByText("Telemetry and history").count(),0);
   await robot.getByText("Connection details").click();
   await robot.getByText("Commands / observations").waitFor();
+  const hardware=robot.getByRole("region",{name:"Hardware connections"});
+  const previousCount=await hardware.locator("header strong").innerText();
+  await page.evaluate(()=>{window.__workspaceTest.missingStatus=true;window.dispatchEvent(new Event("online"));});
+  await robot.getByText("Desktop read delayed").waitFor({timeout:1500});
+  assert.equal(await hardware.locator("header strong").innerText(),previousCount);
+  assert.equal(await robot.getAttribute("data-link-gap"),"true");
+  await page.evaluate(()=>window.__workspaceTest.missingStatus=false);
+  await robot.getByText("Desktop read delayed").waitFor({state:"detached",timeout:850});
+  assert(await robot.getByText("Commands / observations").isVisible());
+  console.log("PASS immediate null status recovery and stable hardware details");
   assert.equal(await robot.locator(".station-health dd").count(),22);
   assert.equal(await callsFor("get_robot_actions"),0);
   assert.equal(await callsFor("get_robot_events"),0);
@@ -835,6 +889,7 @@ try {
   await camera.waitFor();
   await page.evaluate(()=>{window.__workspaceTest.commandsDown=true;});
   await page.waitForFunction(()=>document.querySelector('[aria-label="Move forward"]').disabled);
+  assert.equal(await forwardButton.evaluate(b=>getComputedStyle(b).opacity),"1");
   assert.equal(await robot.getByText(/Reconnecting|Targets are editable|Link offline/).count(),0);
   assert.equal(await robot.getAttribute("data-link-gap"),"true");
   await page.waitForTimeout(1100);
@@ -911,6 +966,28 @@ try {
   assert.equal(await packages.getByRole('heading',{name:'Robot Harness',exact:true}).count(),0);
   await packages.getByRole('button',{name:'Manage Sourccey SLAM',exact:true}).click();
   assert.equal(await packages.getByRole('heading',{name:'AI models',exact:true}).count(),0,'SLAM does not show LeRobot model controls');
+  const slamActions=()=>page.evaluate(()=>window.__workspaceTest.calls.filter(c=>c.command==="studio_slam").map(c=>c.args.action));
+  await packages.getByRole("button",{name:"Install from file"}).click();
+  await packages.getByRole("button",{name:"Start viewer"}).click();
+  await packages.getByRole("button",{name:"Stop SLAM"}).click();
+  assert.deepEqual(await slamActions(),["import","start","stop"]);
+  await packages.getByRole("button",{name:"Start mapping"}).click();
+  await packages.getByText(/LiDAR only · Tracking/).waitFor();
+  assert((await slamActions()).includes("scan"));
+  await page.evaluate(()=>window.__workspaceTest.epoch="new-link");
+  await page.waitForFunction(()=>window.__workspaceTest.slamOwned===false,null,{timeout:9000});
+  await page.waitForTimeout(750);
+  assert.equal((await slamActions()).at(-1),"stop");
+  console.log("PASS mapping stops on robot link change without resuming");
+  await packages.getByRole("button",{name:"Start mapping"}).click();
+  await packages.getByText(/LiDAR only · Tracking/).waitFor();
+  await packages.getByRole("button",{name:"Stop SLAM"}).click();
+  await packages.getByRole("button",{name:"Remove",exact:true}).click();
+  await packages.getByRole("button",{name:"Confirm removal",exact:true}).click();
+  await packages.getByRole("button",{name:"Install from file"}).waitFor();
+  assert.equal((await slamActions()).at(-1),"remove");
+  console.log("PASS local SLAM package, viewer without input, opt-in mapping, stop and uninstall");
+  await packages.getByText("Connect an existing service",{exact:true}).click();
   await packages.getByRole('spinbutton',{name:'SLAM port',exact:true}).fill('17411');
   await packages.getByRole('button',{name:'Connect SLAM',exact:true}).click();
   await packages.getByRole('alert').filter({hasText:'SLAM is not available'}).waitFor();
@@ -918,6 +995,7 @@ try {
   await packages.getByRole('button',{name:'Connect SLAM',exact:true}).click();
   await packages.getByRole('button',{name:'Open map',exact:true}).click();
   await packages.getByRole('button',{name:'Disconnect SLAM',exact:true}).click();
+  await packages.getByText('Connect an existing service',{exact:true}).click();
   await packages.getByRole('button',{name:'Connect SLAM',exact:true}).waitFor();
   console.log('PASS SLAM and LeRobot packages; Harness is built in');
   await packages.getByRole('button', { name: 'Install', exact: true }).click();
@@ -1059,6 +1137,59 @@ try {
   await bottomNav.getByText("Agents",{exact:true}).click();
   await agentDialog.getByRole("heading",{name:"Manage agents"}).waitFor();
   await agentDialog.getByRole("button",{name:"Close AI connections"}).click();
+  const mic=page.getByRole("button",{name:"Robot microphone",exact:true});
+  const voicePanel=page.getByRole("region",{name:"Voice input"});
+  const chatCount=()=>page.evaluate(()=>window.__workspaceTest.calls.filter(c=>c.command==="workspace_request"&&c.args.action==="chat").length);
+  const beforeVoice=await chatCount();
+  await draft.fill("Existing draft.");
+  await mic.click();
+  await voicePanel.getByRole("button",{name:/Install Whisper Base/}).click();
+  await voicePanel.getByRole("button",{name:"Test sample"}).click();
+  await voicePanel.getByText(/Sample · Hello world/).waitFor();
+  assert.equal(await page.evaluate(()=>window.__workspaceTest.calls.some(c=>c.command==="voice_input")),false);
+  await voicePanel.getByRole("button",{name:"Record",exact:true}).click();
+  await voicePanel.getByText(/Listening/).waitFor();
+  assert.equal(await draft.isEditable(),false);
+  await voicePanel.getByRole("button",{name:"Done"}).click();
+  await voicePanel.waitFor({state:"detached"});
+  assert.equal(await draft.inputValue(),"Existing draft. Look at the door.");
+  assert.equal(await draft.isEditable(),true);
+  for(const exit of ["cancel","blur","epoch"]){
+    await mic.click();
+
+    await voicePanel.getByText(/Listening/).waitFor();
+    if(exit==="epoch")await page.evaluate(()=>{window.__workspaceTest.epoch="dictation-changed";});
+    else if(exit==="blur")await page.evaluate(()=>window.dispatchEvent(new Event("blur")));
+    else await voicePanel.getByRole("button",{name:"Cancel dictation"}).click();
+    await voicePanel.waitFor({state:"detached",timeout:5000});
+    assert.equal(await draft.inputValue(),"Existing draft. Look at the door.");
+  }
+  assert.equal(await chatCount(),beforeVoice);
+  await draft.fill("");
+  console.log("PASS optional Whisper, sample without mic, editable append, cancel, blur, epoch and no auto-submit");
+  await page.getByRole("button",{name:"Voice options"}).click();
+  await voicePanel.getByText("Hardware & models").click();
+  await voicePanel.getByText("Fake GPU").waitFor({timeout:4000});
+  await page.evaluate(()=>{window.__workspaceTest.epoch="idle-voice-gap";window.dispatchEvent(new Event("online"));});
+  await page.waitForTimeout(1300);
+  assert(await voicePanel.getByText("Fake GPU").isVisible(),"Idle voice menu survives a new motion fence");
+  await voicePanel.getByRole("button",{name:"Start conversation"}).click({timeout:4000});
+  const phrase=async text=>{
+    await voicePanel.getByText(/Listening/).waitFor({timeout:4000});
+    assert(await voicePanel.locator(".voice-graph i").last().evaluate(el=>el.clientHeight>10));
+    await page.evaluate(t=>window.__workspaceTest.voiceResolve({text:t}),text);
+  };
+  await phrase("Tell me a short joke.");
+  await page.getByText("Here is a short joke.",{exact:true}).waitFor({timeout:4000});
+  await phrase("What's your battery percentage?");
+  await page.getByText("My battery is at 75 percent.",{exact:true}).waitFor({timeout:4000});
+  await phrase("Move forward");
+  await voicePanel.waitFor({state:"detached",timeout:4000});
+  assert.equal(await draft.inputValue(),"Move forward");
+  assert.equal(await chatCount(),beforeVoice+1);
+  assert.deepEqual(await page.evaluate(()=>window.__workspaceTest.calls.filter(c=>c.args?.action==="audio").map(c=>c.args.body.text)),["Here is a short joke.","My battery is at 75 percent."]);
+  await draft.fill("");
+  console.log("PASS conversation, levels, hardware, battery playback and manual motion review");
   const beforeReview=await page.evaluate(()=>window.__workspaceTest.sim.trace.length);
   await draft.fill("Request paired reset");
   await page.getByRole('button',{name:'Send message'}).click();
@@ -1181,6 +1312,111 @@ try {
   await reviewImage.getByRole("button",{name:"Cancel"}).click();
   assert.equal(await photos(),2);
   console.log("PASS camera consent, session reuse, stale omission and revocation");
+  const audioOffset=await page.evaluate(()=>window.__workspaceTest.calls.filter(c=>c.args?.action==="audio").length);
+  const audioCalls=()=>page.evaluate(offset=>window.__workspaceTest.calls.filter(c=>c.args?.action==="audio").slice(offset).map(c=>c.args.body),audioOffset);
+  const modelCount=()=>page.evaluate(()=>window.__workspaceTest.calls.filter(c=>c.args?.action==="chat").length);
+  const initialTurns=await modelCount();
+  const approval=page.getByRole("group",{name:"Review Studio action"});
+  await askVision('Say: "Hello World! I\'m Sourccey"');
+  await approval.getByText("Say “Hello World! I'm Sourccey”",{exact:true}).waitFor({timeout:3000});
+  assert.equal(await approval.getByRole("button",{name:"Allow this session"}).count(),1);
+  await approval.getByRole("button",{name:"Cancel"}).click();
+  assert.deepEqual(await audioCalls(),[]);
+  await askVision('Say: "Hello World! I\'m Sourccey"');
+  await approval.getByRole("button",{name:"Allow once"}).click();
+  await page.getByText("Robot confirmed playback.",{exact:true}).waitFor({timeout:3000});
+  assert.equal((await audioCalls()).length,1);
+  assert.equal((await audioCalls())[0].text,"Hello World! I'm Sourccey");
+  await askVision("Check microphone level");
+  await approval.getByText("Check microphone level for 1 second",{exact:true}).waitFor({timeout:3000});
+  assert.equal((await audioCalls()).length,1);
+  await approval.getByRole("button",{name:"Allow once"}).click();
+  await page.getByText("Microphone level · -22 dBFS",{exact:true}).waitFor({timeout:3000});
+  await askVision("Audio status");
+  await page.getByText(/Speaker unknown · Microphone unknown/).waitFor({timeout:3000});
+  await askVision("List robot devices");
+  await page.getByText(/\/ 22 connected/).last().waitFor({timeout:3000});
+  assert.equal(await modelCount(),initialTurns);
+  assert.equal((await audioCalls()).length,2);
+  await askVision("Greet the group");
+  await approval.getByText("Say “Welcome everyone!”",{exact:true}).waitFor({timeout:3000});
+  await approval.getByRole("button",{name:"Cancel"}).click();
+  assert.equal((await audioCalls()).length,2);
+  console.log("PASS device inventory, exact speech, model proposal, cancel, mic level, passive audio status");
+  const grantButton=approval.getByRole("button",{name:"Allow this session"});
+  const permissions=page.getByRole("region",{name:"Session permissions"});
+  const openPermissions=async()=>{
+    await page.getByRole("button",{name:"Tools",exact:true}).click();
+    await page.getByRole("button",{name:/^Permissions/}).click();
+    await permissions.waitFor({timeout:2500});
+  };
+  const submitted=async n=>page.waitForFunction(expected=>window.__workspaceTest.calls.filter(c=>c.args?.action==="audio").length===expected,audioOffset+n,{timeout:2500});
+  await askVision("Say: One");
+  await grantButton.click();
+  await submitted(3);
+  await askVision("Say: Two");
+  await submitted(4);
+  assert.equal((await audioCalls()).at(-1).text,"Two");
+  await askVision("Greet the group");
+  await submitted(5);
+  assert.equal((await audioCalls()).at(-1).text,"Welcome everyone!");
+  await askVision("Check microphone level");
+  await grantButton.click();
+  await submitted(6);
+  await askVision("Check microphone level");
+  await submitted(7);
+  // A proposal unrelated to what the user asked must still prompt.
+  await askVision("Read the battery");
+  await approval.getByRole("button",{name:"Cancel"}).click();
+  assert.equal((await audioCalls()).length,7);
+  await openPermissions();
+  assert(await permissions.getByRole("switch",{name:"Speaker",exact:true}).isChecked());
+  assert(await permissions.getByRole("switch",{name:"Microphone level",exact:true}).isChecked());
+  assert(!await permissions.getByRole("switch",{name:"Timed drives"}).isChecked());
+  await permissions.getByRole("switch",{name:"Speaker",exact:true}).uncheck();
+  await permissions.locator("summary").filter({hasText:"Front cameras"}).click();
+  await permissions.getByRole("switch",{name:"All front cameras"}).check();
+  await page.keyboard.press("Escape");
+  await askVision("Say: Three");
+  await approval.getByRole("button",{name:"Cancel"}).click();
+  assert.equal((await audioCalls()).length,7);
+  await askVision("Describe the front right camera");
+  await page.getByText("Vision fixture front_right missing",{exact:true}).waitFor({timeout:3000});
+  await askVision("Show all cameras");
+  await reviewImage.getByRole("button",{name:"Cancel"}).click();
+  await askVision("Describe the left wrist camera");
+  await reviewImage.getByRole("button",{name:"Allow once"}).click();
+  await page.getByText("Vision fixture wrist_left missing",{exact:true}).waitFor({timeout:3000});
+  await askVision("Describe the left wrist camera");
+  await reviewImage.getByRole("button",{name:"Cancel"}).click();
+  await openPermissions();
+  await permissions.getByRole("button",{name:"Reset all permissions"}).click();
+  assert(!await permissions.getByRole("switch",{name:"Microphone level"}).isChecked());
+  await page.keyboard.press("Escape");
+  await askVision("Describe the front right camera");
+  await reviewImage.getByRole("button",{name:"Cancel"}).click();
+  await askVision("Say: Tool toggle");
+  await grantButton.click();
+  await submitted(8);
+  await page.getByRole("button",{name:"Tools",exact:true}).click();
+  const master=page.getByRole("switch",{name:"Robot tools",exact:true});
+  await master.uncheck();
+  await master.check();
+  await page.keyboard.press("Escape");
+  await askVision("Say: Four");
+  await grantButton.click();
+  await submitted(9);
+  await page.evaluate(()=>{window.__workspaceTest.epoch="new-permission-scope";});
+  await page.locator(".permission-dot").waitFor({state:"detached",timeout:5000});
+  await askVision("Say: Five");
+  await approval.getByRole("button",{name:"Cancel"}).click();
+  assert.equal((await audioCalls()).length,9);
+  await askVision("Tell me your battery percentage out loud.");
+  await approval.getByRole("button",{name:"Allow once"}).click({timeout:4000});
+  await submitted(10);
+  assert.equal((await audioCalls()).at(-1).text,"My battery is at 75 percent.");
+  await approval.waitFor({state:"detached"});
+  console.log("PASS scoped speaker, mic, unmatched request, camera groups, once, reset and reconnect");
   await draft.fill('Make a power dashboard tab');
   await page.getByRole('button', {name:'Send message'}).click();
   await robot.locator('.studio-tab').getByText('75%').waitFor({timeout:6000});
@@ -1192,7 +1428,7 @@ try {
   await page.getByRole('combobox',{name:'Chat model'}).waitFor();
   await page.screenshot({path:join(tmpdir(),'discovery-with-agent.png')});
   await page.evaluate(()=>{
-    const v={kind:'route',visualId:'chat-route',robotId:'lan-test',createdAt:Date.now(),ageSeconds:0,expiresAfterSeconds:1.5,evidenceAgeSeconds:.1,evidenceAgeBasis:'acquisition',previewOnly:true,coordinateFrame:'map',revision:2,goal:[1,2],pose:{x:0,y:0},path:[[0,0],[1,2]],robotAssociation:'verified',note:'Synthetic chat route'};
+    const v={kind:'route',visualId:'chat-route',robotId:'lan-test',createdAt:Date.now(),ageSeconds:0,expiresAfterSeconds:6,evidenceAgeSeconds:.1,evidenceAgeBasis:'acquisition',previewOnly:true,coordinateFrame:'map',revision:2,goal:[1,2],pose:{x:0,y:0},path:[[0,0],[1,2]],robotAssociation:'verified',note:'Synthetic chat route'};
     window.__workspaceTest.visuals=[v];window.__workspaceTest.chatVisual=v;
   });
   await page.getByRole('button', { name: 'Send message' }).click();

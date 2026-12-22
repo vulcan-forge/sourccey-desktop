@@ -6,11 +6,12 @@ import catalog from "../../../packages/catalog.json";
 import type { DesktopPackage,ModelDownload } from "../lib/packages";
 import { BackButton } from "./back-button";
 import { PackageModels } from "./package-models";
-import { PackageSlam } from "./package-slam";
+import { VoicePackage } from "./voice-input";
+import { PackageSlam, type SlamFeed } from "./package-slam";
 type Progress = { running: boolean; action?: string; status: string | null; startedAt?: number; percent: number; message?: string; error?: string; log?: string[] };
 const subscribeToRuntime = () => () => {};
 const serverRuntime = () => false;
-export function Packages({ open, onClose }: { open: boolean; onClose: () => void }) {
+export function Packages({ open, onClose, slam }: { open: boolean; onClose: () => void; slam:SlamFeed }) {
   const desktop = useSyncExternalStore(subscribeToRuntime, isTauri, serverRuntime);
   const dialog = useRef<HTMLDialogElement>(null);
   const previousStatus = useRef("");
@@ -33,9 +34,11 @@ export function Packages({ open, onClose }: { open: boolean; onClose: () => void
     if (isTauri()) setDownload(await invoke<ModelDownload>("package_download_status"));
   }, [load]);
   useEffect(() => {
-    if (open) { dialog.current?.showModal(); void load(); }
-    else dialog.current?.close();
-  }, [open, load]);
+    if (!open) {dialog.current?.close(); return;}
+    dialog.current?.showModal();
+    const timer=window.setTimeout(()=>{if(slam.active||slam.error)setExpanded("slam");void load();},0);
+    return ()=>window.clearTimeout(timer);
+  }, [open, load, slam.active, slam.error]);
   useEffect(() => {
     if (!open || !isTauri()) return;
     let live = true; let inFlight = false;
@@ -53,7 +56,7 @@ export function Packages({ open, onClose }: { open: boolean; onClose: () => void
     };
     void poll(); const timer = setInterval(() => void poll(), 1000);
     return () => { live = false; clearInterval(timer); };
-  }, [open, load]);
+  }, [open, load, slam.active, slam.error]);
   const install = async (id: string, action = "install") => {
     setBusy(true); setError("");
     try { await invoke("install_package", { id, action }); setRemove(null); }
@@ -71,12 +74,12 @@ export function Packages({ open, onClose }: { open: boolean; onClose: () => void
       </div>}
       {packages.map(p => <article className="package-entry" key={p.id}>
         <div className="package-card"><div><h3>{p.name}</h3><p>{p.description}</p>{p.error && <p role="alert">{p.error}</p>}</div>
-          {p.status === "planned" ? <span className="package-status">Coming soon</span> : p.status === "connected" ? <span className="package-status"><Check size={14} />Connected</span> : p.integration === "local-service" ? <span className="package-status">{p.status === "offline" ? "Offline" : "Local service"}</span> : p.status === "installed" ? <span className="package-status"><Check size={14} />Installed</span> : <button className="discover-button" disabled={!desktop || busy || loading} onClick={() => void install(p.id)}><Download size={15} />{busy ? "Installing…" : "Install"}</button>}
+          {p.id==="whisper-base"?null:p.status === "planned" ? <span className="package-status">Coming soon</span> : p.status === "connected" ? <span className="package-status"><Check size={14} />Connected</span> : p.integration === "local-service" ? <span className="package-status">{p.status === "offline" ? "Offline" : p.managed?.installed?"Installed":p.managed?.supported?"Optional":"Local service"}</span> : p.status === "installed" ? <span className="package-status"><Check size={14} />Installed</span> : <button className="discover-button" disabled={!desktop || busy || loading} onClick={() => void install(p.id)}><Download size={15} />{busy ? "Installing…" : "Install"}</button>}
         </div>
-        {p.status !== "planned" && <>
+        {p.id==="whisper-base"?(open && <VoicePackage onChange={load}/>):p.status !== "planned" && <>
           <button className="package-manage" aria-expanded={expanded === p.id} onClick={() => setExpanded(expanded === p.id ? null : p.id)}>Manage {p.name}<ChevronDown size={15} /></button>
           {expanded === p.id && <div className="package-detail">
-            {p.integration === "local-service" ? <PackageSlam pkg={p} desktop={desktop} onChange={load} /> : <>
+            {p.integration === "local-service" ? <PackageSlam slam={slam} pkg={p} desktop={desktop} onChange={load} /> : <>
             <div className="package-section-heading"><h4>Runtime</h4><span>{p.status === "installed" ? "Installed on this desktop" : "Not installed"}</span></div>
             <p className="package-note">{p.runtime?.version || p.runtime?.revision?.slice(0,8) || "Robot tools and dependencies"}{p.runtime?.development ? " · Development checkout" : ""}</p>
             <div className="package-actions">

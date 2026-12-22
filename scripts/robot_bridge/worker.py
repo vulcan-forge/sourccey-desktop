@@ -121,6 +121,7 @@ def service_links(session):
     if last and now - last > OBSERVATION_FRESH and not session["needs_sample"]:
         interrupt(session)
         event(session, "observation", "sample_gap")
+        session["last_interruption"]["gapMs"] = round((now - last) * 1000)
     # ZMQ owns TCP retries. Only rebuild a handshaken but silent PULL,
     # never a healthy PUSH or a channel already trying to reconnect.
     if (not session["pending"] and session["observation_ready"] and
@@ -391,6 +392,10 @@ try:
                         samples = [(at, offset) for at, offset in session.get("clock_samples", ()) if now-at < 2]
                         samples.append((now, host-now*1000))
                         session["clock_samples"] = samples[-64:]
+                    interruption = session.get("last_interruption")
+                    if (session["last_packet"] and session["needs_sample"] and interruption
+                            and interruption["reason"] == "sample_gap"):
+                        interruption["gapMs"] = round((now - session["last_packet"]) * 1000)
                     if session["command_ready"]:
                         session["needs_sample"] = False
                     if not session.get("connected_at") and session["command_ready"]:

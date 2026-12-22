@@ -191,7 +191,15 @@ function ConnectedRobotDetails({ w, onPackages }: { w: Workspace; onPackages: ()
   }, connection?.linkEpoch);
 
   const control = connection?.hostControl;
-  const quietGap=useLinkGrace(w.selected, fresh && connection?.commandReady!==false);
+  const quietGap=useLinkGrace(w.selected && JSON.stringify([w.selected,connection?.connectedAt]),
+    fresh && connection?.commandReady!==false);
+  const interruption=connection?.lastInterruption;
+  const reason=interruption && ({
+    sample_gap:"Observation delay",
+    disconnected:interruption.channel==="command"?"Command socket closed":"Observation socket closed",
+    silent_reset:"Observation socket restarted",
+    detached:"Workspace detached",
+  } as Record<string,string>)[interruption.reason];
   const shortcuts="WASD / arrows drive · Z/X rotate · Q/E lift · Release to stop";
   const hint = quietGap ? shortcuts : !fresh ? "Motion paused · Waiting for live observations"
     : connection?.commandReady === false ? "Control link offline"
@@ -275,7 +283,7 @@ function ConnectedRobotDetails({ w, onPackages }: { w: Workspace; onPackages: ()
             <LidarView leftPan={connection?.observation?.state?.["left_shoulder_pan.pos"]} rightPan={connection?.observation?.state?.["right_shoulder_pan.pos"]} zoom={w.studio.zoom} value={lidar} fresh={runtime.fresh}/>
           </div>}
           </>}
-          {showPad && <section className="robot-manual-controls">
+          {showPad && <section className="robot-manual-controls" data-armed={armed}>
             <DriveToolbar startMove={(direction,speed,deadline)=>
               manual && (["up","down"].includes(direction)?liftReady:baseReady)
                 ? drive.startMove(direction,speed,deadline):undefined} agent={w.studio.speedControl} level={level} select={setLevel} ready={available}
@@ -302,8 +310,12 @@ function ConnectedRobotDetails({ w, onPackages }: { w: Workspace; onPackages: ()
           </div>
         </section>}
         {section==="status"&&<section id="robot-status-panel" aria-label="Robot status">
-          <HardwareStatus telemetry={connection?.observation?.telemetry} fresh={runtime.fresh}/>
-          <details className="robot-connection-details"><summary>Connection details</summary><dl><div><dt>Protocol</dt><dd>{connection?.protocolVersion??"—"}</dd></div><div><dt>Address</dt><dd>{w.active?.ipAddress||"—"}</dd></div><div><dt>Commands / observations</dt><dd>{connection?.commandPort??w.active?.commandPort??"—"} / {connection?.observationPort??w.active?.observationPort??"—"}</dd></div><div><dt>Active operation</dt><dd>{runtime.snapshot?.activeOperation||"None"}</dd></div></dl></details>
+          <HardwareStatus telemetry={connection?.observation?.telemetry} fresh={fresh || quietGap}/>
+          {quietGap && !fresh && <small>Last hardware reading</small>}
+          <details className="robot-connection-details"><summary>Connection details</summary><dl><div><dt>Protocol</dt><dd>{connection?.protocolVersion??"—"}</dd></div><div><dt>Address</dt><dd>{w.active?.ipAddress||"—"}</dd></div><div><dt>Commands / observations</dt><dd>{connection?.commandPort??w.active?.commandPort??"—"} / {connection?.observationPort??w.active?.observationPort??"—"}</dd></div><div><dt>Latest observation</dt><dd>{connection?.lastObservationAt?new Date(connection.lastObservationAt*1000).toLocaleTimeString():"—"}</dd></div>
+            <div><dt>Last interruption</dt><dd>{runtime.unavailable?"Desktop read delayed":reason && interruption?
+              reason+(interruption.gapMs?" ("+interruption.gapMs+" ms)":"")+" · "+new Date(interruption.at*1000).toLocaleTimeString():"None reported"}</dd></div>
+            <div><dt>Active operation</dt><dd>{runtime.snapshot?.activeOperation||"None"}</dd></div></dl></details>
         </section>}
         {section==="calibration" && <RobotPackages key={w.selected} w={w} onPackages={onPackages}/>}
         {section==="images" && w.selected && <HarnessPanel key={`harness-${w.selected}`} robotId={w.selected} cameras={cameras} />}

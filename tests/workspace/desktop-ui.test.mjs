@@ -63,7 +63,7 @@ try {
       window.__TAURI_INTERNALS__.invoke('list_packages'),
       window.__TAURI_INTERNALS__.invoke('workspace_request', {area:'ai',action:'connection',body:null})
     ]).then(([catalog, ai]) => done({packages:catalog.packages.map(p=>p.id),ai:ai.ok})).catch(e => done({error:String(e)}));`, [], true);
-  assert.deepEqual(ipc.packages.sort(), ['lerobot', 'slam']);
+  assert.deepEqual(ipc.packages.sort(), ['lerobot', 'slam', 'whisper-base']);
   assert.equal(ipc.ai, true, 'Native AI adapter responds');
   const socket = await execute(`const done = arguments[arguments.length - 1];
     window.__TAURI_INTERNALS__.invoke('workspace_info').then(info => {
@@ -112,7 +112,7 @@ try {
   const toolApi={scope:credentials.full.data.scope,tools:catalog.tools.map(t=>t.name),packages:packageResult.packages.map(p=>p.id),secret:JSON.stringify(aiResult).includes('apiKey'),denied:denied.status,mcpError:mcp.result.isError};
   assert.equal(toolApi.scope,'workspace:control');
   for(const name of ['install_package','desktop_update','drive_robot','slam_api','get_robot_camera','get_harness_capabilities','annotate_harness_camera','preview_harness_route'])assert(toolApi.tools.includes(name),name);
-  assert.deepEqual(toolApi.packages.sort(),['lerobot','slam']);
+  assert.deepEqual(toolApi.packages.sort(),['lerobot','slam','whisper-base']);
   assert.equal(toolApi.secret,false);assert.equal(toolApi.denied,403);assert.equal(toolApi.mcpError,false);
   const localOnly=await execute(`const done=arguments[arguments.length-1];window.__TAURI_INTERNALS__.invoke('workspace_request',{area:'ai',action:'connect',body:{provider:'openrouter',apiKey:'unused-test-key'}}).then(r=>done({blocked:!r.ok,detail:r.data.error}),e=>done({error:String(e)}));`,[],true);
   assert.equal(localOnly.blocked,true);assert.ok(!localOnly.detail.includes("unused-test-key"));
@@ -127,7 +127,7 @@ try {
   assert.equal(await execute(`return document.querySelector('[aria-labelledby="updates-title"]').innerText.includes('Check for updates');`),true);
   await click('Close updates');
   await click('Packages');
-  await waitFor(`return document.querySelector('[aria-labelledby="packages-title"]').open && document.querySelectorAll('.package-card').length === 2;`);
+  await waitFor(`return document.querySelector('[aria-labelledby="packages-title"]').open && document.querySelectorAll('.package-card').length === 3;`);
   assert.equal(await execute(`return document.querySelector('[aria-labelledby="packages-title"]').innerText.includes('Open Sourccey Desktop');`), false);
   await writeFile(join(tmpdir(),'sourccey-native-package-catalog.png'),Buffer.from(await request(`/session/${session}/screenshot`,undefined,'GET'),'base64'));
   await click('Manage LeRobot');

@@ -9,6 +9,8 @@ export function useRobotRuntime(robotId: string | null, liveView: boolean, statu
   const current = useRef(robotId); current.current = robotId;
   const issued = useRef(0);
   const lost = useRef(false);
+  const recover = useRef<(() => void) | null>(null);
+  const lastFullEpoch = useRef<string | undefined>(undefined);
   const lastGood = useRef(-Infinity);
   const applied = useRef(0);
   const refresh = useCallback(async (id = robotId, signal?: AbortSignal, compact=false) => {
@@ -40,6 +42,7 @@ export function useRobotRuntime(robotId: string | null, liveView: boolean, statu
         applied.current = revision;
         lost.current = true;
         setUnavailable(true);
+        recover.current?.();
       }
       throw error;
     }
@@ -60,7 +63,12 @@ export function useRobotRuntime(robotId: string | null, liveView: boolean, statu
       });
       const link=data.connection;
       setUnavailable(!link);
-      lost.current = link?.status !== "connected" || (link.observationAgeSeconds ?? Infinity) >= 1;
+      // Observation freshness and command availability are independent. A
+      // missing native status is returned as a successful read with null data.
+      lost.current = !link || link.status !== "connected" || link.commandReady===false ||
+        link.observationsFresh===false || (link.observationAgeSeconds ?? Infinity) >= 1;
+      if (!compact && link && !lost.current) lastFullEpoch.current=link.linkEpoch;
+      if (lost.current || (compact && link?.linkEpoch!==lastFullEpoch.current)) recover.current?.();
       if (!lost.current && link?.observationsFresh!==false) lastGood.current=performance.now();
       if (link?.status==="connected" && (link.observationAgeSeconds ?? Infinity)<1 && link.hostControl?.actions_enabled===false)
         setError(old=>old.startsWith("Stop could not be fully confirmed.") ? "" : old);
@@ -68,32 +76,55 @@ export function useRobotRuntime(robotId: string | null, liveView: boolean, statu
   }, [robotId]);
   useEffect(() => {
     lastGood.current=-Infinity;
+    lost.current=false;
+    lastFullEpoch.current=undefined;
     setSnapshot(null); setError(""); setPending(null); setUnavailable(false);
   }, [robotId]);
   useEffect(() => {
     if (!robotId) return;
     const controller = new AbortController();
     let inFlight = false;
+    let timer: ReturnType<typeof setTimeout>;
+    let misses = 0;
+    let urgent = false;
+    // One scheduler per selection. A compact joint read can wake it even
+    // when the normal poll is seconds away. Never retry a command here.
+    const wake = () => {
+      if (controller.signal.aborted || document.hidden) return;
+      if (inFlight) { urgent = true; return; }
+      clearTimeout(timer);
+      void poll();
+    };
+    const recoverSoon = () => {
+      if (inFlight || urgent || controller.signal.aborted) return;
+      urgent = true;
+      clearTimeout(timer);
+      timer = setTimeout(wake, 80);
+    };
     const poll = async () => {
-      if (inFlight || document.hidden) return;
+      if (controller.signal.aborted || document.hidden) return;
+      urgent = false;
       inFlight = true;
       try { await refresh(robotId, controller.signal); }
-      catch { /* refresh records only the latest failure */ }
+      catch { /* refresh gates input immediately on a failed read */ }
       finally { inFlight = false; }
+      if (controller.signal.aborted) return;
+      misses = lost.current ? misses + 1 : 0;
+      const delay = misses ? (misses <= 3 ? 90 : misses <= 10 ? 250 : 1000)
+        : liveView ? 1000 : 5000;
+      timer = setTimeout(poll, urgent ? 80 : delay);
     };
-    let timer: ReturnType<typeof setTimeout>;
-    const cycle = async () => {
-      await poll();
-      if (!controller.signal.aborted)
-        timer = setTimeout(cycle, liveView ? (lost.current ? 300 : 1000) : 5000);
-    };
-    void cycle();
-    document.addEventListener("visibilitychange", poll);
-    window.addEventListener("online",poll);
+    recover.current = recoverSoon;
+    wake();
+    document.addEventListener("visibilitychange", wake);
+    window.addEventListener("focus",wake);
+    window.addEventListener("online",wake);
     return () => {
+      recover.current = null;
       controller.abort(); clearTimeout(timer);
-      document.removeEventListener("visibilitychange", poll);
-      window.removeEventListener("online",poll);
+      document.removeEventListener("visibilitychange", wake);
+      window.removeEventListener("focus",wake);
+      window.removeEventListener("online",wake);
     };
   }, [robotId, refresh, liveView, statusOpen]);
   const run = useCallback(async (name: string, args: Record<string, unknown> = {}) => {
@@ -111,6 +142,7 @@ export function useRobotRuntime(robotId: string | null, liveView: boolean, statu
   }, [robotId, refresh]);
   const connection = snapshot?.connection;
   const fresh = !unavailable && snapshot?.robotId === robotId &&
-    (connection?.observationsFresh ?? (connection?.status === "connected" && (connection?.observationAgeSeconds ?? Infinity) < 1));
+    (connection?.observationsFresh ?? connection?.status === "connected") &&
+    (connection?.observationAgeSeconds ?? Infinity) < 1;
   return { snapshot, connection, fresh, unavailable, error, setError, pending, run, refresh };
 }

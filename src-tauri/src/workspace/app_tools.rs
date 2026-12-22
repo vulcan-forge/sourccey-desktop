@@ -13,7 +13,7 @@ fn schema(
 }
 pub fn tools() -> Vec<Value> {
     vec![
-    schema("list_packages","Read the actual desktop package catalog, installed runtimes, downloaded policies and SLAM connection. Robot Harness helpers are built into Desktop; LeRobot supports installation; SLAM connects to an existing local service.",json!({}),&[],true),
+    schema("list_packages","Read the actual desktop package catalog, installed runtimes, downloaded policies and SLAM connection. Robot Harness helpers are built into Desktop; LeRobot supports installation; SLAM can run as a verified local package or connect to a local service. Starting live mapping requires operator opt-in in Packages.",json!({}),&[],true),
     schema("get_package_progress","Read runtime setup and policy download progress/errors. Starting an operation is not completion; poll this tool.",json!({}),&[],true),
     schema("install_package","Install, repair, remove a managed runtime or add its AI engine. Only the LeRobot installer is currently available. Active robot operations must stop first. Returns started; poll get_package_progress.",json!({"package_id":{"type":"string","enum":["lerobot"]},"action":{"type":"string","enum":["install","repair","ai-engine","remove"]}}),&["package_id","action"],false),
     schema("preview_package_model","Review a public policy repository. Returns a pinned revision, size, checksums and a download plan ID. Inspect before calling download_package_model.",json!({"package_id":{"type":"string","enum":["lerobot"]},"repo_id":{"type":"string","maxLength":200},"revision":{"type":"string","maxLength":128}}),&["package_id","repo_id"],false),
@@ -21,6 +21,7 @@ pub fn tools() -> Vec<Value> {
     schema("cancel_package_download","Cancel the active policy download. Verified files remain available for resuming.",json!({}),&[],false),
     schema("retry_package_download","Resume a failed/cancelled reviewed policy download.",json!({}),&[],false),
     schema("remove_package_model","Remove a managed downloaded model by catalog ID. Refuses active robot operations.",json!({"model_id":{"type":"string","maxLength":200}}),&["model_id"],false),
+    schema("stop_slam_package","Stop only the Studio-owned SLAM process and save its local map. External services and robot motion are unchanged.",json!({}),&[],false),
     schema("connect_slam_package","Connect the existing local SLAM service on its configured loopback port. Does not launch another hardware consumer.",json!({"port":{"type":"integer","minimum":1024,"maximum":65535}}),&["port"],false),
     schema("disconnect_slam_package","Disconnect the desktop SLAM integration; preserve maps.",json!({}),&[],false),
     schema("open_slam_map","Open the connected SLAM map on this desktop.",json!({}),&[],false),
@@ -191,11 +192,15 @@ pub async fn execute(name: &str, args: &Value) -> Result<Value, String> {
             packages::models::remove_package_model(app, string("model_id")).await?;
             Ok(json!({"status":"removed"}))
         }
+        "stop_slam_package" => {
+            packages::slam::managed::shutdown().await?;
+            Ok(json!({"status":"stopped"}))
+        }
         "connect_slam_package" => {
             packages::slam::connect_slam_package(app, args["port"].as_u64().unwrap() as u16).await
         }
         "disconnect_slam_package" => {
-            packages::slam::disconnect_slam_package(app)?;
+            packages::slam::disconnect_slam_package(app).await?;
             Ok(json!({"status":"disconnected"}))
         }
         "open_slam_map" => {

@@ -1,5 +1,6 @@
 "use client";
 import {useLayoutEffect,useRef,useState} from "react";
+import {cameraSet,type Permissions} from "./agent-permissions";
 import {cameraKeys} from "./station-overview";
 import {workspaceFetch} from "../lib/transport";
 
@@ -75,8 +76,7 @@ async function capture(robot:string,camera:string):Promise<Snapshot>{
 }
 
 type Request={scope:string;text:string;camera:string;chat:string;draft:string};
-export function useAgentVision(robot:string,provider:string,agent:string,scope:string,chat:string,draft:string){
-  const [grant,setGrant]=useState("");
+export function useAgentVision(robot:string,provider:string,agent:string,scope:string,chat:string,draft:string,grants:Permissions,robotLabel:string){
   const [pick,setPick]=useState({scope:"",key:""});
   const [pending,setPending]=useState<Request|null>(null);
   const [busy,setBusy]=useState(false);
@@ -86,29 +86,30 @@ export function useAgentVision(robot:string,provider:string,agent:string,scope:s
     const token={valid:true};
     captureScope.current=token;
     return ()=>{token.valid=false;};
-  },[scope,chat,draft]);
+  },[scope,chat,draft,grants.version]);
   // Invalidate previous choices before a changed selection can render.
-  if(grant && grant!==scope)setGrant("");
   if(pick.key && pick.scope!==scope)setPick({scope:"",key:""});
   if(pending && (pending.scope!==scope || pending.chat!==chat || pending.draft!==draft))setPending(null);
-  const allowed=!!scope && grant===scope;
+  const sharing=cameraKeys.some(key=>grants.has([key]));
   const selected=pick.scope===scope?pick.key:"";
   const current=pending && scope && pending.scope===scope && pending.chat===chat && pending.draft===draft?pending:null;
   const supported=["codex","claude","claude-api","local"].includes(provider);
   const request=(text:string,camera:string,replyChat?:string)=>setPending({text,camera,scope,chat:replyChat??chat,draft:replyChat?"":draft});
-  async function prepare(text:string,camera:string,confirm:boolean){
+  async function prepare(text:string,camera:string,confirm?:"once"|"session"){
     if(!scope || !views.includes(camera) || active.current)return;
     if(confirm && (!current || current.camera!==camera || current.text!==text))return;
     if(!supported)throw Error("This connector is text-only. Choose Codex, Claude Code or a local vision model.");
-    if(!allowed && !confirm){request(text,camera);return;}
-    if(confirm)setGrant(scope);
+    const ids=cameraSet(camera);
+    if(!grants.has(ids) && !confirm){request(text,camera);return;}
+    if(!document.hasFocus() || document.hidden)throw Error("Bring Studio to the foreground to share images.");
     setPending(null);
     const token=captureScope.current;
     active.current=true;
     setBusy(true);
     try{
       const image=await capture(robot,camera);
-      if(!token.valid || document.hidden)throw Error("Selection changed. Snapshot discarded.");
+      if(!token.valid || document.hidden || !document.hasFocus())throw Error("Selection changed. Snapshot discarded.");
+      if(confirm==="session")grants.set(ids,true);
       setPick({scope:"",key:""});
       return image;
     }finally{setBusy(false);active.current=false;}
@@ -119,17 +120,19 @@ export function useAgentVision(robot:string,provider:string,agent:string,scope:s
       <option value="">Ask in chat</option>
       {views.map(key=><option key={key} value={key}>{label(key)}</option>)}
     </select></label>
-    {allowed && <button type="button" disabled={busy} onClick={()=>{setGrant("");setPending(null);}}>Stop sharing images</button>}
+    {sharing && <button type="button" onClick={()=>{grants.set(cameraKeys,false);setPending(null);}}>Stop sharing images</button>}
   </div>;
-  function panel(send:(text:string,camera:string)=>void){
+  function panel(send:(text:string,camera:string,choice:"once"|"session")=>void){
     if(busy)return <div className="vision-review" role="status">Getting fresh images…</div>;
     if(!current)return null;
+    const allowed=grants.has(cameraSet(current.camera));
     return <section className="vision-review" aria-label="Camera permission">
       <strong>Share {label(current.camera)} with {agent}?</strong>
-      <small>{robot} · {allowed?"One new snapshot.":"Allow requested images for this robot and agent this session."} Photos stay out of saved chat history.</small>
+      <small>{robotLabel} · {allowed?"One new snapshot.":current.camera==="all"?"All five cameras for this chat.":"Only this camera for this chat."} Images stay out of saved history.</small>
       <div><button type="button" onClick={()=>setPending(null)}>Cancel</button>
-        <button type="button" onClick={()=>send(current.text,current.camera)}>{allowed?"Share & ask":"Allow this session"}</button></div>
+        {!allowed && <button type="button" onClick={()=>send(current.text,current.camera,"session")}>Allow this session</button>}
+        <button type="button" onClick={()=>send(current.text,current.camera,"once")}>{allowed?"Share & ask":"Allow once"}</button></div>
     </section>;
   }
-  return {prepare,request,selected,panel,picker,busy,allowed};
+  return {prepare,request,selected,panel,picker,busy,supported};
 }

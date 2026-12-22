@@ -24,6 +24,7 @@ use utils::pagination::{PaginatedResponse, PaginationParameters};
 // Import modules
 mod modules;
 mod packages;
+mod hardware_info;
 mod workspace;
 use modules::log::controllers::command_log_controller::{
     add_command_log, delete_all_command_logs, delete_command_log, get_command_log,
@@ -502,10 +503,14 @@ fn main() {
             // Log API
             //----------------------------------------------------------//
             workspace::workspace_request,
+            workspace::voice_input,
             workspace::workspace_info,
             workspace::ai::setup::agent_setup,
             packages::list_packages,
+            packages::whisper::whisper_package,
+            hardware_info::studio_hardware,
             packages::install_package,
+            workspace::studio_slam,
             packages::slam::connect_slam_package,
             packages::slam::disconnect_slam_package,
             packages::slam::open_slam_package,
@@ -627,6 +632,7 @@ fn main() {
         .run(|_, event| {
             if matches!(event, tauri::RunEvent::Exit) {
                 tauri::async_runtime::block_on(workspace::execution::shutdown());
+                let _ = tauri::async_runtime::block_on(packages::slam::managed::shutdown());
             }
         });
 }

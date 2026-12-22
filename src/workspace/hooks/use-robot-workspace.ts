@@ -91,6 +91,8 @@ export function useRobotWorkspace(defaultAI?: AISelection) {
   );
   const connectingRequest = useRef<{id:string; robot:string} | null>(null);
   const connectingTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const selectedId=useRef(selected);
+  useEffect(()=>{selectedId.current=selected;},[selected]);
   const active = robots.find((r) => r.id === selected);
   const runtime = useRobotRuntime(selected, rightOpen, rightOpen && robotView === "status");
   const activity = useRobotActivity(selected, runtime.fresh && runtime.snapshot?.robotId === selected,
@@ -374,7 +376,9 @@ export function useRobotWorkspace(defaultAI?: AISelection) {
         );
       } else if (data.type === "disconnected" && data.robotId) {
         setConnected((prev) => prev.filter((id) => id !== data.robotId));
-        setSelected((prev) => (prev === data.robotId ? null : prev));
+        if (selectedId.current !== data.robotId) return;
+        setSelected(null);
+        setRightOpen(false);
         setDiscover(true);
         setControls(false);
       } else if (["reply", "ack", "error"].includes(data.type)) {

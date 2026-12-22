@@ -123,7 +123,7 @@ export function useLinkGrace(id:string|null, healthy:boolean) {
   const [recent,setRecent]=useState<string|null>(null);
   useEffect(()=>{
     if (!id || healthy) {setRecent(id);return;}
-    const timer=setTimeout(()=>setRecent(null),2200);
+    const timer=setTimeout(()=>setRecent(null),2500);
     return ()=>clearTimeout(timer);
   },[id,healthy]);
   return !!id && recent===id && !healthy;

@@ -98,7 +98,7 @@ export function StartActions({logs, quietGap, stopStatus, robot, ip, fresh, comm
     {message && !running && /ssh|password|username|host key/i.test(message) &&
       <button className="robot-subtle" onClick={settings}>SSH settings</button>}
     {logs}
-    <button type="button" ref={startButton} className="studio-start" aria-label="Start robot"
+    <button type="button" ref={startButton} data-waiting={quietGap && enabled===false && !owner && !busy && !pending && !!ip} className="studio-start" aria-label="Start robot"
       aria-busy={pending} disabled={!available || pending} onClick={submit}>
       {pending ? <LoaderCircle className="studio-spin" size={15}/> : <Power size={15}/>}{!fresh && !quietGap && !pending ? "Paused" : running || (quietGap && enabled) ? "Started" : pending ? "Starting…" : "Start"}
     </button>

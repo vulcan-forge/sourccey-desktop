@@ -1,4 +1,5 @@
-//! Connect to an existing local Sourccey SLAM service. Never starts a robot or ingest consumer.
+//! Connect to a local adapter or a verified Studio child. No second ZMQ consumer.
+pub mod managed;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
@@ -27,6 +28,7 @@ pub fn initialize(app: AppHandle) {
     *PORT.lock().unwrap_or_else(|e| e.into_inner()) = port;
 }
 fn configured() -> Option<u16> {
+    if let Some((port,_))=managed::instance(){return Some(port);}
     *PORT.lock().unwrap_or_else(|e| e.into_inner())
 }
 pub fn tool() -> Option<Value> {
@@ -132,9 +134,20 @@ async fn query(port: u16) -> Result<Value, String> {
             value[key] = json!(age + started.elapsed().as_secs_f64());
         }
     }
-    validate(value)
+    let mut summary=validate(value.clone())?;
+    if let Some((owned,epoch))=managed::instance(){
+        if owned==port {
+            if summary["serviceEpoch"]!=epoch{return Err("SLAM process changed.".into());}
+            if let Some(address)=value["source"].as_str().and_then(|s|s.strip_prefix("studio/"))
+                .and_then(|s|s.parse::<std::net::Ipv4Addr>().ok()).filter(|ip|ip.is_private()){
+                summary["sourceRobotAddress"]=json!(address.to_string());
+            }
+        }
+    }
+    Ok(summary)
 }
 pub async fn status() -> Value {
+    managed::reap().await;
     let Some(port) = configured() else {
         return json!({"status":"available","connected":false,"port":7410});
     };
@@ -151,6 +164,7 @@ pub async fn read_tool(args: &Value) -> Result<Value, String> {
 }
 #[tauri::command]
 pub async fn connect_slam_package(app: AppHandle, port: u16) -> Result<Value, String> {
+    let _guard=managed::external_lock().await?;
     let summary = query(port).await?;
     let target = path(&app)?;
     std::fs::create_dir_all(target.parent().ok_or("Invalid SLAM settings directory")?)
@@ -164,7 +178,8 @@ pub async fn connect_slam_package(app: AppHandle, port: u16) -> Result<Value, St
     Ok(json!({"status":"connected","connected":true,"port":port,"summary":summary}))
 }
 #[tauri::command]
-pub fn disconnect_slam_package(app: AppHandle) -> Result<(), String> {
+pub async fn disconnect_slam_package(app: AppHandle) -> Result<(), String> {
+    let _guard=managed::external_lock().await?;
     let target = path(&app)?;
     if target.exists() {
         std::fs::remove_file(target).map_err(|e| e.to_string())?;

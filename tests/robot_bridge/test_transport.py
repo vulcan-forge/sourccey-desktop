@@ -276,12 +276,17 @@ def test_observation_pause_drops_hold_without_dropping_session(pair):
     host, worker = pair
     args = {"operation":"drive","direction":"forward","controllerId":"gap","sequence":1,"durationMs":1000}
     assert worker.request("control", ipAddress=host.ip, control=args)["ok"]
+    before = worker.request("status")["data"]["connections"][0]
     host.paused = True
     time.sleep(1.05)
     host.paused = False
     time.sleep(.18)
     status = worker.request("status")["data"]["connections"][0]
     assert status["commandsEnabled"] and not status["control"]["active"]
+    assert status["linkEpoch"] != before["linkEpoch"]
+    assert status["connectedAt"] == before["connectedAt"]
+    assert status["lastInterruption"]["reason"] == "sample_gap"
+    assert status["lastInterruption"]["gapMs"] >= 750
     assert host.actions[-1].base_target_velocity.x_vel == 0
     assert worker.request("control", ipAddress=host.ip, control={**args,"sequence":2})["ok"]
 

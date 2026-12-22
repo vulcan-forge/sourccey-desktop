@@ -27,7 +27,7 @@ export function useStudioCommands(studio:ReturnType<typeof useStudioTabs>, robot
       const arms=studio.armAgent.current;
       const drive=studio.speedControl.current;
       if (action==="inspect") return {
-        follow:visible && view==="drive" && studio.followStatus.current && Date.now()-studio.followStatus.current.at<500 ? studio.followStatus.current:null,
+        ...(visible && view==="drive" && studio.followStatus.current && Date.now()-studio.followStatus.current.at<500 ? {follow:studio.followStatus.current}:{}),
         ...snapshot(),status:"ok",robot_id:robot,panel:visible?view:"chat",camera,
         controlsEnabled:!!drive?.enabled,speed:drive?speeds[drive.level]:null,range:studio.zoom?.range,
         tabs:studio.owned.map(t=>t.layout.title),arms:arms?.(args)??null

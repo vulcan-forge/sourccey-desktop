@@ -5,13 +5,15 @@ import {
   ChevronRight,
   Download,
 } from "lucide-react";
+import { Hardware } from "./hardware";
 import { BackButton } from "./back-button";
 export function WorkspaceSettings({
   open,
   onClose,
   onPackages,
-  onUpdates,
+  onUpdates, agent,
 }: {
+  agent:string;
   open: boolean;
   onClose: () => void;
   onPackages: () => void;
@@ -46,6 +48,7 @@ export function WorkspaceSettings({
           <span>Update</span>
           <ChevronRight size={16} />
         </button>
+        {open&&<Hardware agent={agent}/>}
       </div>
     </dialog>
   );

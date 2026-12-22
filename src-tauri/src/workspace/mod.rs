@@ -278,6 +278,42 @@ pub fn workspace_info(state: tauri::State<'_, DesktopWorkspace>) -> Value {
     json!({"staging":staging,"origin":state.origin,"endpoint":endpoint,"socketEndpoint":format!("{}?token={}",endpoint,state.robot_token)})
 }
 
+/// Native composer only. No web relay, MCP or generic robot tool can open the mic.
+#[tauri::command]
+pub async fn voice_input(app:tauri::AppHandle, state:tauri::State<'_,DesktopWorkspace>,action:String,body:Value)->Result<Value,String>{
+    workspace_voice(&state.robot_token, app, &action, body).await
+}
+
+use remote_start::audio::voice as workspace_voice;
+
+// Explicitly armed by the owner in Packages. Never accept a raw scan, executable
+// path, download URL or destination port from an agent or web client.
+#[tauri::command]
+pub async fn studio_slam(
+    app: tauri::AppHandle,
+    state: tauri::State<'_, DesktopWorkspace>,
+    action: String,
+    body: Option<Value>,
+) -> Result<Value, String> {
+    use crate::packages::slam::managed;
+    let b = body.unwrap_or_default();
+    if action=="stop" {
+        managed::stop_instance(b["instance"].as_str()).await?;
+        return Ok(json!({"status":"stopped"}));
+    }
+    if matches!(action.as_str(), "scan" | "start") && b["robot"].is_string() {
+        let id = b["robot"].as_str().unwrap_or_default();
+        let link = b["epoch"].as_str().ok_or("Select a connected LAN robot.")?;
+        let snapshot = registry::browser_tool(&state.robot_token, "get_robot_observations", &json!({"robot_id":id})).await;
+        if action == "scan" {
+            return managed::submit(&snapshot,id,link,b["instance"].as_str().unwrap_or_default()).await;
+        }
+        let ip = managed::address(&snapshot,id,link)?;
+        return managed::manage(app,&action,Some(id.to_string()),Some(ip)).await;
+    }
+    managed::manage(app,&action,None,None).await
+}
+
 #[tauri::command]
 pub async fn workspace_request(
     state: tauri::State<'_, DesktopWorkspace>,
@@ -285,6 +321,13 @@ pub async fn workspace_request(
     action: String,
     body: Option<Value>,
 ) -> Result<Value, String> {
+    if area == "robots" && action == "audio" {
+        let result = remote_start::audio::run(&state.robot_token, &body.unwrap_or(Value::Null)).await;
+        return Ok(match result {
+            Ok(value) => json!({"ok":true,"data":value}),
+            Err(error) => json!({"ok":false,"data":{"error":error}}),
+        });
+    }
     if area == "robots" && action == "ssh" {
         return Ok(match remote_start::settings(&state.robot_token,body.unwrap_or(Value::Null)).await {
             Ok(data) => json!({"ok":true,"data":data}),

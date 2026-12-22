@@ -1,6 +1,7 @@
 //! Trusted, app-bundled package catalog. Drivers own installation; manifests never contain commands.
 pub mod models;
 pub mod slam;
+pub mod whisper;
 use crate::services::setup::local_setup_service::LocalSetupService;
 use serde_json::{json, Value};
 use tauri::Manager;
@@ -82,9 +83,14 @@ pub async fn list_packages(app: tauri::AppHandle) -> Result<Value, String> {
             .as_array_mut()
             .ok_or("Invalid package list")?
         {
+            if package["id"] == whisper::ID {
+                package["status"]=json!(if !whisper::SUPPORTED { "planned" } else if whisper::installed(&model_root(&app)?.join(whisper::ID)) { "installed" } else { "available" });
+                continue;
+            }
             if package["id"] == "slam" {
                 package["status"] = slam["status"].clone();
                 package["connection"] = slam.clone();
+                package["managed"] = slam::managed::describe(&model_root(&app)?);
                 continue;
             }
             let implemented = driver(package["id"].as_str().unwrap_or("")).is_ok();

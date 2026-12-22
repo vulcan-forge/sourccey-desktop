@@ -1,4 +1,5 @@
-//! Native-only start request. No agent, web relay or generic tool can execute SSH.
+//! Native-only operations. No agent, web relay or generic tool can execute SSH.
+pub(super) mod audio;
 use super::*;
 use russh::{
     client,

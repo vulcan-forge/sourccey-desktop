@@ -3859,7 +3859,15 @@ dialog.ai-dialog.model-dialog[open] {display:flex;flex-direction:column}
 .arm-presets .arm-reset:disabled {opacity:.48}
 
 /* Keep layout stable during brief gaps. Native disabled semantics remain. */
-.station-panel[data-link-gap="true"] .drive-console button:disabled {
+.station-panel[data-link-gap="true"] .robot-manual-controls[data-armed="true"] button:disabled {
+  /* Keep controls that were already disabled dim, including incomplete targets. */
+  transition: opacity 0s 2.5s;
+  cursor: wait;
+}
+.station-panel[data-link-gap="true"] .studio-power .studio-start[data-waiting="true"] {
+  background:#74dba913;
+  border-color:#74dba936;
+  color:#98e4c4;
   opacity: 1;
   cursor: wait;
 }
@@ -3957,3 +3965,23 @@ dialog.studio-history { position:fixed; inset:10px auto 10px 10px; margin:0; pad
 .vision-picker{font-size:13px;padding:7px 10px}
 .vision-picker select{color:#edf5fa;max-width:145px}
 .tool-trace img[alt="Robot camera observation"]{width:100%;height:auto;object-fit:contain;border-radius:8px}
+
+.tools-menu {width:292px;max-height:min(510px,calc(100dvh - 200px));overflow-y:auto;overscroll-behavior:contain}
+.tools-menu:has(.permission-sheet)>:not(.permission-sheet){display:none}
+.tools-menu .permission-trigger,.tools-menu .permission-back {font-size:13px;color:#dce5ee}
+.permission-trigger small,.permission-cameras small {margin-left:auto;color:#9cbbce;font-size:11px}
+.tools-menu .permission-back {font-weight:600;padding:10px 6px}
+.permission-sheet p {font-size:11px;color:#a7b7c7;line-height:1.45;margin:3px 10px 7px;overflow-wrap:anywhere}
+.permission-sheet .permission-target {color:#d9e5ed;font-size:12px}
+.permission-sheet h4 {margin:12px 10px 3px;font-weight:600;color:#92cdbf;font-size:12px}
+.permission-sheet .permission-row {padding:9px 10px;margin:0}
+.permission-row small {color:#9cafc1;font-size:11px}
+.permission-cameras summary {font-size:12px;cursor:pointer;color:#dce5ee;padding:9px 10px;display:flex;align-items:center;gap:6px}
+.permission-cameras:not([open]) svg {transform:rotate(-90deg)}
+.permission-cameras .permission-row {margin-left:14px}
+.permission-head {display:flex;align-items:center;gap:3px;position:sticky;top:-6px;z-index:1;background:#182330}
+.tools-menu .permission-reset {width:auto;white-space:nowrap;padding:7px 9px;color:#ffbd94;justify-content:center;font-size:12px;background:#ffffff06}
+.permission-reset:disabled,.permission-row input:disabled {opacity:.5;cursor:default}
+.permission-dot {background:#91decb;width:6px;height:6px;border-radius:50%}
+.vision-review>div {flex-wrap:wrap}
+.vision-review button {font-size:12px}

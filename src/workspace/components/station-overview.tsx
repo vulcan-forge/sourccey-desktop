@@ -45,11 +45,11 @@ export function motorHealth(sample:Sample|undefined,side:string) {
   return joints.map(joint=>{
     const m = sample?.motors?.[side+"_"+joint];
     const recent = typeof m?.age_s==="number" && m.age_s>=0 && m.age_s<10;
-    return {name:title(joint),ok:recent && typeof m?.connected==="boolean"?m.connected:undefined};
+    return {id:side+"_"+joint,name:title(joint),ok:recent && typeof m?.connected==="boolean"?m.connected:undefined};
   });
 }
 
-function hardwareGroups(telemetry:Sample|undefined,fresh:boolean) {
+export function hardwareGroups(telemetry:Sample|undefined,fresh:boolean) {
   const sample = fresh ? telemetry : undefined;
   const audio = sample?.events?.audio_state;
   const arms = ["left", "right"].map(side => ({
@@ -58,13 +58,13 @@ function hardwareGroups(telemetry:Sample|undefined,fresh:boolean) {
   }));
   const groups = [...arms, { label: "Cameras", Icon: Camera, rows: cameraKeys.map(key => {
     const c = sample?.cameras?.[key];
-    return { name: title(key.replace(/^wrist_(.*)/, "$1_wrist")), ok: typeof c === "boolean" ? c : c?.healthy ?? sample?.video?.[key]?.healthy };
+    return { id:key,name: title(key.replace(/^wrist_(.*)/, "$1_wrist")), ok: typeof c === "boolean" ? c : c?.healthy ?? sample?.video?.[key]?.healthy };
   }) }, { label: "Devices", Icon: Cpu, rows: [
-    { name: "Speakers", ok: audio?.speaker_connected },
-    { name: "Microphone", ok: audio?.microphone_connected },
-    { name: "IMU", ok: sample?.imu?.healthy },
-    { name: "LiDAR", ok: sample?.lidar?.healthy },
-    { name: "Battery", ok: batteryHealth(sample?.battery) },
+    { id:"speaker", name: "Speakers", ok: audio?.speaker_connected },
+    { id:"microphone", name: "Microphone", ok: audio?.microphone_connected },
+    { id:"imu", name: "IMU", ok: sample?.imu?.healthy },
+    { id:"lidar", name: "LiDAR", ok: sample?.lidar?.healthy },
+    { id:"battery", name: "Battery", ok: batteryHealth(sample?.battery) },
   ] }];
   return groups;
 }

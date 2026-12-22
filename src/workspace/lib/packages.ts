@@ -7,6 +7,7 @@ export type DesktopPackage = {
   id: string; name: string; description: string; platforms: string[]; driver: string | null;
   integration?: string; status: "available" | "installed" | "planned" | "connected" | "offline"; error?: string; missing?: string[];
   runtime?: { version?: string; revision?: string; development: boolean };
+  managed?: {installed:boolean;running:boolean;supported:boolean;version:string;download:boolean;bytes:number};
   connection?: {port: number; connected: boolean; summary?: {tracking: string}};
   aiEngineInstalled?: boolean; canRemove?: boolean; models?: PackageModel[];
 };

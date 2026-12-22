@@ -22,19 +22,30 @@
     {
       "id": "slam",
       "name": "Sourccey SLAM",
-      "description": "Mapping, localization, and spatial memory.",
+      "description": "Local LiDAR mapping, saved maps and route previews.",
       "platforms": [
         "linux",
         "macos",
         "windows"
       ],
-      "driver": null,
+      "driver": "studio-slam",
       "module": "sourccey-slam",
       "contentTypes": [],
       "requiresApp": "0.1.4",
       "installTarget": "desktop",
       "integration": "local-service",
       "repository": "https://github.com/vulcan-forge/sourccey-slam"
+    },
+    {
+      "id": "whisper-base",
+      "name": "Whisper Base",
+      "description": "English dictation from your robot to your chat draft. Runs locally on the CPU.",
+      "platforms": ["windows"],
+      "driver": "whisper",
+      "contentTypes": ["speech"],
+      "requiresApp": "0.1.4",
+      "installTarget": "desktop",
+      "integration": "runtime"
     }
   ]
 }
