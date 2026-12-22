@@ -1,8 +1,6 @@
 """Fixed Sourccey connection worker. Owns sockets and bounded, explicitly requested motor leases.
 
-Uses SourcceyClient's PUSH/PULL transport, accepting version 0/1 observations.
-Legacy observations have the same fields but omit protocol_version (reads as 0).
-This compatibility applies only to observations, never to action serialization.
+Only accept the matching shoulder coordinate protocol on this connection.
 stdin/stdout are JSON lines controlled by the authenticated server, not a shell.
 """
 import ipaddress
@@ -21,10 +19,8 @@ from zmq.utils.monitor import parse_monitor_message
 
 sys.path.insert(0, str(Path(__file__).parent / "robot-protocol"))
 import sourccey_pb2
-from robot_control import MotionControls
+from robot_control import MotionControls, PROTOCOL_VERSION
 
-PREFERRED_PROTOCOL_VERSION = 1
-SUPPORTED_OBSERVATION_VERSIONS = (PREFERRED_PROTOCOL_VERSION, 0)
 CONNECT_TIMEOUT_SECONDS = 10
 OBSERVATION_FRESH = .75
 SILENT_LINK_SECONDS = 10
@@ -62,10 +58,14 @@ def event(session, channel, reason):
         session["last_interruption"] = session["last_link_event"]
 
 
-def interrupt(session):
+def interrupt(session, *, sample_gap=False):
     # Fence even a brief outage that begins and ends between two UI polls.
     motion.stop(session)
     session["epoch"] = uuid.uuid4().hex
+    # Audio runs on a separate SSH channel. Only an actual socket change
+    # or detach retires its session, while stale samples always stop motion.
+    if not sample_gap:
+        session["transport_epoch"] = uuid.uuid4().hex
     session["needs_sample"] = True
     session.pop("frames", None)
     session.pop("frame_times", None)
@@ -119,13 +119,14 @@ def service_links(session):
     now = time.monotonic()
     last = session["last_packet"]
     if last and now - last > OBSERVATION_FRESH and not session["needs_sample"]:
-        interrupt(session)
+        interrupt(session, sample_gap=True)
         event(session, "observation", "sample_gap")
         session["last_interruption"]["gapMs"] = round((now - last) * 1000)
     # ZMQ owns TCP retries. Only rebuild a handshaken but silent PULL,
     # never a healthy PUSH or a channel already trying to reconnect.
     if (not session["pending"] and session["observation_ready"] and
             now - max(session["observation_opened"], last or 0) >= SILENT_LINK_SECONDS):
+        interrupt(session)
         event(session, "observation", "silent_reset")
         session["last_packet"] = None
         session.pop("clock_samples", None)
@@ -147,7 +148,7 @@ def status(session, joint_feedback=False):
     connected = observing and session["command_ready"] and not session["needs_sample"]
     capabilities = session.get("observation", {}).get("telemetry", {}).get("capabilities", {})
     host_control = session.get("observation", {}).get("telemetry", {}).get("control", {})
-    commands_enabled = bool(host_control.get("actions_enabled") is True and host_control.get("owner") in (None, "lan") and connected and session.get("protocol_version") == 1
+    commands_enabled = bool(host_control.get("actions_enabled") is True and host_control.get("owner") in (None, "lan") and connected and session.get("protocol_version") == PROTOCOL_VERSION
                             and capabilities.get("command_expiry") and capabilities.get("stop_motion"))
     observation = session.get("observation")
     if joint_feedback and observation:
@@ -163,6 +164,7 @@ def status(session, joint_feedback=False):
             "status": "connecting" if session["pending"] else "connected" if connected else "stale",
             "jointStreaming": True, "jointTargets": True, "jointWaypoints": True, "commandReady": session["command_ready"], "observationsFresh": observing,
             "observationReady": session["observation_ready"], "linkEpoch": session["epoch"],
+            "transportEpoch": session["transport_epoch"],
             "lastLinkEvent": session.get("last_link_event"),
             "lastInterruption": session.get("last_interruption"),
             "mode": "manual-ready" if commands_enabled else "observation-only",
@@ -171,9 +173,6 @@ def status(session, joint_feedback=False):
             "protocolVersion": session.get("protocol_version"),
             "invalidPackets": session.get("invalid_packets", 0),
             "lastObservationError": session.get("last_error"),
-            "preferredProtocolVersion": PREFERRED_PROTOCOL_VERSION,
-            "protocolSelection": ("awaiting-observation" if session.get("protocol_version") is None
-                                  else "legacy-fallback" if session["protocol_version"] == 0 else "preferred"),
             "connectedAt": session.get("connected_at"), "lastObservationAt": session.get("last_at"),
             "observationAgeSeconds": round(age, 2) if age is not None else None,
             "observationsReceived": session["received"], "observation": observation}
@@ -182,8 +181,8 @@ def status(session, joint_feedback=False):
 def parse_observation(packet):
     state = sourccey_pb2.SourcceyRobotState()
     state.ParseFromString(packet)
-    if state.protocol_version not in SUPPORTED_OBSERVATION_VERSIONS:
-        raise ValueError(f"Incompatible Sourccey protocol {state.protocol_version}; this observation client supports 0 and 1. Use matching host/client releases.")
+    if state.protocol_version != PROTOCOL_VERSION:
+        raise ValueError(f"Incompatible Sourccey protocol {state.protocol_version}; Studio requires protocol {PROTOCOL_VERSION} for matching shoulder coordinates. Use matching host/client releases.")
     # An empty/unknown-only protobuf also decodes with version 0. It is not
     # evidence of a robot observation, even if its transport handshake succeeds.
     if not (any(state.HasField(field) for field in (
@@ -351,7 +350,7 @@ try:
                 session = sessions[ip] = {
                     "ip": ip, "command_port": request["commandPort"], "observation_port": request["observationPort"],
                     "pending": request_id if op == "connect" else None, "deadline": time.monotonic() + CONNECT_TIMEOUT_SECONDS,
-                    "last_packet": None, "received": 0, "epoch": uuid.uuid4().hex, "needs_sample": True,
+                    "last_packet": None, "received": 0, "epoch": uuid.uuid4().hex, "transport_epoch": uuid.uuid4().hex, "needs_sample": True,
                     "link_events": 0, "established": op == "restore"}
                 try:
                     for channel in CHANNELS:

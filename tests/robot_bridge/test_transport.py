@@ -27,7 +27,7 @@ def local_ip():
 
 
 class Host:
-    def __init__(self, version=1):
+    def __init__(self, version=2):
         self.ip = local_ip()
         self.version = version
         self.running = True
@@ -218,15 +218,12 @@ def test_joint_steps_and_controller_sequences_are_validated(pair):
     assert not worker.request("control", ipAddress=host.ip, control=oversized)["ok"]
 
 
-def test_legacy_observations_remain_visible_but_do_not_enable_motion():
-    host, worker = Host(version=0), Worker()
+@pytest.mark.parametrize("version", [0, 1, 3])
+def test_mismatched_coordinates_cannot_connect_or_move(version):
+    host, worker = Host(version=version), Worker()
     try:
-        assert worker.connect(host)["ok"]
-        status = worker.request("status")["data"]["connections"][0]
-        assert status["protocolSelection"] == "legacy-fallback"
-        assert status["commandsEnabled"] is False
-        result = worker.request("control", ipAddress=host.ip, control={"operation": "drive", "direction": "forward", "controllerId": "legacy", "sequence": 1})
-        assert not result["ok"]
+        result = worker.connect(host)
+        assert not result["ok"] and "requires protocol 2" in result["error"]
         assert host.actions == []
     finally:
         worker.close()
@@ -258,6 +255,18 @@ def test_disabled_actions_and_other_owner_keep_observations_visible(pair):
         assert not worker.request("control", ipAddress=host.ip, control={"operation": "drive", "direction": "forward", "controllerId": "other", "sequence": 1})["ok"]
     assert host.actions == []
 
+def test_disarmed_host_rejection_is_reported_without_sending_step(pair):
+    host, worker = pair
+    host.control = {"actions_enabled": False, "owner": None,
+                    "error": "Robot rejected command. Start a new control session."}
+    time.sleep(.15)
+    result = worker.request("control", ipAddress=host.ip, control={
+        "operation": "servo", "controllerId": "arm", "sequence": 1,
+        "side": "right", "joint": "shoulder_lift", "target": 98, "jogDirection": -1})
+    assert not result["ok"] and "Robot rejected command" in result["error"]
+    assert host.actions == []
+
+
 def test_one_delayed_camera_frame_does_not_expire_new_input(pair):
     host, worker = pair
     host.delay_ms = 360
@@ -285,6 +294,7 @@ def test_observation_pause_drops_hold_without_dropping_session(pair):
     assert status["commandsEnabled"] and not status["control"]["active"]
     assert status["linkEpoch"] != before["linkEpoch"]
     assert status["connectedAt"] == before["connectedAt"]
+    assert status["transportEpoch"] == before["transportEpoch"]
     assert status["lastInterruption"]["reason"] == "sample_gap"
     assert status["lastInterruption"]["gapMs"] >= 750
     assert host.actions[-1].base_target_velocity.x_vel == 0
@@ -349,6 +359,7 @@ def test_one_socket_failure_keeps_other_link_and_fences_input(pair, channel):
     assert restored["connectedAt"] == original["connectedAt"]
     assert restored["observationsReceived"] > original["observationsReceived"]
     assert restored["linkEpoch"] != original["linkEpoch"]
+    assert restored["transportEpoch"] != original["transportEpoch"]
     assert not restored["control"]["active"]
     assert not worker.request("control", ipAddress=host.ip, control=dict(drive, sequence=2))["ok"]
     time.sleep(.08)

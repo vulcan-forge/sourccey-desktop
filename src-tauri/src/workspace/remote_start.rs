@@ -146,6 +146,57 @@ async fn run(session: Session, start: bool) -> Result<Value, String> {
     .map_err(|_| "Check robot status.")?
 }
 
+// Diagnostic data stays in the native process. Only fixed categories for
+// the recorded stop reach the UI. No user text is interpolated into SSH.
+fn motor_summary(output: &[u8], failure_ms: u64) -> &'static str {
+    let mut fallback = "No matching motor error in the accessible service log.";
+    for line in String::from_utf8_lossy(output).lines().rev() {
+        let Some(stamp) = line.split_whitespace().next().and_then(|s| s.split('.').next())
+            .and_then(|s| s.parse::<u64>().ok()) else { continue };
+        if stamp.abs_diff(failure_ms / 1000) > 4 { continue; }
+        let line = line.to_ascii_lowercase();
+        if line.contains("error sending action") || line.contains("status packet error") {
+            if line.contains("torque") { return "Motor torque synchronization error near the stop."; }
+            if line.contains("sync_read / sync_write") {
+                return "The motor bus reported a status packet error near the stop.";
+            }
+            if line.contains("sync_read") || line.contains("syncread") || line.contains("present_position") ||
+               line.contains("failed to read") { return "Motor position read failed near the stop."; }
+            if line.contains("sync_write") || line.contains("syncwrite") || line.contains("goal_position") ||
+               line.contains("failed to write") { return "Motor write failed near the stop."; }
+            if line.contains("not connected") || line.contains("disconnected") { return "Motor connection lost near the stop."; }
+            if line.contains("timeout") || line.contains("no status packet") { return "Motor bus timed out near the stop."; }
+            if line.contains("calibrat") { return "Calibration error near the stop."; }
+            if line.contains("numpy") || line.contains("attribute") || line.contains("argument") ||
+               line.contains("index") || line.contains("is not defined") { return "Robot driver software exception near the stop."; }
+            fallback = "The driver reported a motor command error without a recognized cause.";
+        }
+    }
+    fallback
+}
+
+async fn motor_log(session: Session, failure_ms: u64) -> Result<Value, String> {
+    const READ: &str = "journalctl -q -b -u sourccey-host.service --since='45 minutes ago' --no-pager -o short-unix -n 60 --grep='Error sending action|Status packet error'";
+    tokio::time::timeout(Duration::from_secs(8), async {
+        let mut channel = session.channel_open_session().await.map_err(|_| "SSH channel unavailable.")?;
+        channel.exec(true, READ).await.map_err(|_| "Cannot read the motor log.")?;
+        let mut output = Vec::new();
+        let mut success = false;
+        while let Some(message) = channel.wait().await {
+            match message {
+                ChannelMsg::Data { data } => {
+                    if output.len() + data.len() > 65536 { return Err("Motor log too large.".into()); }
+                    output.extend_from_slice(&data);
+                }
+                ChannelMsg::ExitStatus { exit_status } => success = exit_status == 0,
+                _ => {}
+            }
+        }
+        if !success { return Err("No matching service log available to this account.".into()); }
+        Ok(json!({"summary":motor_summary(&output, failure_ms)}))
+    }).await.map_err(|_| "Motor log request timed out.")?
+}
+
 pub(super) async fn settings(token: &str, body: Value) -> Result<Value, String> {
     let id = body["robot"].as_str().ok_or("Select a robot.")?.to_owned();
     let ip = body["ip"]
@@ -181,6 +232,21 @@ pub(super) async fn settings(token: &str, body: Value) -> Result<Value, String> 
         || snapshot["connection"]["ipAddress"] != ip.to_string()
     {
         return Err("Reconnect this robot.".into());
+    }
+    if body["op"] == "motor_log" {
+        check(&snapshot, &ip.to_string()).map_err(|_| "Wait for a connected, idle robot with actions off.")?;
+        let host = &snapshot["connection"]["hostControl"];
+        if !host["error"].as_str().is_some_and(|s| s.starts_with("Robot rejected command")) {
+            return Err("No active command rejection.".into());
+        }
+        let failure = host["log"].as_array().and_then(|events| events.iter().rev()
+            .find(|entry| entry["event"] == "control.error")).and_then(|entry| entry["at"].as_u64())
+            .ok_or("No timestamp for the control error.")?;
+        let saved = old.ok_or("No saved robot login. See Robot settings.")?;
+        let pin = saved["pin"].as_str().filter(|p| !p.is_empty()).ok_or("Verify the saved robot login.")?;
+        let (session, _) = login(ip, saved["user"].as_str().unwrap_or(""),
+            saved["password"].as_str().unwrap_or(""), pin).await?.map_err(|_| "Check the saved host key.")?;
+        return motor_log(session, failure).await;
     }
     if body["op"] != "save" {
         return Err("Unknown SSH setting.".into());
@@ -314,6 +380,13 @@ pub(super) async fn start(token: &str, body: &Value) -> Result<Value, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn motor_summary_filters_time_and_device_text() {
+        let log = b"100.55 Error sending action: failed to read Present_Position\n130.1 Error sending action: torque private details";
+        assert_eq!(motor_summary(log,100000), "Motor position read failed near the stop.");
+        assert_eq!(motor_summary(log,130000), "Motor torque synchronization error near the stop.");
+        assert!(motor_summary(log,200000).starts_with("No matching"));
+    }
     #[test]
     fn requires_matching_idle_private_robot() {
         let ip = "192.168.1.141";

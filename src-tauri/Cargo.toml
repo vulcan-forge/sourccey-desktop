@@ -63,6 +63,9 @@ russh = { version = "0.66.2", default-features = false, features = ["ring", "rsa
 
 # Add HTTP client for API calls
 
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61.2", features = ["Win32_System_RemoteDesktop", "Win32_Foundation"] }
+
 [dev-dependencies]
 sea-orm-cli = "1.1.13"
 

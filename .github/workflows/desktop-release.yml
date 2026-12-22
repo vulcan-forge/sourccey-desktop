@@ -170,6 +170,9 @@ jobs:
         with:
           name: desktop-frontend
           path: .
+      - name: Verify the shared export or rebuild from this Windows checkout
+        if: runner.os == 'Windows'
+        run: bun run build:frontend
       - run: bun scripts/build/prepare-frontend.js --check
       - name: Configure macOS signing
         if: runner.os == 'macOS'

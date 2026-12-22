@@ -155,7 +155,7 @@ function ConnectedRobotDetails({ w, onPackages }: { w: Workspace; onPackages: ()
     if(!rightOpen)return;
     const previous=document.activeElement as HTMLElement | null; panel.current?.querySelector<HTMLButtonElement>("[data-robot-close]")?.focus();
     const keyboard=(e:KeyboardEvent)=>{
-      if(e.key==="Escape" && !document.querySelector("dialog[open]")) setRightOpen(false);
+      if(e.key==="Escape" && !e.defaultPrevented && !document.querySelector("dialog[open],.tools-menu")) setRightOpen(false);
     };
     document.addEventListener("keydown",keyboard);
     return()=>{document.removeEventListener("keydown",keyboard);previous?.focus();};
@@ -212,19 +212,19 @@ function ConnectedRobotDetails({ w, onPackages }: { w: Workspace; onPackages: ()
     : busy("lift") ? "Lift in use by web"
     : !baseReady ? "Wheel controls unavailable"
     : shortcuts;
-  const hold=drive.hold, release=drive.release;
+  const hold=drive.hold, release=drive.release, releaseManual=drive.releaseManual;
   const keyboardDrive = useCallback((key: string, pressed: boolean) => {
-    if (!pressed) { release(); return; }
+    if (!pressed) { releaseManual(); return; }
     const directions: Record<string,string> = {
       w:"forward", s:"backward", a:"left", d:"right", z:"turn_left", x:"turn_right", q:"up", e:"down"
     };
     const direction = directions[key];
     if (direction && (key==="q" || key==="e" ? liftReady : baseReady)) hold(direction);
-  }, [hold, release, liftReady, baseReady]);
+  }, [hold, releaseManual, liftReady, baseReady]);
   useDriveKeyboard(panel, manual, keyboardDrive);
   const press = (direction: string) => ({
     onPointerDown: (e: React.PointerEvent<HTMLButtonElement>) => { e.preventDefault(); e.currentTarget.focus({preventScroll:true}); e.currentTarget.setPointerCapture(e.pointerId); drive.hold(direction); },
-    onPointerUp: drive.release, onPointerCancel: drive.release, onLostPointerCapture: drive.release, onBlur: drive.release,
+    onPointerUp: drive.release, onPointerCancel: drive.release, onLostPointerCapture: drive.release, onBlur: drive.releaseManual,
     onKeyDown: (e: React.KeyboardEvent<HTMLButtonElement>) => { if (!e.repeat && [" ", "Enter"].includes(e.key)) { e.preventDefault(); drive.hold(direction); } },
     onKeyUp: (e: React.KeyboardEvent<HTMLButtonElement>) => { if ([" ", "Enter"].includes(e.key)) { e.preventDefault(); drive.release(); } },
   });
@@ -234,7 +234,7 @@ function ConnectedRobotDetails({ w, onPackages }: { w: Workspace; onPackages: ()
     <aside ref={panel} tabIndex={-1} id="robot-panel" data-link-gap={quietGap} className="robot-panel station-panel" data-connected={!!w.selected}
       role="dialog" aria-label={info.name} onBlur={event=>{
         if (!event.currentTarget.contains(event.relatedTarget as Node | null) && manual) {
-          release();
+          releaseManual();
         }
       }}>
       <header className="robot-panel-header panel-heading"><BackButton data-robot-close label="Close robotics" onClick={()=>w.setRightOpen(false)}/><Identity info={info}/></header>
@@ -284,14 +284,14 @@ function ConnectedRobotDetails({ w, onPackages }: { w: Workspace; onPackages: ()
           </div>}
           </>}
           {showPad && <section className="robot-manual-controls" data-armed={armed}>
-            <DriveToolbar startMove={(direction,speed,deadline)=>
+            <DriveToolbar startMove={(direction,speed,deadline,background)=>
               manual && (["up","down"].includes(direction)?liftReady:baseReady)
-                ? drive.startMove(direction,speed,deadline):undefined} agent={w.studio.speedControl} level={level} select={setLevel} ready={available}
+                ? drive.startMove(direction,speed,deadline,background):undefined} agent={w.studio.speedControl} level={level} select={setLevel} ready={available}
               locked={!armed || (!ready && !quietGap)} toggle={()=>{release();setArmed(v=>!v)}}/>
             <div className="robot-drive-layout"><div className="robot-direction-pad">{[["turn_left","Rotate left",RotateCcw],["forward","Forward",ArrowUp],["turn_right","Rotate right",RotateCw],["left","Left",ArrowLeft],["backward","Backward",ArrowDown],["right","Right",ArrowRight]].map(([direction,name,Icon])=>{const DirectionIcon=Icon as typeof ArrowUp;return <button key={direction as string} aria-label={`Move ${String(name).toLowerCase()}`} disabled={!manual || !baseReady} {...press(direction as string)}><DirectionIcon size={20}/><span>{name as string}</span></button>;})}</div><div className="robot-lift-pad"><button disabled={!manual || !liftReady} aria-label="Lift up" {...press("up")}><ArrowUp size={18}/>Lift</button><button disabled={!manual || !liftReady} aria-label="Lift down" {...press("down")}><ArrowDown size={18}/>Lower</button></div></div>
             <div className="drive-hint" role="status">{hint}
             </div>
-            <ArmPanel key={w.selected} streaming={connection?.jointStreaming===true} absolute={connection?.jointTargets===true} readFeedback={readFeedback} fault={connection?.linkEpoch} desktop agent={w.studio.armAgent} expand={w.studio.expand} control={w.studio.armControl} plan={w.studio.armPlan}
+            <ArmPanel key={w.selected} streaming={connection?.jointStreaming===true} absolute={connection?.jointTargets===true} readFeedback={readFeedback} fault={connection?.linkEpoch} desktop hostFault={connection?.hostControl?.actions_enabled===false?connection.hostControl.error||"Start accepting actions":undefined} voiceArm={w.studio.voiceArm} driveBusy={drive.active} agent={w.studio.armAgent} expand={w.studio.expand} control={w.studio.armControl} plan={w.studio.armPlan}
               pose={capabilities?.calibration_pose} sequence={connection?.observationsReceived}
               enabled={manual} positions={connection?.observation?.state} busy={busy}
               available={side=>!busy(side) && capabilities?.arms?.[side]?.ready===true && capabilities.joint_units==="normalized"}
@@ -303,7 +303,7 @@ function ConnectedRobotDetails({ w, onPackages }: { w: Workspace; onPackages: ()
                 } catch(error) {
                   if(signal?.aborted) return false;
                   runtime.setError(error instanceof Error ? error.message : String(error));
-                  return false;
+                  throw error;
                 }
               }}/>
           </section>}
@@ -321,7 +321,9 @@ function ConnectedRobotDetails({ w, onPackages }: { w: Workspace; onPackages: ()
         {section==="images" && w.selected && <HarnessPanel key={`harness-${w.selected}`} robotId={w.selected} cameras={cameras} />}
 
       </div>
-      <StartActions quietGap={quietGap} stopStatus={w.activity.stopStatus} logs={<RobotLogs activity={w.activity} onOpen={drive.release}/>} key={String(w.selected)+info.ip} robot={w.selected || ""} ip={info.ip}
+      <StartActions quietGap={quietGap} stopStatus={w.activity.stopStatus} logs={<RobotLogs activity={w.activity} onOpen={drive.release}
+        fault={fresh&&w.selected&&info.ip&&control?.actions_enabled===false&&control.error?.startsWith("Robot rejected command")?
+          {robot:w.selected,ip:info.ip}:undefined}/>} key={String(w.selected)+info.ip} robot={w.selected || ""} ip={info.ip}
         fresh={runtime.fresh && runtime.snapshot?.robotId===w.selected} commandsReady={connection?.commandReady!==false} enabled={connection?.hostControl?.actions_enabled}
         owner={connection?.hostControl?.owner} busy={!!runtime.snapshot?.activeOperation || !!runtime.pending}
         settings={()=>{setArmed(false);setSection("settings")}}

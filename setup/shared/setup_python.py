@@ -17,7 +17,7 @@ from typing import Callable, Optional
 
 from setup_helper import get_real_user_home, should_run_as_user, wrap_command
 
-SOURCCEY_ROBOT_REVISION = "52ab25cd5c3e2cd56d82a116382819edb730079a"
+SOURCCEY_ROBOT_REVISION = "5495e79b22a6a70d5ff827bd5b62e8de2286a84b"
 
 #################################################################
 # Helper Functions
@@ -531,6 +531,16 @@ class PythonSetupManager:
                 self.print_error("Sourccey profile dependencies do not match the release lockfile; update the lockfile before running post-install setup.")
                 return False
 
+            result = self._run_command_as_real_user(
+                [str(python_path), "-c",
+                 "from lerobot_robot_sourccey.robots.protobuf.sourccey_protobuf import PROTOCOL_VERSION; "
+                 "raise SystemExit(0 if PROTOCOL_VERSION == 2 else 1)"],
+                lerobot_path, env_overrides,
+            )
+            if result.returncode != 0:
+                self.print_error("Install the Sourccey protocol 2 runtime for positive-up shoulder coordinates.")
+                return False
+
             if not desktop:
                 # Refuse old packages before any privileged post-install work.
                 # This also catches an out-of-date local editable checkout.
@@ -548,7 +558,7 @@ class PythonSetupManager:
                     lerobot_path, env_overrides,
                 )
                 if result.returncode != 0:
-                    self.print_error("Installed Sourccey lacks current audio/motion/telemetry support (0.2.6 or newer). Update the local checkout or SOURCCEY_ROBOT_REF.")
+                    self.print_error("Installed Sourccey lacks current audio/motion/telemetry support (protocol 2). Update the local checkout or SOURCCEY_ROBOT_REF.")
                     return False
 
             setup_executable = lerobot_path / ".venv" / (

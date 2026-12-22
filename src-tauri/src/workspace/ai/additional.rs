@@ -59,7 +59,7 @@ pub(super) async fn chat(provider: &str, history: &[Value], enabled: bool) -> Ap
             "stream-json",
         ]);
     }
-    let input=json!({"instruction":if enabled {super::SYSTEM} else {"Answer the final message. You have no robot access. Never claim to have observed or controlled a robot."},"messages":history}).to_string();
+    let input=json!({"instruction":if enabled {super::SYSTEM} else {super::NO_TOOL_CALLS},"messages":history}).to_string();
     let input = if provider == "antigravity" {
         json!({"event":"user","message":{"content":input}}).to_string() + "\n"
     } else {

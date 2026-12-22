@@ -1,0 +1,144 @@
+/* Keep the device lists scrollable while the main actions stay in reach. */
+.workspace .chat-sidebar .simple-navigation {
+  container-type:inline-size;
+  gap:12px;
+  padding:14px 10px 10px;
+}
+.workspace .simple-navigation nav {
+  overflow-y:auto;
+  overflow-x:hidden;
+  scrollbar-width:thin;
+  scrollbar-color:#344151 transparent;
+  gap:0;
+}
+.simple-navigation .side-new-chat {
+  display:flex;
+  gap:10px;
+  align-items:center;
+  flex:none;
+  width:100%;
+  padding:11px 13px;
+  border:1px solid #ffffff14;
+  border-radius:10px;
+  color:#eaf0f8;
+  background:#ffffff07;
+  font-size:13px;
+  font-weight:500;
+}
+.simple-navigation .side-new-chat svg {color:#ffb578}
+.simple-navigation .side-new-chat:hover {background:#ffffff0e}
+.simple-navigation .side-section {min-width:0;padding:6px 0}
+.simple-navigation .side-section+.side-section {border-top:1px solid #ffffff0e}
+.simple-navigation .side-section svg {flex:none;stroke-width:1.75}
+.workspace .simple-navigation .side-section button {
+  min-height:34px;
+  min-width:0;
+  padding:7px 10px;
+  gap:9px;
+  font-size:13px;
+  border-radius:8px;
+  line-height:1.35;
+  color:#afbed1;
+  transition:background-color .14s,color .14s;
+}
+.workspace .simple-navigation .side-section button:hover {color:#f0f5fb;background:#ffffff09}
+.workspace .simple-navigation .side-section .side-heading {
+  min-height:39px;
+  color:#e4edf7;
+  font-weight:550;
+  gap:9px;
+}
+.side-heading>span {flex:1}
+.side-heading>svg:first-child {color:#a5b8d0}
+.side-chevron {color:#899ab0;transition:transform .16s ease}
+[aria-expanded=false]>.side-chevron {transform:rotate(-90deg)}
+.side-content {padding:2px 0 3px}
+.side-content[hidden],.side-children[hidden] {display:none}
+.side-target {display:flex;align-items:center;border-radius:9px}
+.side-target[data-active=true] {background:#fb923c15}
+.workspace .side-section .side-target .connected-row {padding:9px 12px;gap:12px}
+.workspace .side-section .side-target[data-active=true] .connected-row {color:#ffc08a;font-weight:500}
+.workspace .side-section .side-target .side-toggle {
+  width:32px;
+  flex:none;
+  min-height:32px;
+  justify-content:center;
+  padding:0;
+  margin-right:2px;
+}
+.workspace .side-section .connected-row i,.side-children li i {
+  display:block;
+  flex:none;
+  width:7px;
+  height:7px;
+  margin:0;
+  border-radius:50%;
+  background:#66c9a3;
+  box-shadow:0 0 0 3px #66c9a310;
+}
+.side-children li i[data-connected=false] {background:transparent;border:1px solid #8795a7;box-shadow:none}
+.side-target span,.side-recent span,.side-children li span {
+  flex:1;
+  overflow:hidden;
+  text-overflow:ellipsis;
+  white-space:nowrap;
+}
+.side-target .connected-row small {
+  display:block;
+  overflow:hidden;
+  text-overflow:ellipsis;
+  color:#94a7bd;
+  font-weight:400;
+  font-size:11px;
+  font-variant-numeric:tabular-nums;
+  margin-top:2px;
+}
+.side-section .side-children {
+  margin:4px 0 4px 15px;
+  padding:0 0 0 6px;
+  border-left:1px solid #ffffff17;
+}
+.workspace .side-section .side-children button,.side-section .side-children li {
+  display:flex;
+  align-items:center;
+  gap:9px;
+  font-size:12px;
+  min-height:31px;
+  color:#a8bad0;
+  padding:6px 10px;
+}
+.workspace .simple-navigation .side-section .side-add {color:#9eb1c9;font-size:12.5px}
+.side-add svg,.side-recent svg,.side-fleet svg:not(.side-chevron) {color:#8ba0bb}
+.workspace .simple-navigation .simple-navigation-bottom {padding-top:8px;gap:1px}
+.workspace .simple-navigation .simple-navigation-bottom>button {
+  padding:8px 10px;
+  min-height:37px;
+  font-size:13px;
+  gap:10px;
+  color:#adbed2;
+}
+.workspace .simple-navigation .simple-navigation-bottom>button:hover {color:#fff}
+.workspace .simple-navigation .simple-navigation-bottom>button svg {width:16px;height:16px}
+.simple-navigation button:focus-visible {outline:2px solid #feb77a;outline-offset:-2px}
+@container (max-width:190px) {
+  .workspace .simple-navigation .side-section .side-heading {padding:7px 5px;gap:6px}
+  .side-section .side-children li {padding-inline:6px}
+  .side-section .side-children li span {white-space:normal;overflow-wrap:anywhere}
+  .workspace .simple-navigation .side-section button {padding-inline:6px;gap:7px}
+  .workspace .side-section .side-target .connected-row {padding-inline:8px;gap:9px}
+  .side-section .side-children {margin-left:11px;padding-left:3px}
+}
+@media (pointer:coarse) {
+  .workspace .simple-navigation .side-section button,
+  .workspace .simple-navigation .side-section .side-heading,
+  .workspace .simple-navigation .simple-navigation-bottom>button {min-height:42px}
+  .workspace .side-section .side-target .side-toggle {width:42px}
+}
+@media (max-height:576px) {
+  .workspace .chat-sidebar .simple-navigation {gap:6px;padding-block:7px}
+  .workspace .simple-navigation .simple-navigation-bottom {padding-top:4px}
+  .workspace .simple-navigation .simple-navigation-bottom>button {min-height:30px;padding-block:5px}
+}
+@media (prefers-reduced-motion:reduce) {
+  .side-chevron,.workspace .simple-navigation .side-section button {transition:none}
+}

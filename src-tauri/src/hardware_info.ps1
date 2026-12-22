@@ -11,4 +11,4 @@ if (Test-Path -LiteralPath $tool) {
     }
   })
 }
-@{cpu=$cpu.Name; ram=[math]::Round($os.TotalVisibleMemorySize/1MB,1); free=[math]::Round($os.FreePhysicalMemory/1MB,1); gpus=$gpu; memory=$memory} | ConvertTo-Json -Compress -Depth 4
+@{cpu=$cpu.Name; cpuLoad=$cpu.LoadPercentage; ram=[math]::Round($os.TotalVisibleMemorySize/1MB,1); free=[math]::Round($os.FreePhysicalMemory/1MB,1); gpus=$gpu; memory=$memory} | ConvertTo-Json -Compress -Depth 4

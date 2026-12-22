@@ -2,6 +2,8 @@
 import {useEffect, useImperativeHandle, useLayoutEffect, useRef, useState} from "react";
 import {ArrowRight, ChevronDown, Minus, Plus, Square} from "lucide-react";
 import {completePose,returnToPose} from "./calibration-pose";
+import {motionWait} from "../lib/voice-motion";
+import {armFailure,describeArm,type ArmRunner} from "../lib/voice-arms";
 import type {ArmHandler} from "./studio-commands";
 import {JointStep, useJointFeedback} from "./manual-instruments";
 
@@ -22,6 +24,7 @@ export function validPlan(plan:ArmPlan) {
 }
 export type ArmControl = React.MutableRefObject<((execute:boolean)=>string)|null>;
 type Props = {
+  hostFault?:string;voiceArm?:React.Ref<ArmRunner>;driveBusy?:()=>boolean;
   control:ArmControl; agent?:React.Ref<ArmHandler>; expand?:object;
   readFeedback?:(signal:AbortSignal)=>Promise<void>;
   enabled:boolean; positions?:Record<string,number>; available:(side:Side)=>boolean;
@@ -30,7 +33,7 @@ type Props = {
   busy:(side:Side)=>boolean; send:(side:Side,joint:string,target:number,jogDirection?:number,signal?:AbortSignal)=>Promise<boolean>;
   plan?:ArmPlan; fault?:number|string; desktop?:boolean;
 };
-type Motion = {reset?:boolean;side:Side;joint:string;target?:number;direction:number;step:number};
+type Motion = {reset?:boolean;source?:"chat"|"voice";background?:boolean;side:Side;joint:string;target?:number;direction:number;step:number};
 // Draft controls only edit text. No timer in this component has a motor callback.
 function TargetStep({name,disabled,adjust,sign}:{
   name:string; disabled:boolean; adjust:()=>void; sign:number
@@ -103,7 +106,8 @@ export function ArmPanel(props:Props) {
   const feedbackId=()=>current.current.sequence ?? current.current.positions;
   function cancel() {
     clearTimeout(press.current); press.current=undefined;
-    if (motion.current?.reset) message(old=>old.startsWith("Resetting ")?"Reset stopped":old);
+    if (motion.current?.source) message(old=>/^(Voice|Chat) ·/.test(old)?"Arm movement stopped":old);
+    else if (motion.current?.reset) message(old=>old.startsWith("Resetting ")?"Reset stopped":old);
     if (motion.current) markStep(performance.now());
     motion.current=undefined;
     if (sending.current) sending.current.abort();
@@ -112,19 +116,20 @@ export function ArmPanel(props:Props) {
   }
   useEffect(()=>{
     const halt=()=>{suppress.current=true;cancel();};
+    const blur=()=>{if(!motion.current?.background)halt();};
     const key=(e:KeyboardEvent)=>{
       if (e.key!=="Escape" || (!motion.current && !press.current)) return;
       // First Escape cancels the active command and keeps feedback in view.
       e.preventDefault(); e.stopPropagation(); halt(); message("Input cancelled");
     };
-    window.addEventListener("blur",halt);
+    window.addEventListener("blur",blur);
     window.addEventListener("keydown",key,true);
-    document.addEventListener("visibilitychange",halt);
+    document.addEventListener("visibilitychange",blur);
     return ()=>{
       clearTimeout(press.current); motion.current=undefined; if (sending.current) sending.current.abort();
-      window.removeEventListener("blur",halt);
+      window.removeEventListener("blur",blur);
       window.removeEventListener("keydown",key,true);
-      document.removeEventListener("visibilitychange",halt);
+      document.removeEventListener("visibilitychange",blur);
     };
   },[]);
   useEffect(()=>{
@@ -149,9 +154,16 @@ export function ArmPanel(props:Props) {
         if (motion.current===running && !controller.signal.aborted) cancel();
         return;
       }
-      if (!controller.signal.aborted) timer=setTimeout(read,running?.reset?45:running?65:110);
+      if(controller.signal.aborted)return;
+      if(running?.background){
+        try{await motionWait(45);}
+        catch{if(!controller.signal.aborted && motion.current===running)cancel();return;}
+        void read();
+      }else timer=setTimeout(read,running?.reset?45:running?65:110);
     };
-    let timer=setTimeout(read,running?.reset?0:80);
+    let timer:ReturnType<typeof setTimeout>|undefined;
+    if(running?.background)void read();
+    else timer=setTimeout(read,running?.reset?0:80);
     return ()=>{clearTimeout(timer);controller.abort();};
   },[enabled,running,lastStep,props.readFeedback]);
   useEffect(()=>{
@@ -178,23 +190,39 @@ export function ArmPanel(props:Props) {
     }
   },[plan]);
   async function send(side:Side,joint:string,target:number,jogDirection?:number) {
+    const controlled=!!motion.current?.source;
     const delta=target-(at(side,joint)??NaN);
-    if (sending.current || !current.current.enabled || !current.current.available(side) ||
+    if(controlled){
+      if(sending.current)throw Error("An arm command is already pending.");
+      if(!current.current.enabled || !current.current.available(side))throw Error("The "+side+" arm is no longer ready.");
+      if((document.hidden&&!motion.current?.background) || !details.current?.open)throw Error("Keep arm controls open during the move.");
+      if(!Number.isFinite(delta))throw Error("Missing joint position.");
+      // A new encoder reading can arrive between planning and sending.
+      // Do not send a zero step. The caller still checks settled feedback.
+      if(!delta)return true;
+    }else if (sending.current || !current.current.enabled || !current.current.available(side) ||
         document.hidden || !details.current?.open || !Number.isFinite(delta) || !delta) return false;
     const request=new AbortController();
     sending.current=request;
     last.current=performance.now();
-    const timeout=setTimeout(()=>request.abort(),current.current.desktop?265:220);
+    let expired=false;
+    const expire=()=>{if(sending.current===request){expired=true;request.abort();}};
+    const timeout=motion.current?.background?undefined:setTimeout(expire,current.current.desktop?265:220);
+    if(motion.current?.background)void motionWait(265).then(expire,expire);
     feedback.watch(side,joint,delta);
     try {
       const accepted=await Promise.race([
         current.current.send(side,joint,target,jogDirection,request.signal),
         new Promise<false>(resolve=>request.signal.addEventListener("abort",()=>resolve(false),{once:true}))
       ]);
+      if(controlled && !accepted)throw Error(expired?"Joint command timed out":"Input interrupted");
       if (accepted && !motion.current && current.current.enabled) markStep(performance.now());
       return accepted;
     }
-    catch (e) {message(e instanceof Error?e.message:"Step failed");return false;}
+    catch (e) {
+      if(controlled)throw Error(armFailure(e instanceof Error?e.message:""));
+      message(e instanceof Error?e.message:"Step failed");return false;
+    }
     finally {
       clearTimeout(timeout);
       if(sending.current===request) sending.current=undefined;
@@ -386,6 +414,48 @@ export function ArmPanel(props:Props) {
       void move({side,joint,step:2,target,direction:Math.sign(target-value)});
       return "Requested "+side+" "+label(joint)+" to "+target+". Check the reported position.";
   });
+  // Only locally parsed chat and microphone requests share this runner, outside
+  // the generic agent command interface or to provider tool proposals.
+  useImperativeHandle<ArmRunner,ArmRunner>(props.voiceArm,()=>async(request,signal,background,source)=>{
+    const sidesNeeded=sides.filter(s=>request.side==="both"||s===request.side);
+    if(signal.aborted || (!background && (document.hidden || !document.hasFocus())) || !canReset || !props.absolute ||
+       !completePose(props.pose) || !completePose(positions) || !Number.isFinite(props.sequence) ||
+       !sidesNeeded.every(available))throw Error("Check live controls and calibrated arm positions.");
+    if(motion.current||press.current||heldButton.current||sending.current||props.driveBusy?.())
+      throw Error("Finish the current movement first.");
+    expandArms();
+    const rate=request.kind==="lift"?5:8;
+    const job:Motion={side:sidesNeeded[0]!,joint:"",step:rate,direction:0,reset:true,source,background};
+    const epoch=props.fault;
+    const pose={...props.pose};
+    const stop=()=>{if(motion.current===job)cancel();};
+    const active=()=>motion.current===job && !signal.aborted && current.current.fault===epoch &&
+      current.current.enabled && current.current.streaming && current.current.absolute &&
+      (background || (document.hasFocus() && !document.hidden)) && details.current?.open && !current.current.driveBusy?.() &&
+      !document.querySelector('dialog[open],[aria-modal="true"],.tools-menu') && sidesNeeded.every(current.current.available);
+    preview.current=null;motion.current=job;setRunning(job);message(describeArm(request));
+    signal.addEventListener("abort",stop,{once:true});
+    try{
+      const readings=await returnToPose(pose,rate,()=>active()?current.current:undefined,
+        async(side,joint,target,direction)=>{
+          if(!active())throw Error("Arm controls changed during movement.");
+          return send(side,joint,target,direction);
+        },
+        label=>message((source==="chat"?"Chat":"Voice")+" · "+label+" · "+rate+" units/s · Esc in Studio to stop"),request,background?motionWait:undefined);
+      if(!active())throw Error("Arm movement stopped.");
+      message("Arm target reached");
+      return readings;
+    }catch(e){
+      const fault=current.current.hostFault;
+      const reason=fault?armFailure(fault):signal.aborted?"Arm movement interrupted.":
+        e instanceof Error?e.message.replace(/^Reset stopped/,"Arm movement stopped"):"Arm movement stopped.";
+      if(motion.current===job)message(reason);
+      throw Error(reason);
+    }finally{
+      signal.removeEventListener("abort",stop);
+      stop();
+    }
+  });
   async function resetArms(rate=step){
     if(motion.current?.reset){cancel();return;}
     if(!canReset || !props.pose || motion.current || press.current || heldButton.current || sending.current) return;
@@ -475,16 +545,16 @@ export function ArmPanel(props:Props) {
     <summary>Arm joints<ChevronDown size={14}/></summary>
     <div className="arm-presets">
       <JointStep value={size} change={s=>{cancel();setSize(s)}}/>
-      <button type="button" className="arm-reset"
+      <button key={running?.source?"voice-stop":"reset"} type="button" className="arm-reset"
         disabled={!running?.reset && (!canReset || !!running)}
-        aria-label={running?.reset?"Stop reset":"Reset arms to calibration pose"}
+        aria-label={running?.source?"Stop arm movement":running?.reset?"Stop reset":"Reset arms to calibration pose"}
         aria-pressed={!!running?.reset}
-        title={running?.reset?"Stop reset (Esc)":!enabled?"Start the robot and enable controls":
+        title={running?.source?"Stop arm movement (Esc)":running?.reset?"Stop reset (Esc)":!enabled?"Start the robot and enable controls":
           !canReset?"Both arms need live calibration data":
           "Clear the arms and empty both grippers. Return in pairs at the selected step speed."}
         onKeyDown={e=>{if(e.repeat && (e.key==="Enter" || e.key===" "))e.preventDefault();}}
         onClick={()=>void resetArms()}>
-        {running?.reset?"Stop reset":"Reset"}
+        {running?.source?"Stop arm movement":running?.reset?"Stop reset":"Reset"}
       </button>
     </div>
     {note?<small className="joint-feedback" role="status">{note}</small>:feedback.note}

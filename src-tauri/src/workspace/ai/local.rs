@@ -103,7 +103,7 @@ fn reply(data: &Value) -> ApiResult {
 }
 pub(super) async fn chat(model: &Model, history: &[Value], enabled: bool, context:&Value) -> ApiResult {
     let mut messages = vec![
-        json!({"role":"system","content":if enabled {super::SYSTEM} else {"You are Vulcan Studio in text-only mode. You cannot see or control the robot. Never invent telemetry."}}),
+        json!({"role":"system","content":if enabled {super::SYSTEM} else {super::NO_TOOL_CALLS}}),
     ];
     messages.extend(
         history

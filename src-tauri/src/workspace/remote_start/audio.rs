@@ -274,8 +274,13 @@ const INTERRUPTED: &str =
     "Microphone interrupted. Check the robot's Audio settings before retrying.";
 const CANCELLED: &str = "Dictation cancelled.";
 fn signal(id: &str, action: &str) -> Result<Value, String> {
+    let locked = action == "check" && !crate::workspace::voice_session::unlocked();
     let mut lock = VOICE.lock().map_err(|_| CANCELLED)?;
     let state = lock.as_mut().filter(|v| v.id == id).ok_or(CANCELLED)?;
+    if locked {
+        state.cancelled = true;
+        return Err("Windows session locked.".into());
+    }
     if state.last.elapsed() > Duration::from_secs(2) {
         state.cancelled = true;
     }

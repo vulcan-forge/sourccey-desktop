@@ -56,9 +56,10 @@ def test_release_lock_is_synced_before_only_the_plugin_is_replaced(setup_case, d
     assert Path(calls[3][0][1]).name == "check_plugin_dependencies.py"
     assert calls[3][0][-1] == profile
     assert calls[-1][0][1:] == [profile]
+    assert "PROTOCOL_VERSION == 2" in calls[4][0][-1]
     if not desktop:
-        assert "DEFAULT_PLAYBACK_VOLUME == 100" in calls[4][0][-1]
-        assert "expires_at_unix_ms" in calls[4][0][-1]
+        assert "DEFAULT_PLAYBACK_VOLUME == 100" in calls[5][0][-1]
+        assert "expires_at_unix_ms" in calls[5][0][-1]
     assert all(cwd == root for _, cwd, _ in calls)
 
 

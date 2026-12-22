@@ -42,6 +42,7 @@ function layoutPrompt(text:string) {
 export function useStudioTabs(robot:string|null, view:string, change:(view:string)=>void, show:(v:boolean)=>void) {
   const current = useRef(robot);
   const armAgent=useRef<ArmHandler|null>(null);
+  const voiceArm=useRef<import("../lib/voice-arms").ArmRunner|null>(null);
   const [follow,setFollow]=useState<{mode:FollowMode;robot:string;id:string}>();
   const followStatus=useRef<{at:number;mode:string;people:number;selected:boolean;held:boolean;guide:string}|null>(null);
   const speedControl=useRef<SpeedControl|null>(null);
@@ -98,7 +99,7 @@ export function useStudioTabs(robot:string|null, view:string, change:(view:strin
     if(panel!=="chat") change(panel);
     show(panel!=="chat");
   }
-  return {owned,active,install,consume,remove,change,armControl,armAgent,speedControl,openPanel,
+  return {owned,active,install,consume,remove,change,armControl,armAgent,voiceArm,speedControl,openPanel,
     follow:robot && follow?.robot===robot?follow:undefined,followStatus,
     openFollow(mode:FollowMode){
       if(robot && robot===current.current){

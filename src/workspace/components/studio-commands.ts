@@ -10,7 +10,7 @@ export type StudioRequest = Partial<ArmPlan> & {
 export type StudioReply = {error:string} | {status:string; [key:string]:unknown};
 export type ArmHandler = (request:StudioRequest)=>StudioReply;
 export type SpeedControl = {
-  startMove:(direction:string,speed:number,deadline:number)=>{active:()=>boolean;release:()=>void}|undefined;
+  startMove:(direction:string,speed:number,deadline:number,background?:boolean)=>{active:()=>boolean;release:()=>void;pulse:()=>void}|undefined;
   enabled:boolean; level:number; select:(level:number)=>void};
 const speeds=["slow","medium","fast"];
 

@@ -4,7 +4,7 @@ import { robotTool } from "../lib/robot-runtime";
 /** Pointer/keyboard renewals share one fenced controller; release never disarms the host. */
 export function useManualDrive(robotId: string | null, enabled: boolean, speed: number, onError: (error: string) => void, epoch?: string) {
   const current = useRef({ robotId, enabled, speed, onError }); current.current = { robotId, enabled, speed, onError };
-  const control = useRef({ id: "", sequence: 0, direction: "", epoch: undefined as string | undefined, robotId: "", inFlight: false, lastSend: 0, trip: null as {speed:number;deadline:number}|null });
+  const control = useRef({ id: "", sequence: 0, direction: "", epoch: undefined as string | undefined, robotId: "", inFlight: false, lastSend: 0, trip: null as {speed:number;deadline:number;background:boolean}|null });
   const release = useCallback(() => {
     const c = control.current;
     if (!c.direction) return;
@@ -15,6 +15,9 @@ export function useManualDrive(robotId: string | null, enabled: boolean, speed: 
     c.inFlight = false;
     void robotTool(c.robotId, "release_robot", { controller_id: c.id, sequence: ++c.sequence }).catch(() => {});
   }, []);
+  const releaseManual=useCallback(()=>{
+    if(!control.current.trip?.background)release();
+  },[release]);
   const renew = useCallback(() => {
     const c = control.current, state = current.current;
     if (!state.enabled || !c.direction || state.robotId !== c.robotId) return;
@@ -46,20 +49,23 @@ export function useManualDrive(robotId: string | null, enabled: boolean, speed: 
     c.robotId = state.robotId; c.direction = direction; renew();
   }, [release, renew, epoch]);
   useEffect(() => {
-    const timer = setInterval(renew, 140);
-    const hidden = () => { if (document.hidden) release(); };
-    window.addEventListener("blur", release); document.addEventListener("visibilitychange", hidden);
-    return () => { clearInterval(timer); release(); window.removeEventListener("blur", release); document.removeEventListener("visibilitychange", hidden); };
-  }, [release, renew]);
+    // Background trips renew on the native clock after checking Windows
+    // is unlocked. Do not also let a throttled interval renew those trips.
+    const timer = setInterval(()=>{if(!control.current.trip?.background)renew();}, 140);
+    const hidden = () => { if (document.hidden) releaseManual(); };
+    window.addEventListener("blur", releaseManual); document.addEventListener("visibilitychange", hidden);
+    return () => { clearInterval(timer); release(); window.removeEventListener("blur", releaseManual); document.removeEventListener("visibilitychange", hidden); };
+  }, [release, releaseManual, renew]);
   useEffect(() => { if (!enabled) release(); }, [enabled, release]);
   useEffect(() => () => release(), [robotId, epoch, release]);
-  function startMove(direction:string,speed:number,deadline:number){
+  function startMove(direction:string,speed:number,deadline:number,background=false){
     const c=control.current;
     if(c.direction || !current.current.enabled || !current.current.robotId)return;
-    const trip={speed,deadline};
+    const trip={speed,deadline,background};
     c.trip=trip;
     hold(direction);
-    return {active:()=>c.trip===trip,release:()=>{if(c.trip===trip)release();}};
+    return {active:()=>c.trip===trip,release:()=>{if(c.trip===trip)release();},
+      pulse:()=>{if(c.trip===trip && background && performance.now()-c.lastSend>=120)renew();}};
   }
-  return { hold, release, startMove };
+  return { hold, release, releaseManual, startMove, active:()=>!!control.current.direction };
 }

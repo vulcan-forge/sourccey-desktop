@@ -87,5 +87,8 @@ jobs:
         with:
           name: validation-frontend
           path: .
+      - name: Verify the shared export or rebuild from this Windows checkout
+        if: runner.os == 'Windows'
+        run: bun run build:frontend
       - run: bun run build:ci
       - run: bun run test:rust --locked

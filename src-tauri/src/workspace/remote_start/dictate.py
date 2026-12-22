@@ -53,6 +53,10 @@ def capture(request, send, read, report, clock=time.monotonic):
     pcm = bytearray()
     talking = False
     loud = quiet = 0
+    history = []
+    stop_db = -45
+    pause_frames = 14
+    finished = False
     limit = 300 if conversation else 22
     try:
         while len(pcm) < 32000 * 20 and clock() - start < limit:
@@ -60,6 +64,7 @@ def capture(request, send, read, report, clock=time.monotonic):
             if action == "cancel" or clock() - last > 2:
                 return b""
             if action == "finish":
+                finished = True
                 break
             if action == "heartbeat":
                 last = clock()
@@ -83,17 +88,26 @@ def capture(request, send, read, report, clock=time.monotonic):
             report(db)
             pcm.extend(data)
             if conversation:
-                loud = loud + 1 if db >= -42 else 0
-                talking = talking or loud >= 3
-                quiet = quiet + 1 if db < -45 else 0
-                if talking and quiet >= 9:
+                # Estimate the quiet end of the preceding room levels. Freeze
+                # the floor while speaking, so a long phrase cannot raise it.
+                if not talking:
+                    history = (history + [db])[-20:]
+                    floor = sorted(history)[len(history) // 5]
+                    # Allow someone who starts speaking as soon as the mic opens.
+                    trigger = -30 if len(history) <= 4 else max(-48, floor + 6)
+                    loud = loud + 1 if db >= trigger else 0
+                    if loud >= 2:
+                        talking = True
+                        stop_db = min(-32, max(-51, floor + 4))
+                quiet = quiet + 1 if talking and db <= stop_db else 0
+                if talking and quiet >= pause_frames:
                     break
-                if not talking and len(pcm) > 32000:
+                if not talking and len(pcm) > 48000:
                     del pcm[:3200]
     finally:
         send(event(operation="stop_listening", stream_id=stream), 3)
 
-    if conversation and (not talking or quiet < 9):
+    if conversation and not finished and (not talking or quiet < pause_frames):
         return b""
     if len(pcm) < 9600:
         return b""

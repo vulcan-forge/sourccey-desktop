@@ -8,6 +8,7 @@ pub mod execution;
 mod registry;
 mod robot_io;
 mod remote_start;
+mod voice_session;
 #[cfg(debug_assertions)]
 mod show_controls;
 
@@ -281,6 +282,21 @@ pub fn workspace_info(state: tauri::State<'_, DesktopWorkspace>) -> Value {
 /// Native composer only. No web relay, MCP or generic robot tool can open the mic.
 #[tauri::command]
 pub async fn voice_input(app:tauri::AppHandle, state:tauri::State<'_,DesktopWorkspace>,action:String,body:Value)->Result<Value,String>{
+    // WebView timers can be clamped when minimized. Only an active
+    // conversation requests these bounded waits, one at a time.
+    if action == "motion_wait" {
+        let ms = body["ms"].as_u64().unwrap_or(120).clamp(12, 1500);
+        tokio::time::sleep(Duration::from_millis(ms)).await;
+        return Ok(json!(voice_session::unlocked()));
+    }
+    if action == "wait" {
+        let ms = body["ms"].as_u64().unwrap_or(120).clamp(80, 1500);
+        tokio::time::sleep(Duration::from_millis(ms)).await;
+        return Ok(Value::Null);
+    }
+    if action == "session" {
+        return Ok(json!({"unlocked":voice_session::unlocked()}));
+    }
     workspace_voice(&state.robot_token, app, &action, body).await
 }
 

@@ -370,6 +370,9 @@ async fn tools_for_access(a:&Access)->Value {
         }
         list.extend(device_tools(a));
         if native {list.extend(proposal_tools());}
+        if a.studio.as_deref().is_some_and(|ctx| ctx["voiceImageOnly"] == true) {
+            list.retain(|item| item["name"] == "get_robot_camera");
+        }
         return definitions;
     }
     if !native_workspace(a) {
@@ -462,6 +465,11 @@ async fn metered_dispatch(a: &Access, name: &str, args: &Value, native_token: Op
 }
 async fn dispatch(a: &Access, name: &str, args: &Value, native_token: Option<&str>) -> Result<Value> {
     if let Some(budget) = &a.tool_budget {
+        // A spoken image question gets only the already-approved JPEG.
+        // Enforce this at dispatch even if a connector guesses a tool name.
+        if name != "get_robot_camera" && a.studio.as_deref().is_some_and(|ctx| ctx["voiceImageOnly"] == true) {
+            return Err(error(StatusCode::FORBIDDEN, "Only the approved snapshot is available."));
+        }
         let device_request=DEVICE_READS.contains(&name) || AUDIO_REQUESTS.contains(&name);
         if !(device_request || matches!(name,"get_studio_context"|"get_robot_camera") || AGENT_TOOLS.contains(&name) || (native_workspace(a) && (PROPOSALS.contains(&name) || SENSORS.contains(&name)))) {
             return Err(error(StatusCode::FORBIDDEN,"Unavailable in connected agent sessions."));
@@ -1119,6 +1127,22 @@ mod tests {
         assert!(run_tool(&a,"speak_text",&json!({"text":"   "})).await.is_err());
         let remote=studio_session(&root,None,&ctx).unwrap();
         assert!(run_tool(&access(&remote.token).unwrap(),"speak_text",&say).await.is_err());
+    }
+    #[tokio::test]
+    async fn voice_turn_can_only_read_the_approved_image() {
+        let root=new_workspace().await.unwrap().0["token"].as_str().unwrap().to_owned();
+        trust_native_owner(&root);
+        let ctx=json!({"voiceImageOnly":true,"state":{},"image":{"camera":"front","jpegBase64":"abcd"}});
+        let lease=studio_session(&root,Some("selected"),&ctx).unwrap();
+        let a=access(&lease.token).unwrap();
+        let catalog=tools_for_access(&a).await;
+        assert_eq!(catalog.as_array().unwrap().len(),1);
+        assert_eq!(catalog[0]["name"],"get_robot_camera");
+        assert_eq!(run_tool(&a,"get_robot_camera",&json!({"camera":"front"})).await.unwrap(),ctx["image"]);
+        assert!(run_tool(&a,"get_robot_camera",&json!({"camera":"wrist_left"})).await.is_err());
+        for name in ["get_studio_context","drive_robot","get_robot_logs","speak_text"] {
+            assert!(run_tool(&a,name,&json!({})).await.is_err());
+        }
     }
     #[tokio::test]
     async fn connected_agent_can_propose_but_cannot_actuate_or_administer() {

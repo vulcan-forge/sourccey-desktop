@@ -1,5 +1,6 @@
 "use client";
 import { useEffect, useId, useRef, useState } from "react";
+import {invoke} from "@tauri-apps/api/core";
 import { ScrollText } from "lucide-react";
 
 type Entry = { at: number; event: string };
@@ -73,7 +74,25 @@ export function useRobotActivity(id: string | null, fresh: boolean, control?: {
   };
 }
 
-export function RobotLogs({activity, onOpen}: {activity:ReturnType<typeof useRobotActivity>; onOpen:()=>void}) {
+type FaultLink={robot:string;ip:string};
+function CheckMotorLog({robot,ip}:FaultLink){
+  const [reading,setReading]=useState(false);
+  const [detail,setDetail]=useState("");
+  async function check(){
+    setReading(true);
+    try{
+      const {ok,data}=await invoke<{ok:boolean;data:{summary?:string;error?:string}}>("workspace_request",
+        {area:"robots",action:"ssh",body:{op:"motor_log",robot,ip}});
+      setDetail((ok?data.summary:data.error)||"No diagnostic available.");
+    }catch{setDetail("Motor diagnostics are unavailable.");}
+    finally{setReading(false);}
+  }
+  return <section className="studio-log-heading" style={{display:"grid",gap:6,paddingBlock:6}}>
+    <button type="button" disabled={reading} onClick={()=>void check()}>{reading?"Checking…":"Check motor log"}</button>
+    <p role="status">{detail||"Read recent host errors using saved SSH."}</p>
+  </section>;
+}
+export function RobotLogs({activity, onOpen,fault}: {activity:ReturnType<typeof useRobotActivity>; onOpen:()=>void;fault?:FaultLink}) {
   const [open,setOpen] = useState(false);
   const panel = useId();
   return <>
@@ -81,16 +100,17 @@ export function RobotLogs({activity, onOpen}: {activity:ReturnType<typeof useRob
       aria-controls={panel} onClick={() => { if (!open) onOpen(); setOpen(!open); }}>
       <ScrollText size={15}/>Logs
     </button>
-    {open && <ActivityList activity={activity} panel={panel}/>}
+    {open && <ActivityList activity={activity} panel={panel} fault={fault}/>}
   </>;
 }
-export function ActivityList({activity,panel}:{activity:ReturnType<typeof useRobotActivity>;panel?:string}) {
+export function ActivityList({activity,panel,fault}:{activity:ReturnType<typeof useRobotActivity>;panel?:string;fault?:FaultLink}) {
   return <div id={panel} className="studio-log-pane" role="region" aria-label="Recent robot activity" tabIndex={0}>
       <div className="studio-log-heading">
         <strong>{activity.source} · {activity.fresh ? "Recent activity" : "Waiting for live data"}</strong>
         {panel && <button type="button" aria-label="Clear logs" disabled={!activity.entries.length}
           onClick={activity.clear}>Clear</button>}
       </div>
+      {fault&&<CheckMotorLog key={fault.robot+fault.ip} {...fault}/>}
       {activity.entries.map(({at,event},i) => <div key={at+"-"+event+"-"+i}>
         <time dateTime={new Date(at).toISOString()}>{new Date(at).toLocaleTimeString()}</time>{labels[event]}
       </div>)}

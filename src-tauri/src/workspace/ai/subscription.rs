@@ -175,7 +175,7 @@ fn chat_command(
     c.current_dir(directory)
         .args(["--print","--output-format","stream-json","--verbose","--no-session-persistence","--setting-sources","","--settings",r#"{"disableAllHooks":true}"#,"--tools","","--strict-mcp-config","--mcp-config"])
         .arg(config.to_string()).args(["--max-turns","8","--system-prompt"])
-        .arg(if enabled {SYSTEM} else {"You are Vulcan, a concise assistant. Robot tools are disabled. Answer without tools or inventing telemetry."})
+        .arg(if enabled {SYSTEM} else {super::NO_TOOL_CALLS})
         .env("SOURCCEY_MCP_URL",endpoint).env("SOURCCEY_MCP_TOKEN",token);
     if enabled {
         c.args(["--allowedTools", "mcp__vulcan__*"]);

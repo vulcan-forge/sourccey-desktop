@@ -4,8 +4,8 @@ import {cameraSet,type Permissions} from "./agent-permissions";
 import {cameraKeys} from "./station-overview";
 import {workspaceFetch} from "../lib/transport";
 
-const views=["all",...cameraKeys];
-const label=(key:string)=>key==="all"?"All cameras":key.replaceAll("_"," ");
+const views=["all","front",...cameraKeys];
+export const cameraLabel=(key:string)=>key==="all"?"All cameras":key==="front"?"Front cameras":key.replaceAll("_"," ");
 export type Snapshot={camera:string;observedAt:number;missing:string[];jpegBase64:string};
 
 export function cameraIntent(prompt:string){
@@ -19,9 +19,20 @@ export function cameraIntent(prompt:string){
   });
   const visual=/\b(?:what (?:can |do |did |are )?you (?:see|seeing)|can you see|visible|look (?:at|around|through)|take (?:a |an )?(?:photo|picture|snapshot)|ahead|in front|surroundings|wearing|holding)\b/.test(text);
   const request=/\b(?:show|inspect|describe|check|compare|read|use|capture|send|look|see|view|what|where|who|how many|anything)\b/.test(text);
-  if(named.length===1 && (request || visual))return named[0];
+  if(named.length===1 && (request || visual))return named[0]!;
+  if((visual || request) && !/\b(?:all|wrist|wrists|five)\b/.test(text) &&
+    (/\bfront(?: facing)? (?:camera|cameras|view)\b/.test(text) || /\b(?:ahead|in front of you)\b/.test(text)))return "front";
   if(visual || (request && (named.length>1 || /\b(?:cameras?|pictures?|photos?|images?|snapshots?|scene)\b/.test(text))))return "all";
   return "";
+}
+
+// A session grant must never turn a command, a negation or a casual use of
+// "look" into background image sharing. Only explicit visual questions qualify.
+export function spokenCamera(text:string){
+  const request=text.toLowerCase().replace(/[’]/g,"'").replace(/[-_]/g," ");
+  if(/\b(?:don't|dont|not|never|no|without|stop|cancel|except|avoid|disable|enable|turn|move|drive|follow|lift|reset|rotate|forward|backward|start|open|close|delete|install|execute|send|share)\b/.test(request))return "";
+  if(!/\b(?:cameras?|photos?|images?|pictures?|snapshots?|what (?:can |do |are )?you (?:see|seeing)|can you see|in front of you|look around|surroundings)\b/.test(request))return "";
+  return cameraIntent(request);
 }
 
 async function frame(robot:string,camera:string,signal:AbortSignal){
@@ -37,8 +48,8 @@ async function frame(robot:string,camera:string,signal:AbortSignal){
   return {bitmap,at};
 }
 
-async function capture(robot:string,camera:string):Promise<Snapshot>{
-  const keys=camera==="all"?cameraKeys:[camera];
+export async function capture(robot:string,camera:string,keys=cameraSet(camera)):Promise<Snapshot>{
+  if(!keys.length || keys.some(key=>!cameraSet(camera).includes(key)))throw Error("Unknown camera.");
   const signal=AbortSignal.timeout(2500);
   const frames=await Promise.all(keys.map(key=>frame(robot,key,signal).catch(()=>null)));
   try{
@@ -46,12 +57,12 @@ async function capture(robot:string,camera:string):Promise<Snapshot>{
     const grid=keys.length>1;
     const width=grid?400:896, height=grid?300:672;
     canvas.width=grid?width*3:width;
-    canvas.height=grid?height*2:height;
+    canvas.height=height*Math.ceil(keys.length/3);
     const ctx=canvas.getContext("2d");
     if(!ctx)throw Error("Camera preview unavailable.");
     ctx.fillStyle="#10151c";
     ctx.fillRect(0,0,canvas.width,canvas.height);
-    const missing:string[]=[];
+    const missing=cameraSet(camera).filter(key=>!keys.includes(key));
     const times:number[]=[];
     frames.forEach((item,i)=>{
       const x=i%3*width,y=Math.floor(i/3)*height;
@@ -64,7 +75,7 @@ async function capture(robot:string,camera:string):Promise<Snapshot>{
       }else missing.push(keys[i]!);
       ctx.fillStyle="#fff";
       ctx.font="18px sans-serif";
-      ctx.fillText(label(keys[i]!)+(missing.includes(keys[i]!)?" · unavailable":""),x+12,y+height-9);
+      ctx.fillText(cameraLabel(keys[i]!)+(missing.includes(keys[i]!)?" · unavailable":""),x+12,y+height-9);
     });
     if(!times.length)throw Error("No fresh camera images. Check Live view and retry.");
     for(const quality of [.86,.72,.55,.4,.28]){
@@ -80,6 +91,7 @@ export function useAgentVision(robot:string,provider:string,agent:string,scope:s
   const [pick,setPick]=useState({scope:"",key:""});
   const [pending,setPending]=useState<Request|null>(null);
   const [busy,setBusy]=useState(false);
+  const [dismissed,dismiss]=useState("");
   const active=useRef(false);
   const captureScope=useRef({valid:true});
   useLayoutEffect(()=>{
@@ -92,8 +104,14 @@ export function useAgentVision(robot:string,provider:string,agent:string,scope:s
   if(pending && (pending.scope!==scope || pending.chat!==chat || pending.draft!==draft))setPending(null);
   const sharing=cameraKeys.some(key=>grants.has([key]));
   const selected=pick.scope===scope?pick.key:"";
-  const current=pending && scope && pending.scope===scope && pending.chat===chat && pending.draft===draft?pending:null;
   const supported=["codex","claude","claude-api","local"].includes(provider);
+  // Preview only. Neither the camera nor the provider is contacted by typing.
+  const preview=scope && supported && draft.trim() ? selected || cameraIntent(draft) : "";
+  const previewId=preview?JSON.stringify([scope,chat,preview,draft]):"";
+  if(dismissed && dismissed!==previewId)dismiss("");
+  const current=pending && scope && pending.scope===scope && pending.chat===chat && pending.draft===draft?pending:
+    preview && dismissed!==previewId && !grants.has(cameraSet(preview))?
+      {scope,chat,draft,text:draft.trim(),camera:preview}:null;
   const request=(text:string,camera:string,replyChat?:string)=>setPending({text,camera,scope,chat:replyChat??chat,draft:replyChat?"":draft});
   async function prepare(text:string,camera:string,confirm?:"once"|"session"){
     if(!scope || !views.includes(camera) || active.current)return;
@@ -118,7 +136,7 @@ export function useAgentVision(robot:string,provider:string,agent:string,scope:s
     <label>Next image<select aria-label="Next image" disabled={busy} value={selected}
       onChange={e=>{setPending(null);setPick({scope,key:e.target.value});}}>
       <option value="">Ask in chat</option>
-      {views.map(key=><option key={key} value={key}>{label(key)}</option>)}
+      {views.map(key=><option key={key} value={key}>{cameraLabel(key)}</option>)}
     </select></label>
     {sharing && <button type="button" onClick={()=>{grants.set(cameraKeys,false);setPending(null);}}>Stop sharing images</button>}
   </div>;
@@ -127,12 +145,12 @@ export function useAgentVision(robot:string,provider:string,agent:string,scope:s
     if(!current)return null;
     const allowed=grants.has(cameraSet(current.camera));
     return <section className="vision-review" aria-label="Camera permission">
-      <strong>Share {label(current.camera)} with {agent}?</strong>
-      <small>{robotLabel} · {allowed?"One new snapshot.":current.camera==="all"?"All five cameras for this chat.":"Only this camera for this chat."} Images stay out of saved history.</small>
-      <div><button type="button" onClick={()=>setPending(null)}>Cancel</button>
+      <strong>Share {cameraLabel(current.camera)} with {agent}?</strong>
+      <small>{robotLabel} · Approving sends this question and a snapshot. {allowed?"One new snapshot.":current.camera==="all"?"All five cameras for this chat.":current.camera==="front"?"Three front cameras for this chat.":"Only this camera for this chat."} Images stay out of saved history.</small>
+      <div><button type="button" onClick={()=>{dismiss(previewId);setPending(null);}}>Cancel</button>
         {!allowed && <button type="button" onClick={()=>send(current.text,current.camera,"session")}>Allow this session</button>}
         <button type="button" onClick={()=>send(current.text,current.camera,"once")}>{allowed?"Share & ask":"Allow once"}</button></div>
     </section>;
   }
-  return {prepare,request,selected,panel,picker,busy,supported};
+  return {prepare,request,selected,panel,picker,busy,supported,requested:!!pending};
 }

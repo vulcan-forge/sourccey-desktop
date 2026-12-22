@@ -1,3 +1,5 @@
+import {hostRejected} from "../lib/voice-arms";
+import {controlQuestion,jointQuestion,nameQuestion} from "../lib/voice-intent";
 import {hardwareGroups,hardwareSnapshot,robotIdentity} from "./station-overview";
 import {lidarSummary} from "./manual-instruments";
 import type {useRobotWorkspace} from "../hooks/use-robot-workspace";
@@ -69,6 +71,78 @@ export function inventorySummary(ctx:DeviceContext){
 }
 export function audioStatus(ctx:DeviceContext){
   return {fresh:ctx.state.fresh,speaker:ctx.devices.speaker,microphone:ctx.devices.microphone};
+}
+
+// Voice gets a bounded read-only snapshot. Keep identifiers, logs, raw
+// scans, media, tool definitions and calibration records out of the prompt.
+export function voiceTelemetry(ctx?:DeviceContext){
+  if(!ctx?.state.fresh)return {fresh:false};
+  const {hardware,actionsEnabled,speed}=ctx.state;
+  const devices=Object.fromEntries(Object.entries(ctx.devices).map(([id,d])=>{
+    const fields:Record<string,unknown>={connected:d.connected};
+    if(d.connected!==false){
+      for(const key of ["position","units","voltage","percent","currentA","temperatureC","accelMps2",
+        "gyroRadS","forwardMeters","displayedNearestMeters","volumePercent","enabled","imageAvailable"]){
+        if(d[key]!=null)fields[key]=d[key];
+      }
+    }
+    return [id,fields];
+  }));
+  return {fresh:true,hardware,actionsEnabled,speed,devices};
+}
+
+// Use the same robot and live positions as Status. A read never opens
+// the controls panel or enters the command/approval flow.
+export function robotAnswer(w:Workspace,text:string){
+  const name=robotIdentity(w.active).name;
+  if(nameQuestion(text))return {text:"My name is "+name+".",model:"Studio · Robot"};
+  if(controlQuestion(text)){
+    const model="Studio · Arm status";
+    const link=w.runtime.connection;
+    if(!link || !w.runtime.fresh || w.runtime.snapshot?.robotId!==w.selected)
+      return {model,text:"I need fresh robot feedback to check the arms."};
+    const host=link.hostControl;
+    if(host?.actions_enabled===false)return {model,text:host.error?.startsWith("Robot rejected command")?
+      hostRejected:"The robot is stopped. Use Start robot when you are ready."};
+    if(!link.commandsEnabled || link.commandReady===false)return {model,text:"The control connection is unavailable."};
+    const caps=link.observation?.telemetry.capabilities as {arms?:Record<string,{ready?:boolean}>}|undefined;
+    const arms=(["left","right"] as const).map(side=>{
+      const driver=host?.drivers?.[side];
+      const state=driver && driver!=="lan"?"in use":caps?.arms?.[side]?.ready?"ready":"unavailable";
+      return side+" arm "+state;
+    });
+    return {model,text:"The robot is accepting commands. The "+arms.join(", and the ").replaceAll(" arm "," arm is ")+"."};
+  }
+  const request=jointQuestion(text);
+  if(!request)return;
+  const {fresh,devices}=deviceInventory(w.runtime,w.selected||"");
+  const sides=["left","right"];
+  const selected=sides.filter(side=>request.split(" ").includes(side));
+  const joints=[
+    ["shoulder_pan","shoulder pan",/\bpan\b/],
+    ["shoulder_lift","shoulder lift",/\blift\b/],
+    ["elbow_flex","elbow",/\belbows?\b/],
+    ["wrist_flex","wrist flex",/\bwrist flex\b/],
+    ["wrist_roll","wrist roll",/\broll\b/],
+    ["gripper","gripper",/\bgrippers?\b/],
+  ] as const;
+  const specific=joints.filter(([, ,match])=>match.test(request));
+  const requested=specific.length?specific:joints.filter(([key])=>{
+    if(/\bshoulders?\b/.test(request))return key.startsWith("shoulder");
+    if(/\bwrists?\b/.test(request))return key.startsWith("wrist");
+    return true;
+  });
+  let any=false;
+  const rows=(selected.length?selected:sides).map(side=>{
+    const readings=requested.map(([id,label])=>{
+      const d=devices[side+"_"+id];
+      if(!fresh || d?.connected===false || typeof d?.position!=="number")return label+" unavailable";
+      any=true;
+      return label+" "+Number(d.position.toFixed(2));
+    });
+    return (side==="left"?"Left":"Right")+" arm, "+readings.join(", ")+".";
+  });
+  return {model:"Studio · Joint positions",text:any?"In normalized units. "+rows.join(" "):"I don't have fresh readings for those joints yet."};
 }
 
 export function spokenBattery(text:string,voice=false){

@@ -1,6 +1,7 @@
 "use client";
 import {useEffect,useMemo,useRef,useState} from "react";
-import {ChevronLeft,History,Search,Trash2,X} from "lucide-react";
+import {SidebarSection} from "./sidebar-section";
+import {MessageSquare,MessagesSquare,ChevronLeft,History,Search,Trash2,X} from "lucide-react";
 import type {useRobotWorkspace} from "../hooks/use-robot-workspace";
 
 type Workspace=ReturnType<typeof useRobotWorkspace>;
@@ -112,10 +113,19 @@ export function ChatHistory({w,owner,busy}:{w:Workspace;owner:string;busy:boolea
   const replies=lines.filter(m=>m.role==="assistant" && m.model);
   const reported=replies.filter(m=>m.usage);
   const tokens=reported.reduce((n,m)=>n+m.usage!.input+m.usage!.output,0);
+  function show(id=""){
+    setQuery("");setClear(false);setCurrent(id);dialog.current?.showModal();
+  }
   return <>
-    <button type="button" onClick={()=>{setQuery("");setClear(false);setCurrent("");dialog.current?.showModal();}}>
-      <History size={18}/>Conversations
-    </button>
+    <SidebarSection title="Conversations" icon={MessagesSquare} initial={false}>
+      {entries.slice(0,4).map(entry=>
+        <button type="button" className="side-recent" key={entry.id} title={entry.title} onClick={()=>show(entry.id)}>
+          <MessageSquare size={14}/><span>{entry.title}</span>
+        </button>)}
+      <button type="button" className="side-add" onClick={()=>show()}>
+        <History size={15}/>View all chats
+      </button>
+    </SidebarSection>
     <dialog ref={dialog} aria-label="Conversation history" className="studio-history" onClick={e=>{
       if(e.target===dialog.current)dialog.current.close();
     }}>

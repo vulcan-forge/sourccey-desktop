@@ -1,3 +1,4 @@
+import {armTargets,type ArmRequest} from "../lib/voice-arms";
 // Reset is a cancellable, feedback-limited move. It never writes calibration or
 // relies on a client-side table of motor limits.
 type Sample = Record<string,number>;
@@ -16,10 +17,11 @@ export async function returnToPose(
   pose:Sample, rate:number,
   read:()=>{positions?:Sample;pose?:Sample|null;sequence?:number}|undefined,
   send:(side:"left"|"right",joint:string,target:number,direction:number)=>Promise<boolean>,
-  progress:(label:string)=>void
+  progress:(label:string)=>void,
+  arm?:ArmRequest,
+  wait:(ms:number)=>Promise<void>=ms=>new Promise(resolve=>setTimeout(resolve,ms))
 ) {
   if(!Number.isFinite(rate) || rate<.1 || rate>100) throw Error("Choose a valid step");
-  const wait=(ms:number)=>new Promise<void>(resolve=>setTimeout(resolve,ms));
   const start=performance.now();
   let previous=read()?.sequence, sampled=start, advances=0, tick=start;
   const sample=async()=>{
@@ -46,20 +48,27 @@ export async function returnToPose(
   // A loaded servo can settle just short of the exact encoder target.
   // Keep the tighter starting tolerance. Only accept residual error after
   // reaching the actual command endpoint and verifying stable feedback.
+  // Reviewed chat and voice moves use the same feedback checks and waypoint pacing as reset,
+  // but only the selected axes are allowed to produce motor commands.
+  const origin=arm?await sample():undefined;
+  const goals=arm&&origin?armTargets(arm,origin,pose):pose;
+  const selected=axes.filter(axis=>Object.hasOwn(goals,axis.key));
   const settledAxes=new Set<string>();
   const within=(a:typeof axes[number], value:number)=>
-    Math.abs(pose[a.key]!-value)<=(settledAxes.has(a.key)?1.25:tolerance);
+    Math.abs(goals[a.key]!-value)<=(settledAxes.has(a.key)?1.25:tolerance);
   // Send one patch at a time. Stagger left/right writes so neither the
   // one-slot relay nor a motor bus receives a simultaneous pair of starts.
   const slot=34;
   const lead=Math.min(12, Math.max(2, rate*.14));
   for(const joint of order){
+    if(!selected.some(a=>a.joint===joint))continue;
     const initial=await sample();
-    const pair=axes.filter(a=>a.joint===joint).map(axis=>{
-      const value=initial[axis.key]!, target=pose[axis.key]!;
+    const pair=selected.filter(a=>a.joint===joint).map(axis=>{
+      const value=initial[axis.key]!, target=goals[axis.key]!;
       return {...axis, target, sign:Math.sign(target-value), planned:value,
         best:value, moved:tick, sent:0, endpointWrites:0, settled:0, resting:value, done:within(axis,value)};
     });
+    if(origin && pair.some(a=>Math.abs(origin[a.key]!-a.planned)>.7))throw Error("Position changed. Try again.");
     if(pair.every(a=>a.done)) continue;
     progress(joint.replaceAll("_"," "));
     const deadline=tick+4000+Math.max(...pair.map(a=>Math.abs(a.target-a.best)))*3000/rate;
@@ -113,5 +122,11 @@ export async function returnToPose(
     }
   }
   const final=await sample();
-  if(axes.some(a=>!within(a,final[a.key]!))) throw Error("Reset stopped · Check final positions");
+  if(selected.some(a=>!within(a,final[a.key]!))) throw Error("Reset stopped · Check final positions");
+  if(!origin)return [];
+  if(arm?.kind==="lift" && selected.some(({key})=>(goals[key]!-origin[key]!)*(final[key]!-origin[key]!)<=0))
+    throw Error("Arm movement stopped · No lift progress confirmed");
+  return selected.map(({key})=>({
+    joint:key.replace(/\.pos$/,""),before:origin[key]!,target:goals[key]!,after:final[key]!
+  }));
 }

@@ -2,7 +2,7 @@ import { workspaceFetch } from "./transport";
 export type RobotEvent = { id: string; at: number; operation: string; status: string; detail: unknown };
 export type RobotConnection = {
   ipAddress: string; status: string; commandsEnabled: boolean; commandPort: number; observationPort: number;
-  jointStreaming?: boolean; jointTargets?: boolean; jointWaypoints?: boolean; linkEpoch?: string; commandReady?: boolean; observationsFresh?: boolean; observationReady?: boolean;
+  jointStreaming?: boolean; jointTargets?: boolean; jointWaypoints?: boolean; linkEpoch?: string; transportEpoch?: string; commandReady?: boolean; observationsFresh?: boolean; observationReady?: boolean;
   connectedAt?: number;
   lastInterruption?: {channel:string; reason:string; at:number; number:number; gapMs?:number};
   protocolVersion: number | null; observationsReceived: number; observationAgeSeconds: number | null; lastObservationAt?: number;

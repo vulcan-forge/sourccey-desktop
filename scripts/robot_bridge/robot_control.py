@@ -10,6 +10,7 @@ import zmq
 # Default controller saturates above 0.75 + (1 - 0.82) / 0.035 = 5.89.
 # Follow fresh position with bounded headroom, never target the far endpoint.
 LIFT_LEAD = 7.0
+PROTOCOL_VERSION = 2
 DIRECTIONS = {"forward": (1,0,0), "backward": (-1,0,0), "left": (0,1,0),
               "right": (0,-1,0), "turn_left": (0,0,1), "turn_right": (0,0,-1),
               "up": (0,0,0), "down": (0,0,0)}
@@ -32,7 +33,7 @@ class MotionControls:
                 "lastSentAt": session.get("last_control_at")}
 
     def _send(self, session, values):
-        msg = self.proto.SourcceyRobotAction(protocol_version=1)
+        msg = self.proto.SourcceyRobotAction(protocol_version=PROTOCOL_VERSION)
         # A server clock sample from the latest observation tolerates computer/robot
         # clock offsets. Network delay only shortens this 300ms wire budget.
         telemetry = session.get("observation", {}).get("telemetry", {})
@@ -99,11 +100,13 @@ class MotionControls:
             raise ValueError("Fresh observations and a command handshake are required for movement.")
         host_control = session.get("observation", {}).get("telemetry", {}).get("control", {})
         if host_control.get("actions_enabled") is not True:
+            if str(host_control.get("error", "")).startswith("Robot rejected command"):
+                raise ValueError("Robot rejected command. Check Robot logs before starting a new control session.")
             raise ValueError("Start accepting actions on the robot before moving this robot.")
         if host_control.get("owner") not in (None, "lan"):
             raise ValueError("Another source owns control. Stop actions on the robot, then start accepting actions again.")
         caps = session.get("observation", {}).get("telemetry", {}).get("capabilities", {})
-        if not caps.get("command_expiry") or not caps.get("stop_motion") or session.get("protocol_version") != 1:
+        if not caps.get("command_expiry") or not caps.get("stop_motion") or session.get("protocol_version") != PROTOCOL_VERSION:
             raise ValueError("Update the robot host before enabling movement.")
         self._sequence(session, command)
         if op == "drive":

@@ -24,9 +24,16 @@ export function robotIdentity(robot?: { name: string; model: string; ipAddress?:
   return { name: name === "sourccey" ? "Sourccey" : name, ip, version: version?.replace(/^v/i, "") };
 }
 
+// Keep the canonical spelling in transcripts. The robot's speech engine
+// reads the unmodified brand as "sour-ksy". Use its long final ee sound.
+export function speakerText(text:string){
+  return text.replace(/\bSourccey\b/gi,"Source-ee");
+}
+
 export function Identity({ info }: { info: ReturnType<typeof robotIdentity> }) {
   return <div className="station-identity">
     <strong>{info.name}</strong>
+    {info.name==="Sourccey" && <small className="robot-pronunciation" title="Pronounced Source-ee">SOURCE-ee</small>}
     <span>IP <b>{info.ip || "Unavailable"}</b></span>
     <span>Firmware Version <b>{info.version ? "v" + info.version : "Unknown"}</b></span>
   </div>;

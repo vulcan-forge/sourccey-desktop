@@ -11,11 +11,15 @@ the advertised ports (default 5555 for commands and 5556 for observations).
 The paired browser uses the relay. On hosts advertising control.drivers the
 browser and Desktop can operate separate parts at once. Wheels, lift and
 each arm have independent claims. Releasing wheels frees them immediately.
-On older hosts the first driver claims the full session. Desktop motion requires `actions_enabled`, an unclaimed or `lan` owner,
-fresh observations and protocol-1 expiry/stop capabilities. A kiosk or cloud
+Desktop motion requires `actions_enabled`, an unclaimed or `lan` owner,
+fresh observations and protocol-2 expiry/stop capabilities. A kiosk or cloud
 owner keeps the desktop view-only until an explicit kiosk handover. Individual
 base, lift and arm controls also require their reported readiness; arm steps need
 normalized observed joints. Missing values remain unknown.
+
+Install matching protocol 2 releases on the host and workstation before connecting.
+Both shoulder lifts range from −100 down to +100 up. Positive deltas raise either
+arm. Zero denotes mid-travel. Only use poses and policies authored in this convention.
 
 In Controls, a newly started robot accepts manual input once it is ready.
 If the panel shows **Enable**, select it to re-enable manual input. Moving focus
@@ -47,3 +51,41 @@ This update does not change that robot configuration.
 
 No persistent chat/audit recorder is added. These changes do not install software
 on the robot or alter the working kiosk.
+
+## Fleets
+
+Use **Fleets** in the Studio sidebar to give two or more local robots the same
+base movement command. Fleet names and membership stay on this PC. Each robot
+needs a stable device ID. Studio does not link saved fleet members by IP alone.
+
+1. Choose **Discover**. Check the names and addresses, select the members,
+   enter a fleet name such as **Alpha**, then choose **Save fleet**.
+2. Choose **Connect fleet** if any members are disconnected. Each robot must
+   already accept actions. Check the paths and spacing around every robot.
+3. Pick a direction and a duration from 0.1 to 5 seconds. **Move fleet** sends
+   the move at 30% speed. A typed command such as “Fleet Alpha, turn left for
+   two seconds” opens the same review.
+
+For voice control, enable **Remember on this PC** and **Voice movement** in
+**Tools → Permissions** on each member with the same provider and model.
+Start Conversation on one member. That robot supplies the microphone and
+spoken replies. The conversation can continue with Studio minimized.
+
+- “Fleet Alpha, status” reports the connection count.
+- “Fleet Alpha, move forward for one second” requests one timed movement.
+- “Fleet Alpha, rotate clockwise for two seconds” requests an in-place turn.
+- “Fleet Alpha, stop” sends a robot stop to each member when Studio is listening.
+
+The microphone pauses during movement. Use **Stop fleet move** or a key in
+Studio to interrupt the current voice move. The Fleets panel also provides
+**Stop fleet**, which requests a stop on every member. Check the physical
+robots after stopping. A sent command does not confirm a physical stop.
+
+The active member uses its current voice permission. Other members must have
+saved approval for at least the requested duration. Studio checks each link
+before sending motion and between short renewals. If one member fails a check,
+Studio releases the current movement across the fleet. Delivery is independent
+and a command can reach some robots before another one fails. There is no
+synchronized start, collision avoidance, or formation planning. Directions
+are relative to each robot. Arm motion, camera searches and following remain
+individual controls.
