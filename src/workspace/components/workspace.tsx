@@ -653,18 +653,14 @@ export function Workspace() {
                     )}
                     {welcome ? (
                       <div className="discovery-beacon" aria-hidden="true">
-                        <i /><i /><Bot size={34} strokeWidth={1.6} />
+                        <Bot size={28} strokeWidth={1.7} />
                       </div>
                     ) : <Wifi size={23} />}
                     <h1>{noRobots ? "No robots found" : "Connect a robot"}</h1>
                   </div>
-                  {welcome && <p className="discovery-hint">{w.transport === "scanning" ? "Looking for nearby robots…" : "Find robots on your local network."}</p>}
                   {noRobots ? (
                     <div className="discovery-empty" role="status">
-                      <p>
-                        Make sure your robot is online and on the same network
-                        as this desktop.
-                      </p>
+                      <p>Check that your robot is on this network.</p>
                       <button className="discover-button" onClick={w.scan}>
                         Search again
                         <Radio size={15} />
@@ -694,7 +690,7 @@ export function Workspace() {
                           <Bot size={18} />
                           <strong className="discovery-name">
                             {robotIdentity(robot).name}
-                            <small>{[robot.ipAddress, robot.kioskVersion && "Firmware v" + robot.kioskVersion].filter(Boolean).join(" · ")}</small>
+                            <small>{[robot.ipAddress, robot.kioskVersion && "v" + robot.kioskVersion].filter(Boolean).join(" · ")}</small>
                           </strong>
                           <button
                             className="connect-button"

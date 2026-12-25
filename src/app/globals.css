@@ -3217,16 +3217,14 @@ body {
 .workspace .connect-box-title h1 {font-size:21px;font-weight:600;letter-spacing:-.5px}
 .workspace .connect-box-title > svg {color:var(--studio-accent)}
 .workspace .connect-box.welcome {position:relative;text-align:center;background:none;border:none;box-shadow:none;padding:0 0 5vh}
-.welcome .connect-box-title {display:flex;justify-content:center;flex-direction:column;gap:18px;margin-bottom:8px}
+.welcome .connect-box-title {display:flex;justify-content:center;flex-direction:column;gap:12px;margin-bottom:20px}
 .welcome .connect-box-title > button {position:absolute;left:0;top:32px}
 .workspace .welcome .connect-box-title h1 {font-size:clamp(26px,4vw,32px);line-height:1.2;letter-spacing:-1px}
-.welcome .discovery-hint {margin:0 0 26px;color:var(--studio-subtle);font-size:15px;line-height:1.55;text-wrap:balance}
-.discovery-beacon {display:grid;place-items:center;position:relative;width:122px;height:122px;border-radius:50%;border:1px solid #ffb4781c;background:radial-gradient(#ffad6815,transparent 70%)}
-.discovery-beacon::before,.discovery-beacon::after {content:"";position:absolute;border-radius:50%;inset:14px;border:1px solid #ffb47830}
-.discovery-beacon::after {inset:29px;border-color:#ffb47840;background:#ffb4780a;box-shadow:0 0 30px #ffa8600a}
-.discovery-beacon i {width:6px;height:6px;border-radius:50%;background:#ffb478;position:absolute;top:18px;left:79px;box-shadow:0 0 10px #ff9b4199}
-.discovery-beacon i + i {top:92px;left:7px;width:4px;height:4px;opacity:.75}
-.discovery-beacon svg {color:var(--studio-accent)}
+.discovery-beacon {
+  display:grid;place-items:center;width:56px;height:56px;
+  color:#ffb478;background:#ffb47810;border:1px solid #ffb47838;border-radius:50%;
+}
+
 .workspace .connect-stage .discover-button,.workspace .connect-button {
   background:var(--brand-gradient);color:#201207;font-weight:600;font-size:14px;letter-spacing:-.1px;
   border:1px solid #ffffff1c;box-shadow:0 2px 7px #0002;transition:filter .14s,transform .14s;
@@ -3298,7 +3296,6 @@ dialog.ai-dialog:is(.agent-manager,.external-manager)::backdrop {background:#030
   .workspace .app-header .brand > span {font-size:17px}
   .workspace .app-header .brand img {width:27px;height:30px}
   .workspace .connect-box {padding:18px}
-  .workspace .welcome .discovery-hint {font-size:14px}
   .workspace .composer-area {padding-bottom:12px}
   .agent-manager .ai-dialog-content.agent-settings {padding:13px 16px 16px}
   .agent-manager .ai-dialog-heading {padding:14px 16px}
@@ -3759,13 +3756,12 @@ dialog.ai-dialog.model-dialog[open] {display:flex;flex-direction:column}
 /* The same discovery card on an empty workspace and above a chat. */
 .workspace .connect-stage .connect-box.welcome {
   position:relative; text-align:center; margin:0; width:min(100%,390px);
-  padding:clamp(22px,4vw,32px); border:1px solid #ffffff15; border-radius:20px;
+  padding:clamp(18px,4vw,24px); border:1px solid #ffffff15; border-radius:18px;
   background:#111923; box-shadow:0 12px 36px #0002;
 }
-.workspace .connect-stage .welcome .connect-box-title {display:flex;align-items:center;justify-content:center;flex-direction:column;gap:18px;margin-bottom:8px}
+.workspace .connect-stage .welcome .connect-box-title {display:flex;align-items:center;justify-content:center;flex-direction:column;gap:12px;margin-bottom:20px}
 .workspace .welcome .connect-box-title > button {position:absolute;left:14px;top:14px}
-.workspace .connect-stage .welcome h1 {font-size:clamp(23px,4vw,27px);line-height:1.2;letter-spacing:-.85px;font-weight:600}
-.workspace .welcome .discovery-hint {margin:0 0 24px;color:#a2b0c0;font-size:14px;line-height:1.5}
+.workspace .connect-stage .welcome h1 {font-size:clamp(21px,4vw,24px);line-height:1.2;letter-spacing:-.85px;font-weight:600}
 .workspace .connect-stage .welcome .discover-button {width:100%;margin:0;min-height:46px;border-radius:12px;font-size:14px}
 @media(max-height:620px) { .workspace .welcome .discovery-beacon {display:none} }
 .joint-step,.joint-step label,.scan-dialog > div {display:flex;align-items:center;gap:6px;flex-wrap:wrap}

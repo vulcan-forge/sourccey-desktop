@@ -3,7 +3,6 @@ import { Copy,KeyRound,Link2,Plus,Unplug } from "@/workspace/components/icons";
 import { desktopInfo,workspaceFetch } from "@/workspace/lib/transport";
 import { isTauri } from "@tauri-apps/api/core";
 import { useEffect,useRef,useState,useSyncExternalStore } from "react";
-import { ConnectionIntro } from "./connection-intro";
 import { BackButton } from "./back-button";
 type Bridge = { id: string; name: string; online: boolean; robotCount: number };
 const subscribe = () => () => {};
@@ -149,11 +148,8 @@ export function RobotConnections({
 
       </div>
       <div className="ai-dialog-content">
-        {!externalOnly && <><ConnectionIntro icon={<Link2 size={20}/>} title="Robot connections" subtitle="Pair devices and manage MCP access"/>
-        <h3>Local bridges</h3>
-        <p className="provider-note">
-          Pair a bridge to add robots. LAN discovery also works directly.
-        </p>
+        {!externalOnly && <>
+        <h3>Paired computers</h3>
         <div className="bridge-list">
           {bridges.length ? (
             bridges.map((b) => (
@@ -192,7 +188,7 @@ export function RobotConnections({
         {code && (
           <div className="bridge-pair-code">
             <p className="provider-note">
-              Run in a Vulcan source checkout. Single-use code; expires in 10 minutes.
+              Run once in your Vulcan checkout within 10 minutes.
             </p>
             <code>{command}</code>
             <button
@@ -203,8 +199,7 @@ export function RobotConnections({
               {copied === "pairing" ? "Copied" : "Copy command"}
             </button>
             <p className="provider-note">
-              Then run <code>node scripts/vulcan-bridge.mjs run</code>. Robot
-              endpoints are configured locally; this does not move hardware.
+              Then run <code>node scripts/vulcan-bridge.mjs run</code>.
             </p>
           </div>
         )}
