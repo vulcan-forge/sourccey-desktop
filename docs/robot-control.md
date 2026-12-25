@@ -12,12 +12,14 @@ The paired browser uses the relay. On hosts advertising control.drivers the
 browser and Desktop can operate separate parts at once. Wheels, lift and
 each arm have independent claims. Releasing wheels frees them immediately.
 Desktop motion requires `actions_enabled`, an unclaimed or `lan` owner,
-fresh observations and protocol-2 expiry/stop capabilities. A kiosk or cloud
+fresh observations and protocol-3 expiry/stop capabilities. A kiosk or cloud
 owner keeps the desktop view-only until an explicit kiosk handover. Individual
 base, lift and arm controls also require their reported readiness; arm steps need
 normalized observed joints. Missing values remain unknown.
 
-Install matching protocol 2 releases on the host and workstation before connecting.
+Install matching protocol 3 releases on the host and workstation before connecting.
+Both grippers use 0 closed to 100 open. Reset targets the original calibration
+pose using live feedback from all twelve joints. Empty the grippers first.
 Both shoulder lifts range from −100 down to +100 up. Positive deltas raise either
 arm. Zero denotes mid-travel. Only use poses and policies authored in this convention.
 

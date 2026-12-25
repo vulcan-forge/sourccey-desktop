@@ -106,7 +106,7 @@ export function describeArm(request:ArmRequest){
     "Move "+side+" "+request.joint.replace("_"," ")+" to "+request.target+" units";
 }
 
-// Protocol 2 uses increasing lift on both shoulders. Check the calibrated
+// Protocol 3 uses increasing lift on both shoulders. Check the calibrated
 // lower endpoint before planning a move and reject out-of-range targets.
 export function armTargets(request:ArmRequest,positions:Record<string,number>,park:Record<string,number>){
   const goals:Record<string,number>={};

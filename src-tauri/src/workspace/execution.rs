@@ -665,7 +665,7 @@ async fn execute_inner(robot: &Value, name: &str, args: &Value) -> Result<Value,
         return Err("Fresh robot observations are required. Waiting for the connection.".into());
     }
     if requires_lerobot(name) && connection["commandsEnabled"] != true {
-        return Err("The robot host must advertise protocol 2 command expiry and stop support before LeRobot execution.".into());
+        return Err("The robot host must advertise protocol 3 command expiry and stop support before LeRobot execution.".into());
     }
     let _operation = OPERATION.lock().await;
     if super::camera_teleop::occupied(id).await {

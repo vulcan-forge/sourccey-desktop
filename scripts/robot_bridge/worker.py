@@ -182,7 +182,7 @@ def parse_observation(packet):
     state = sourccey_pb2.SourcceyRobotState()
     state.ParseFromString(packet)
     if state.protocol_version != PROTOCOL_VERSION:
-        raise ValueError(f"Incompatible Sourccey protocol {state.protocol_version}; Studio requires protocol {PROTOCOL_VERSION} for matching shoulder coordinates. Use matching host/client releases.")
+        raise ValueError(f"Incompatible Sourccey protocol {state.protocol_version}; Studio requires protocol {PROTOCOL_VERSION} for matching shoulder and gripper coordinates. Use matching host/client releases.")
     # An empty/unknown-only protobuf also decodes with version 0. It is not
     # evidence of a robot observation, even if its transport handshake succeeds.
     if not (any(state.HasField(field) for field in (

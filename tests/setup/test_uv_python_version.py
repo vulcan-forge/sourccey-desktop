@@ -88,7 +88,7 @@ def test_setup_python_environment_syncs_robot_editable_profile(monkeypatch, tmp_
     assert captured[0][0][3:] == ["--extra", "sourccey-robot"]
     assert captured[1][0][-1].startswith("lerobot-robot-sourccey[robot] @ git+")
     assert "--no-deps" in captured[1][0]
-    assert "PROTOCOL_VERSION == 2" in captured[4][0][-1]
+    assert "PROTOCOL_VERSION == 3" in captured[4][0][-1]
     assert "--audio-only" in captured[5][0][-1]
     assert captured[-1][0][1:] == (["robot", "--skip-udev"] if skip_udev else ["robot"])
     assert Path(captured[-1][0][0]).name in {"sourccey-setup", "sourccey-setup.exe"}

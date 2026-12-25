@@ -133,7 +133,7 @@ def exercise(url, mcp, watch):
         "control": {"actions_enabled": True, "owner": "lan"},
     }
     session = {
-        "protocol_version": 2,
+        "protocol_version": 3,
         "command_ready": True,
         "commands": robot,
         "observation": {"state": robot.state, "telemetry": telemetry},

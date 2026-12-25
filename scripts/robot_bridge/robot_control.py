@@ -10,7 +10,7 @@ import zmq
 # Default controller saturates above 0.75 + (1 - 0.82) / 0.035 = 5.89.
 # Follow fresh position with bounded headroom, never target the far endpoint.
 LIFT_LEAD = 7.0
-PROTOCOL_VERSION = 2
+PROTOCOL_VERSION = 3
 DIRECTIONS = {"forward": (1,0,0), "backward": (-1,0,0), "left": (0,1,0),
               "right": (0,-1,0), "turn_left": (0,0,1), "turn_right": (0,0,-1),
               "up": (0,0,0), "down": (0,0,0)}

@@ -808,8 +808,7 @@ try {
       const sim=window.__workspaceTest.sim;
       sim.blocked=false; sim.trackJog=true; sim.pose={};
       for(const [key,motor] of Object.entries(sim.axes)){
-        const left=key.startsWith("left");
-        const target=key.includes("shoulder_lift")?-100:key.includes("gripper")?(left?98:2):0;
+        const target=key.includes("shoulder_lift")?-100:key.includes("gripper")?2:0;
         sim.pose[key]=target;
         const position=target+(target>50?-6:6);
         Object.assign(motor,{position,goal:position,speed:0});

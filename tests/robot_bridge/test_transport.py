@@ -27,7 +27,7 @@ def local_ip():
 
 
 class Host:
-    def __init__(self, version=2):
+    def __init__(self, version=3):
         self.ip = local_ip()
         self.version = version
         self.running = True
@@ -218,12 +218,12 @@ def test_joint_steps_and_controller_sequences_are_validated(pair):
     assert not worker.request("control", ipAddress=host.ip, control=oversized)["ok"]
 
 
-@pytest.mark.parametrize("version", [0, 1, 3])
+@pytest.mark.parametrize("version", [0, 1, 2, 4])
 def test_mismatched_coordinates_cannot_connect_or_move(version):
     host, worker = Host(version=version), Worker()
     try:
         result = worker.connect(host)
-        assert not result["ok"] and "requires protocol 2" in result["error"]
+        assert not result["ok"] and "requires protocol 3" in result["error"]
         assert host.actions == []
     finally:
         worker.close()

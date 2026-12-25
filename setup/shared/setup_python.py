@@ -17,7 +17,7 @@ from typing import Callable, Optional
 
 from setup_helper import get_real_user_home, should_run_as_user, wrap_command
 
-SOURCCEY_ROBOT_REVISION = "5495e79b22a6a70d5ff827bd5b62e8de2286a84b"
+SOURCCEY_ROBOT_REVISION = "2489b21a5aef97c422866262d121335b55d44657"
 
 #################################################################
 # Helper Functions
@@ -534,11 +534,11 @@ class PythonSetupManager:
             result = self._run_command_as_real_user(
                 [str(python_path), "-c",
                  "from lerobot_robot_sourccey.robots.protobuf.sourccey_protobuf import PROTOCOL_VERSION; "
-                 "raise SystemExit(0 if PROTOCOL_VERSION == 2 else 1)"],
+                 "raise SystemExit(0 if PROTOCOL_VERSION == 3 else 1)"],
                 lerobot_path, env_overrides,
             )
             if result.returncode != 0:
-                self.print_error("Install the Sourccey protocol 2 runtime for positive-up shoulder coordinates.")
+                self.print_error("Install the Sourccey protocol 3 runtime for positive-up shoulders and positive-open grippers.")
                 return False
 
             if not desktop:
@@ -558,7 +558,7 @@ class PythonSetupManager:
                     lerobot_path, env_overrides,
                 )
                 if result.returncode != 0:
-                    self.print_error("Installed Sourccey lacks current audio/motion/telemetry support (protocol 2). Update the local checkout or SOURCCEY_ROBOT_REF.")
+                    self.print_error("Installed Sourccey lacks current audio/motion/telemetry support (protocol 3). Update the local checkout or SOURCCEY_ROBOT_REF.")
                     return False
 
             setup_executable = lerobot_path / ".venv" / (

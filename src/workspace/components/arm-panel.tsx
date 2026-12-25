@@ -625,7 +625,7 @@ export function ArmPanel(props:Props) {
           </form>
           {invalid && <small role="alert">Choose {floor} to 100</small>}
         </div>
-        <small className="arm-jog-hint">Joint controls · Tap to step, hold to jog at {step>=.1 && step<=100?jogRate:"—"} units/s{!stream && step>50 && step<=100?" · Restart for full speed":""}</small>
+        <small className="arm-jog-hint">Grippers + opens / − closes · Tap to step, hold to jog at {step>=.1 && step<=100?jogRate:"—"} units/s{!stream && step>50 && step<=100?" · Restart for full speed":""}</small>
         {joints.map(j=>{
           const position=positions?.[side+"_"+j+".pos"];
           return <div key={j} data-selected={joint===j} className={desktop?"robot-servo-row":"robot-joint-row"}>
