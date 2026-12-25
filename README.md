@@ -1,16 +1,34 @@
 # Vulcan Studio
 
-Discover Sourccey robots on your network, inspect live sensors, and chat with
-an AI provider or local model on Windows, macOS, or Linux. You can open Studio
-without a robot, a Vulcan account, or a model download.
+**One desktop workspace for your AI agents and robots.**
 
-[Set up with an agent](#set-up-with-an-agent) · [Run manually](#run-manually) · [First chat](#first-chat) · [Documentation](#documentation)
+Pick an agent, select a robot, and ask what it sees. Check the live camera
+feed alongside the conversation, inspect sensor readings, and review a
+proposed move before you run it.
+
+Studio supports **Sourccey** today. We're building toward a workspace where
+you can switch between different kinds of robots and keep using the same
+agents, chat, and controls.
+
+[Set up with an agent](#set-up-with-an-agent) · [Run manually](#run-manually) · [First chat](#first-chat) · [Docs](#documentation)
+
+## What you can do
+
+- **Bring your agent.** Connect Codex, Claude Code, Grok Build, Antigravity,
+  or a local model. Codex and Claude Code can read sensors directly.
+- **Inspect a robot.** Discover it on your network, open its cameras, and
+  compare live readings with recent logs.
+- **Review actions.** Check the selected robot and proposed movement beside
+  chat. Choose **Run once** to approve a single request.
+- **Work from your phone.** Link your devices to send requests back to
+  Studio. You approve each request on the desktop.
+
+Studio runs on Windows, macOS, and Linux. You can explore the workspace
+without a robot or a Vulcan account.
 
 ## Set up with an agent
 
-Paste one of these prompts into a coding agent that can run commands on your computer.
-
-### First launch
+Paste this prompt into a coding agent that can run commands on your computer.
 
 ```text
 Set up Vulcan Studio from https://github.com/vulcan-forge/vulcan-studio.
@@ -20,15 +38,6 @@ the native app. Ask before installing system tools. Preserve my local changes
 and .env. Skip optional packages, provider sign-in, and robot connections.
 Verify the Studio window opens if you can see it. Otherwise tell me what
 to check. Give me the command to start it again.
-```
-
-### Fix a failed launch
-
-```text
-In my Vulcan Studio checkout, run bun run setup:check and reproduce the
-startup failure. Find the first failing command and explain the cause.
-Keep secrets out of logs. Ask before changing system settings or project
-files. Retry the failed step and tell me whether the native app starts.
 ```
 
 ## Run manually
@@ -60,9 +69,9 @@ python3 setup/desktop/setup_dev.py --use-https
 bun tauri dev
 ```
 
-Look for **Discover robots** in the desktop window. Open **Agents** to start
-a chat or **Robots** to explore connections. Press Ctrl+C in the terminal to
-stop the development server.
+When **Discover robots** appears, you're ready. Press Ctrl+C in the terminal
+to stop the development server. If startup fails, try the
+[troubleshooting prompt](docs/studio-guide.md#fix-a-failed-launch).
 
 ## First chat
 
@@ -77,8 +86,12 @@ Walk me through discovering a robot on my network and checking its status.
 Explain what I should see at each step. Don't connect or send commands.
 ```
 
-When you're ready, open **Robots → Discover robots**. Discovery works without
-LeRobot. You can add optional packages later in **Settings → Packages**.
+With a Sourccey connected, select it and try this with Codex or Claude Code.
+
+```text
+Read the selected robot's status and summarize any warnings. Tell me which
+readings are stale or missing. Don't move the robot or change any settings.
+```
 
 ## Documentation
 

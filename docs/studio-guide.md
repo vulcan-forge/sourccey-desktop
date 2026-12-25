@@ -22,6 +22,15 @@ To reuse a frontend already running on another port, set its exact address:
 bun tauri dev --no-watch --config '{"build":{"beforeDevCommand":"","devUrl":"http://127.0.0.1:3030"}}'
 ```
 
+### Fix a failed launch
+
+```text
+In my Vulcan Studio checkout, run bun run setup:check and reproduce the
+startup failure. Find the first failing command and explain the cause.
+Keep secrets out of logs. Ask before changing system settings or project
+files. Retry the failed step and tell me whether the native app starts.
+```
+
 ## Connections and discovery
 
 The Rust process embeds the desktop agent adapters and robot registry. It starts a
