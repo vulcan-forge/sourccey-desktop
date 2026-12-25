@@ -1,5 +1,6 @@
 "use client";
 import {FollowButton,FollowPanel} from "./follow-panel";
+import { RobotAudio } from "./robot-audio";
 import { ArmPanel } from "./arm-panel";
 import { LidarView } from "./manual-instruments";
 import { useLinkGrace, DriveToolbar, useDriveKeyboard, useDriveDefault, driveLevels } from "./drive-toolbar";
@@ -308,6 +309,9 @@ function ConnectedRobotDetails({ w, onPackages }: { w: Workspace; onPackages: ()
               }}/>
           </section>}
           </div>
+          {section==="drive" && rightOpen && w.selected && <RobotAudio
+            key={JSON.stringify([w.selected,connection?.linkEpoch])} robot={w.selected}
+            epoch={connection?.linkEpoch} ready={fresh && !!connection?.linkEpoch}/>}
         </section>}
         {section==="status"&&<section id="robot-status-panel" aria-label="Robot status">
           <HardwareStatus telemetry={connection?.observation?.telemetry} fresh={fresh || quietGap}/>
