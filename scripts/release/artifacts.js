@@ -96,7 +96,7 @@ function assemble(input, output, version, repository, verify = verifySignature, 
         }
     }
     if (expected.size) throw new Error(`Missing platforms: ${[...expected].join(', ')}`);
-    fs.writeFileSync(path.join(output, 'latest.json'), JSON.stringify({ version, notes:`Sourccey desktop ${version}`, pub_date:new Date(process.env.SOURCE_DATE_EPOCH ? Number(process.env.SOURCE_DATE_EPOCH) * 1000 : Date.now()).toISOString(), platforms }, null, 2) + '\n');
+    fs.writeFileSync(path.join(output, 'latest.json'), JSON.stringify({ version, notes:`Vulcan Studio ${version}`, pub_date:new Date(process.env.SOURCE_DATE_EPOCH ? Number(process.env.SOURCE_DATE_EPOCH) * 1000 : Date.now()).toISOString(), platforms }, null, 2) + '\n');
     fs.writeFileSync(path.join(output, 'downloads.json'), JSON.stringify({version, downloads}, null, 2) + '\n');
     fs.writeFileSync(path.join(output, 'SHA256SUMS'), Object.entries(hashes).sort().map(([name, hash]) => `${hash}  ${name}`).join('\n') + '\n');
 }

@@ -1,13 +1,39 @@
-# Desktop releases and updates
+# Vulcan Studio releases and updates
 
-## Build validation
+## Publish a release
 
-The **Desktop validation** workflow runs on pull requests and every push to
-`main`. It tests and exports the frontend, runs browser checks including update
-notifications and installation guards, then compiles Windows x64, Linux x64,
-macOS Apple Silicon, and macOS Intel executables on native runners. Each runner
-also runs the Rust tests. These checks require no signing or storage secrets and
-never publish installers or update discovery. Outdated validation runs are canceled.
+The [release workflow](../.github/workflows/desktop-release.yml) runs when you
+push a new stable tag of the form `vMAJOR.MINOR.PATCH`. A branch push, pull
+request, or candidate such as `v0.1.5-rc.16` starts no workflow. Test candidates
+locally. There is no manual dispatch or automatic version increment.
+
+1. Check [signing and storage credentials](#required-configuration) and run the
+   [local checks](studio-guide.md#checks). All platforms must be ready.
+2. Choose an unused version. Fetch the latest main branch and confirm the commit
+   you intend to publish. Use a commit containing this workflow, since older
+   commits carry their own workflow files.
+3. Push only that tag. For example, to release the current remote main commit:
+
+```sh
+git fetch origin main --tags
+git log -1 --oneline origin/main
+git tag -a v0.1.5 origin/main -m "Vulcan Studio v0.1.5"
+git push origin refs/tags/v0.1.5
+```
+
+Follow the [run](https://github.com/vulcan-forge/vulcan-studio/actions/workflows/desktop-release.yml).
+The workflow verifies that the commit is on the history of main and stamps the
+version into the build without committing manifest changes. It checks signing
+configuration, runs frontend and integration tests, then runs Rust tests and
+builds Windows x64, Linux x64, and both macOS architectures.
+
+After verification, the workflow publishes **Vulcan Studio v0.1.5** (using the
+pushed version) under [GitHub Releases](https://github.com/vulcan-forge/vulcan-studio/releases)
+with generated notes, installers, signatures, and checksums. The **Latest**
+marker follows the stable DigitalOcean feed. If a job fails, fix the cause and
+rerun the failed job for the same tag when possible. Never move a published tag.
+
+## Local build validation
 
 To reproduce the native compilation locally after `bun run build:frontend`, run
 `bun run build:ci`. It requires uv and the platform's Tauri prerequisites, verifies
@@ -15,39 +41,6 @@ the exported frontend against the current source, and builds a debug executable
 using the locked Rust dependencies. It skips bundling and signing. It does not
 load `.env` signing credentials; Apple and updater signing variables are removed
 from the compiler environment. Use the release commands below to create installers.
-
-## Publish a release
-
-After the workflow is on `main` and repository credentials are configured, open
-**Actions → Desktop releases → Run workflow**. Keep branch **main**, mode
-**publish**, platforms **all**, and the version tag blank, then click **Run
-workflow**. This single action chooses the next patch version after the highest
-stable Git tag or package version, runs checks, reserves a tag on this exact
-commit, builds all native installers, signs/verifies, uploads to Spaces, mirrors
-to GitHub, and refreshes the website downloads and updater feed. The run summary
-contains the permanent download links. No local build or manual upload is required.
-
-For a particular version, fill in the optional tag, such as `v0.2.0` or
-`v0.2.0-rc.1`. Existing tags cannot be reused. Choose mode **validate** to build
-selected platforms without publishing. Publishing requires `main` and all
-platforms. The tag is created using `GITHUB_TOKEN`; the current workflow continues
-through publication, because that token's tag push does not trigger another
-release run ([GitHub's event behavior](https://docs.github.com/en/actions/concepts/security/github_token)).
-
-Tags can also be created locally:
-
-Push a SemVer tag on a commit already on `main` to build Windows x64, Linux x64
-(Debian and AppImage), and macOS Apple Silicon and Intel:
-
-```sh
-git tag -a v0.1.5 -m "Sourccey desktop 0.1.5"
-git push origin v0.1.5
-```
-
-Use the next unused version. The workflow stamps all native manifests from the
-tag; a separate version-bump commit is unnecessary. Prerelease tags such as
-`v0.1.5-rc.1` build and publish downloadable candidates without updating stable
-installations or website latest links.
 
 ## Required configuration
 
@@ -61,8 +54,8 @@ Configure repository secrets in `vulcan-forge/vulcan-studio`:
 - `SPACES_ACCESS_KEY_ID`, `SPACES_SECRET_ACCESS_KEY`: credentials permitted to
   read/write the desktop prefix in the `sourccey` bucket, region `nyc3`.
 
-`bun run release:check` checks secret names, without retrieving values. No release
-secrets were configured in the desktop repository when this pipeline was prepared.
+`bun run release:check` checks secret names, without retrieving values. It requires
+an authenticated GitHub CLI with access to repository secret metadata.
 The kiosk repository's secrets are not automatically shared with this repository.
 Do not copy the kiosk update signing key: the desktop uses its own trust key.
 Keep the updater public key already committed in `src-tauri/tauri.conf.json`.
@@ -203,11 +196,10 @@ Before declaring the release system production-verified:
 
 1. Configure the existing updater key, Apple credentials and Spaces credentials;
    run `bun run release:check`.
-2. Push an unused candidate tag and confirm all four native jobs and both download
-   locations succeed. Verify stable discovery is unchanged.
-3. Install the candidate on Windows, macOS Intel/Apple Silicon, Linux Debian and
-   AppImage. Publish the next stable version, then check, download, install and
-   confirm the running version after restart on each platform.
+2. Build and test candidates locally on each target platform before tagging.
+3. Push a stable tag. Check all four builds, the GitHub release, and both
+   download locations. Test updates from an earlier installation on Windows,
+   macOS Intel and Apple Silicon, Linux Debian and AppImage.
 4. Check that settings/chat data remain intact where persisted, interrupted
    downloads retry, and robot activity blocks installation until stopped.
 5. Test an older installation through its existing feed or document the required
