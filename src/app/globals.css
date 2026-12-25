@@ -3652,6 +3652,14 @@ dialog.ai-dialog.model-dialog[open] {display:flex;flex-direction:column}
   color:#f0f5fa; padding:10px 18px; border-radius:12px; font-size:14px;
   max-width:92vw; width:max-content; pointer-events:none;
 }
+.station-panel .connection-tools {
+  display:flex;
+  flex-wrap:wrap;
+  align-items:center;
+  justify-content:space-between;
+  gap:8px;
+  margin-top:16px;
+}
 .studio-power .studio-logs {background:#ffffff06;color:#c3d1df;border:1px solid #ffffff16}
 .studio-power .studio-logs:is(:hover,[aria-expanded=true]) {background:#ffffff10}
 .studio-power .studio-log-pane {

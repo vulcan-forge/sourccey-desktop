@@ -324,13 +324,17 @@ function ConnectedRobotDetails({ w, onPackages }: { w: Workspace; onPackages: ()
         {section==="calibration" && <RobotPackages key={w.selected} w={w} onPackages={onPackages}/>}
         {section==="images" && w.selected && <HarnessPanel key={`harness-${w.selected}`} robotId={w.selected} cameras={cameras} />}
 
+        <div className="studio-power connection-tools">
+          <RobotLogs activity={w.activity} onOpen={drive.release}
+            fault={fresh&&w.selected&&info.ip&&control?.actions_enabled===false&&control.error?.startsWith("Robot rejected command")?
+          {robot:w.selected,ip:info.ip}:undefined}/>
+          {w.selected && section!=="settings" &&
+            <button className="robot-subtle" onClick={()=>{setArmed(false);setSection("settings")}}>SSH settings</button>}
+        </div>
       </div>
-      <StartActions quietGap={quietGap} stopStatus={w.activity.stopStatus} logs={<RobotLogs activity={w.activity} onOpen={drive.release}
-        fault={fresh&&w.selected&&info.ip&&control?.actions_enabled===false&&control.error?.startsWith("Robot rejected command")?
-          {robot:w.selected,ip:info.ip}:undefined}/>} key={String(w.selected)+info.ip} robot={w.selected || ""} ip={info.ip}
+      <StartActions quietGap={quietGap} stopStatus={w.activity.stopStatus} key={String(w.selected)+info.ip} robot={w.selected || ""} ip={info.ip}
         fresh={runtime.fresh && runtime.snapshot?.robotId===w.selected} commandsReady={connection?.commandReady!==false} enabled={connection?.hostControl?.actions_enabled}
         owner={connection?.hostControl?.owner} busy={!!runtime.snapshot?.activeOperation || !!runtime.pending}
-        settings={()=>{setArmed(false);setSection("settings")}}
         refresh={runtime.refresh}
         stop={()=>{setArmed(false);drive.release();w.activity.requestStop();void runtime.run("stop_robot")}}/>
     </aside>

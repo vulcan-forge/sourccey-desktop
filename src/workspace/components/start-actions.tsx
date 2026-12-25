@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { LoaderCircle, Power, Square } from "lucide-react";
 import { workspaceFetch } from "../lib/transport";
 
-type Props = { logs: React.ReactNode;
+type Props = {
   stopStatus: string;
   robot: string;
   ip?: string;
@@ -14,10 +14,9 @@ type Props = { logs: React.ReactNode;
   busy: boolean;
   refresh: () => Promise<void>;
   stop: () => void;
-  settings: () => void;
 };
 
-export function StartActions({logs, quietGap, stopStatus, robot, ip, fresh, commandsReady=true, enabled, owner, busy, refresh, stop, settings}: Props) {
+export function StartActions({quietGap, stopStatus, robot, ip, fresh, commandsReady=true, enabled, owner, busy, refresh, stop}: Props) {
   const [pending, setPending] = useState(false);
   const [message, setMessage] = useState("");
   const [seconds,setSeconds] = useState(0);
@@ -95,9 +94,6 @@ export function StartActions({logs, quietGap, stopStatus, robot, ip, fresh, comm
       <i className={pending || !fresh || !commandsReady ? "is-starting" : "is-live"}/>
       {pending ? <span aria-label={progress}>{status}</span> : status}
     </span>
-    {message && !running && /ssh|password|username|host key/i.test(message) &&
-      <button className="robot-subtle" onClick={settings}>SSH settings</button>}
-    {logs}
     <button type="button" ref={startButton} data-waiting={quietGap && enabled===false && !owner && !busy && !pending && !!ip} className="studio-start" aria-label="Start robot"
       aria-busy={pending} disabled={!available || pending} onClick={submit}>
       {pending ? <LoaderCircle className="studio-spin" size={15}/> : <Power size={15}/>}{!fresh && !quietGap && !pending ? "Paused" : running || (quietGap && enabled) ? "Started" : pending ? "Starting…" : "Start"}
