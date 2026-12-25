@@ -1,6 +1,6 @@
 {
   "application": "sourccey-desktop",
-  "repository": "vulcan-forge/sourccey-desktop",
+  "repository": "vulcan-forge/vulcan-studio",
   "bucket": "sourccey",
   "region": "nyc3",
   "prefix": "updater/sourccey-desktop/",

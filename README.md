@@ -1,29 +1,82 @@
-# Sourccey Vulcan Desktop
+# Vulcan Studio
 
-A desktop workspace for discovering robots and chatting with an LLM. The opening
-screen matches the Sourccey web app: **Discover robots**, AI connections in the
-sidebar, and chat once a provider is connected. The sidebar contains **Agents**, **Robots**,
-and **Settings** at the bottom. Open **Agents** to connect a provider or local model. Navigation starts closed at every
-window size; the hamburger button toggles it. Navigation shifts the main content on desktop
-and fills the screen below the header on small displays. The fullscreen robot panel starts closed too. No account, robot runtime download,
-or setup wizard is required to open the workspace.
+Discover Sourccey robots on your network, inspect their sensors, and chat with
+an AI provider or local model from Windows, macOS, or Linux. You can open Studio
+without a robot, a Vulcan account, or a model download.
 
-The app is desktop-only (Windows, macOS, Linux). Robot hosting, touchscreen UI,
-Wi-Fi/hotspot management, device provisioning, and kiosk installers have been removed.
-Your operating system manages networking.
+[Set up with an agent](#set-up-with-an-agent) · [Run manually](#run-manually) · [Connect a model](#connections-and-discovery) · [Run checks](#checks)
 
-## Development
+## Set up with an agent
 
-Install Git, Bun, a Node.js version supported by `package.json`, Rust, and the
-platform's Tauri build prerequisites. Python is needed only for the developer
-setup helper; uv and the LeRobot runtime are optional packages.
+Paste one of these prompts into a coding agent that can run commands on your computer.
+
+### First launch
+
+```text
+Set up Vulcan Studio from https://github.com/vulcan-forge/vulcan-studio.
+Reuse my checkout if present, otherwise clone main. Read AGENTS.md and the
+README. Check my OS and prerequisites, then follow “Run manually” to launch
+the native app. Ask before installing system tools. Preserve my local changes
+and .env. Skip optional packages, provider sign-in, and robot connections.
+Verify the Studio window opens if you can see it. Otherwise tell me what
+to check. Give me the command to start it again.
+```
+
+### Fix a failed launch
+
+```text
+In my Vulcan Studio checkout, run bun run setup:check and reproduce the
+startup failure. Find the first failing command and explain the cause.
+Keep secrets out of logs. Ask before changing system settings or project
+files. Retry the failed step and tell me whether the native app starts.
+```
+
+### Try your first chat
+
+Once Studio opens, open the sidebar and choose **Agents → Set up** for a
+[provider](#connections-and-discovery) or [local model](#local-models).
+After connecting, paste this into **Studio chat**.
+
+```text
+Help me get familiar with this workspace. What can I try without a robot?
+Then explain how to discover a robot and check its status. Just walk me
+through the steps without connecting to hardware or sending commands.
+```
+
+## Run manually
+
+Install Git, Bun, Python 3, Rust, and the
+[Tauri prerequisites for your OS](https://v2.tauri.app/start/prerequisites/).
+Use the Node.js version in [`.nvmrc`](.nvmrc) or another version supported by
+[`package.json`](package.json).
+
+**Get the source** or open a terminal in the root of your existing checkout.
+
+```sh
+git clone https://github.com/vulcan-forge/vulcan-studio.git
+cd vulcan-studio
+```
+
+**Check your tools and prepare the app.** On Windows, use `python` in place
+of `python3` if that is how you run Python 3.
 
 ```sh
 bun run setup:check
 bun install --frozen-lockfile
 python3 setup/desktop/setup_dev.py --use-https
+```
+
+**Launch Studio** from the repository root. Use this same command on future runs.
+
+```sh
 bun tauri dev
 ```
+
+Look for **Discover robots** in the desktop window. Open **Agents** to start
+a chat or **Robots** to explore connections. Press Ctrl+C in the terminal to
+stop the development server.
+
+### Optional setup and troubleshooting
 
 Setup prepares the desktop shell by default. It validates platform build tools,
 installs frontend dependencies, and creates `.env` from `.env.example` if missing.
@@ -42,14 +95,6 @@ To reuse a frontend already running on another port, set its exact address:
 ```sh
 bun tauri dev --no-watch --config '{"build":{"beforeDevCommand":"","devUrl":"http://127.0.0.1:3030"}}'
 ```
-
-The **Robots** navigation button opens the robot workspace. Without a connected
-robot it shows a connection prompt, direct discovery, and optional local LLM /
-Sourccey Desktop MCP guidance. Controls appear after a robot connects.
-
-Settings contains **Packages** followed by **Update**. Connection screens use a source
-sidebar on desktop and a top row on small screens, with local connections available
-and more options marked as coming soon. Dialogs fill the app window.
 
 ## Connections and discovery
 

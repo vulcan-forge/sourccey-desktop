@@ -51,7 +51,7 @@ installations or website latest links.
 
 ## Required configuration
 
-Configure repository secrets in `vulcan-forge/sourccey-desktop`:
+Configure repository secrets in `vulcan-forge/vulcan-studio`:
 
 - `TAURI_SIGNING_PRIVATE_KEY`: the existing desktop updater private key.
 - `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`: optional for an unencrypted key.

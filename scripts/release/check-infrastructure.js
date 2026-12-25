@@ -1,6 +1,6 @@
 // Metadata only: never fetch or print signing secret values.
 const { spawnSync } = require('node:child_process');
-const repository = 'vulcan-forge/sourccey-desktop';
+const repository = 'vulcan-forge/vulcan-studio';
 function gh(args) {
     const result = spawnSync('gh', args, { encoding:'utf8' });
     if (result.error || result.status !== 0) throw new Error('GitHub metadata is unavailable. Sign in to gh with repository administration access.');

@@ -13,6 +13,6 @@ if (-not $certificate -or -not $certificate.HasPrivateKey -or $certificate.NotAf
     throw 'Connect/unlock the SafeNet token with the existing unexpired Vulcan EV certificate.'
 }
 Write-Host 'Prerequisites passed. Configure this runner with label sourccey-signing and the temporary token from GitHub.'
-Write-Host '.\config.cmd --url https://github.com/vulcan-forge/sourccey-desktop --labels sourccey-signing'
+Write-Host '.\config.cmd --url https://github.com/vulcan-forge/vulcan-studio --labels sourccey-signing'
 Write-Host 'Run .\run.cmd interactively under this account so SafeNet PIN prompts are visible.'
 Write-Host 'Do not run as LocalSystem: it may not have access to your certificate or token session.'

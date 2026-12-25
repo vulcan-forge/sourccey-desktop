@@ -112,7 +112,7 @@ function verifySignature(artifact, signature) {
 }
 if (require.main === module) {
     try {
-        if (process.argv[2] === 'assemble') assemble(process.argv[3], process.argv[4], process.argv[5], process.env.GITHUB_REPOSITORY || 'vulcan-forge/sourccey-desktop', verifySignature, require('./storage.json').base_url);
+        if (process.argv[2] === 'assemble') assemble(process.argv[3], process.argv[4], process.argv[5], process.env.GITHUB_REPOSITORY || 'vulcan-forge/vulcan-studio', verifySignature, require('./storage.json').base_url);
         else collect();
     } catch (error) { console.error(`[release] ${error.message}`); process.exitCode = 1; }
 }
